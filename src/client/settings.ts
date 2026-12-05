@@ -16,8 +16,8 @@
 import React from 'react'
 import {
   CONVERSATION_EFFORT_VALUES, DEFAULT_AUTO_SUGGEST, DEFAULT_CONVERSATION_EFFORT, DEFAULT_LOOKUP_ROUNDS, DEFAULT_MAX_QUESTIONS, DEFAULT_MODE, DEFAULT_MODEL_SOURCE, DEFAULT_REFINE_SHORTCUT,
-  DEFAULT_STARDEA_IDEAS, DEFAULT_STARDEA_ROUNDS, DEFAULT_STARDEA_WEB_SEARCH, MAX_LOOKUP_ROUNDS, MAX_STARDEA_IDEAS, MAX_STARDEA_ROUNDS,
-  MIN_LOOKUP_ROUNDS, MIN_MAX_QUESTIONS, MIN_STARDEA_IDEAS, MIN_STARDEA_ROUNDS, MODE_VALUES, MODEL_SOURCE_VALUES, REFINE_SHORTCUT_PATTERN, isOneOf, refineShortcutOf, type ConversationEffort, type Mode, type ModelSource as Source,
+  DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, DEFAULT_STARDEA_IDEAS, DEFAULT_STARDEA_ROUNDS, DEFAULT_STARDEA_WEB_SEARCH, MAX_LOOKUP_ROUNDS, MAX_STARDEA_IDEAS, MAX_STARDEA_ROUNDS,
+  MIN_LOOKUP_ROUNDS, MIN_MAX_QUESTIONS, MIN_STARDEA_IDEAS, MIN_STARDEA_ROUNDS, MODE_VALUES, MODEL_SOURCE_VALUES, REFINE_SHORTCUT_PATTERN, SHOW_SIDEBAR_REFINE_STATUS_FIELD, isOneOf, refineShortcutOf, type ConversationEffort, type Mode, type ModelSource as Source,
 } from '../settings-fields.js'
 import type { TFn } from './locales.js'
 import { isShortcutComposition, refineShortcutFromKey } from './shortcut.js'
@@ -161,6 +161,7 @@ export interface SettingsState extends Shell {
   stardeaWebSearch: boolean
   /** Whether next-step suggestions run on their own after each agent reply, as staged. */
   autoSuggest: boolean
+  showSidebarRefineStatus: boolean
   refineShortcut: string
   catalog: { status: 'idle' | 'loading' | 'ready' | 'error'; groups: readonly CatalogGroup[] }
 }
@@ -202,6 +203,7 @@ export function settingsSection(
     ...NUMBER_KEYS.map((key) => primitives.settingsNumberField(NUMBER_FIELDS[key].field)),
     settingsFlagField(FIELD.stardeaWeb),
     settingsFlagField(FIELD.autoSuggest),
+    settingsFlagField(SHOW_SIDEBAR_REFINE_STATUS_FIELD),
     {
       field: FIELD.refineShortcut,
       format: refineShortcutOf,
@@ -233,6 +235,7 @@ export function settingsSection(
       ...numbers,
       stardeaWebSearch: flagOf(form.field(FIELD.stardeaWeb).text, DEFAULT_STARDEA_WEB_SEARCH),
       autoSuggest: flagOf(form.field(FIELD.autoSuggest).text, DEFAULT_AUTO_SUGGEST),
+      showSidebarRefineStatus: flagOf(form.field(SHOW_SIDEBAR_REFINE_STATUS_FIELD).text, DEFAULT_SHOW_SIDEBAR_REFINE_STATUS),
       refineShortcut: refineShortcutOf(form.field(FIELD.refineShortcut).text),
     }
   })
@@ -291,6 +294,7 @@ export function settingsSection(
     setStardeaRounds: (text) => { base.edit(FIELD.stardeaRounds, text) },
     setStardeaWebSearch: (on) => { base.edit(FIELD.stardeaWeb, on ? FLAG_TEXT.on : FLAG_TEXT.off) },
     setAutoSuggest: (on) => { base.edit(FIELD.autoSuggest, on ? FLAG_TEXT.on : FLAG_TEXT.off) },
+    setShowSidebarRefineStatus: (on) => { base.edit(SHOW_SIDEBAR_REFINE_STATUS_FIELD, on ? FLAG_TEXT.on : FLAG_TEXT.off) },
     setRefineShortcut: (shortcut) => { base.edit(FIELD.refineShortcut, refineShortcutOf(shortcut)) },
     refreshCatalog,
   }
@@ -320,6 +324,7 @@ export interface SettingsActions {
   setStardeaRounds(text: string): void
   setStardeaWebSearch(on: boolean): void
   setAutoSuggest(on: boolean): void
+  setShowSidebarRefineStatus(on: boolean): void
   setRefineShortcut(shortcut: string): void
   refreshCatalog(): void
 }
@@ -399,11 +404,11 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
     const routeValue = state.provider !== '' && state.model !== '' ? state.provider + ROUTE_SEP + state.model : ''
 
     // `tip`: an optional second line under the hint, for a usage tip rather than a description.
-    const row = (label: string, hint: string, control: React.ReactNode, tip?: string): React.ReactElement =>
+    const row = (label: string, hint: string | undefined, control: React.ReactNode, tip?: string): React.ReactElement =>
       React.createElement('div', { className: 'dsmp-set-row' },
         React.createElement('div', { className: 'dsmp-set-text' },
           React.createElement('div', { className: 'dsmp-set-label' }, label),
-          React.createElement('div', { className: 'dsmp-set-hint' }, hint),
+          hint !== undefined ? React.createElement('div', { className: 'dsmp-set-hint' }, hint) : null,
           tip !== undefined ? React.createElement('div', { className: 'dsmp-set-hint dsmp-set-tip' }, tip) : null),
         React.createElement('div', { className: 'dsmp-set-control' }, control))
 
@@ -528,6 +533,13 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
         label: t('settingsAutoSuggest'),
         disabled,
         onChange: (next) => { props.setAutoSuggest(next) },
+      })),
+    row(t('settingsSidebarRefineStatus'), undefined,
+      React.createElement(Switch, {
+        checked: state.showSidebarRefineStatus,
+        label: t('settingsSidebarRefineStatus'),
+        disabled,
+        onChange: (next) => { props.setShowSidebarRefineStatus(next) },
       })),
     row(t('settingsShortcut'), t('settingsShortcutHint'),
       React.createElement(ShortcutRecorder, { value: state.refineShortcut, edit: props.setRefineShortcut, disabled, t })),

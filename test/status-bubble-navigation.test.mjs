@@ -55,8 +55,19 @@ function manualClock() {
   }
 }
 
+function observable(initial) {
+  let snapshot = initial
+  const listeners = new Set()
+  return {
+    getSnapshot: () => snapshot,
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
+    set(next) { snapshot = next; for (const listener of listeners) listener() },
+    listenerCount: () => listeners.size,
+  }
+}
+
 /** Boot a fresh copy of the built bundle (fresh module-level store) and return its slot components. */
-async function bootClient() {
+async function bootClient({ navigation = false, settings, followUp = false } = {}) {
   let captured = null
   const clock = manualClock()
   globalThis.window = { __ModuleLoader__: { load: (m) => { captured = m } }, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout }
@@ -70,35 +81,60 @@ async function bootClient() {
     throw new Error('unexpected external: ' + id)
   })
   const registered = []
+  const current = observable({ key: undefined })
+  const panelInfo = observable({ activePanelId: null })
+  const services = navigation ? { uiSession: { adapter: { current } }, layout: { panelInfo } } : {}
+  const pending = new Map()
+  if (followUp) {
+    services.uiSession ??= {}
+    services.uiSession.registerPendingInteraction = () => (interaction) => {
+      pending.set(interaction.sessionId, interaction)
+      return () => pending.delete(interaction.sessionId)
+    }
+  }
+  const config = settings === undefined ? undefined : observable({ status: 'ready', writable: true, value: settings })
+  if (config !== undefined) {
+    services.configForms = { get: () => ({ ...config, async set(field, value) {
+      const snapshot = config.getSnapshot()
+      config.set({ ...snapshot, value: { ...snapshot.value, [field]: value } })
+      return true
+    } }) }
+  }
+  const disposers = []
   const ctx = {
     slots: {
       inject(_seat, fn) { const it = fn(); if (it !== undefined && typeof it.next === 'function') it.next(); return () => {} },
       register(options, component) { registered.push({ options, component }); return () => {} },
     },
     locale: { register() { return () => {} }, bind() { return (key) => key } },
-    effect(fn) { return fn() },
-    get() { return undefined },
+    effect(fn) { const cleanup = fn(); if (typeof cleanup === 'function') disposers.push(cleanup) },
+    get(name) { return services[name] },
+    inject(names, apply) { if (names.every((name) => name in services)) apply(ctx) },
   }
   await TestRenderer.act(async () => { module.apply(ctx) })
   const button = registered.find((r) => r.options.id === 'dsh-smarter-prompt-button').component
   const bar = registered.find((r) => r.options.id === 'dsh-smarter-prompt-bar').component
   const sidebar = registered.find((r) => r.options.name === 'sidebar.session.row.trailing').component
-  return { button, bar, sidebar, clock }
+  const questionPanel = registered.find((r) => r.options.id === 'dsh-smarter-prompt-follow-up')?.component
+  return { button, bar, sidebar, clock, current, panelInfo, config, questionPanel, pending,
+    dispose: () => disposers.splice(0).reverse().forEach((dispose) => dispose()) }
 }
 
 /** Install a fetch stub answering from `replies` in order ('hold' parks the reply in `held`). */
 function stubFetch(replies) {
   const sent = []
   const held = []
+  const signals = []
   const original = globalThis.fetch
   globalThis.fetch = async (_url, init) => {
     sent.push(JSON.parse(init.body))
+    signals.push(init.signal)
     const next = replies.shift()
     if (next === undefined) throw new Error('unexpected extra request')
     if (next === 'hold') return new Promise((resolve) => { held.push(resolve) })
     return next()
   }
-  return { sent, held, restore: () => { globalThis.fetch = original } }
+  return { sent, held, signals, restore: () => { globalThis.fetch = original } }
 }
 
 const meta = { mode: 'standard', model: 'p/m', ratio: 1.4, ratioLabel: '1.4x', elapsedMs: 2100, anchors: { total: 0, kept: 0, reinjected: 0 }, note: '', contextUsed: 'none' }
@@ -579,7 +615,12 @@ test('sidebar activity stays on the source row through navigation and ends befor
     assert.equal(activity().length, 1)
     const [icon] = activity()
     assert.equal(icon.props['data-activity'], 'running')
-    assert.equal(icon.children[0].props.className, 'dsmp-sidebar-spinner')
+    const glyph = icon.children[0]
+    const composerGlyph = h.button.root.findByProps({ className: 'dsmp-icon' })
+    assert.equal(glyph.props.viewBox, composerGlyph.props.viewBox)
+    assert.equal(glyph.children[0].props.d, composerGlyph.findByType('path').props.d, 'the sidebar uses the composer sparkle outline')
+    assert.equal(glyph.children[0].props.fill, 'currentColor')
+    assert.equal(glyph.props.className, 'dsmp-sidebar-sparkle')
     assert.equal(icon.props.role, 'img')
     assert.equal(icon.props['aria-label'], 'sidebarRefineRunning')
     assert.equal(icon.props.title, icon.props['aria-label'])
@@ -610,6 +651,229 @@ test('sidebar activity stays on the source row through navigation and ends befor
     net.restore()
     await h.unmountAll()
     if (rows !== undefined) await act(() => { rows.unmount() })
+  }
+})
+
+test('a background success leaves the same sparkle on its own row until that session is visible', async () => {
+  const env = await bootClient({ navigation: true })
+  const net = stubFetch(['hold'])
+  const h = host(env)
+  let rows
+  const view = (source) => React.createElement('aside', {}, source && React.createElement(env.sidebar, { sessionId: A }),
+    React.createElement(env.sidebar, { sessionId: B }))
+  try {
+    await act(() => { env.current.set({ key: A }); rows = TestRenderer.create(view(true)) })
+    await h.open(A)
+    await h.click()
+    const running = rows.toJSON().children[0]
+    h.edit(A, 'Changed draft')
+    await h.navigate.remount.leave()
+    await act(() => { env.current.set({ key: B }); rows.update(view(false)) })
+    await h.open(B)
+    await act(() => net.held[0](okReply()()))
+    assert.equal(rows.toJSON().children, null, 'the destination row is not marked')
+    assert.deepEqual(h.writes, [], 'the background result does not write into either composer')
+
+    await act(() => rows.update(view(true)))
+    const [unread] = rows.toJSON().children
+    assert.equal(unread.props['data-activity'], 'unread')
+    for (const prop of ['title', 'aria-label', 'role', 'tabIndex']) assert.equal(unread.props[prop], undefined)
+    const glyph = unread.children[0]
+    assert.equal(glyph.props.className, 'dsmp-sidebar-unread')
+    assert.equal(glyph.children[0].props.d, running.children[0].children[0].props.d)
+    await act(() => rows.update(view(false)))
+    await act(() => rows.update(view(true)))
+    assert.deepEqual(rows.toJSON().children, [unread], 'a hidden and remounted row still shows unread')
+
+    await h.navigate.remount.leave()
+    await act(() => env.current.set({ key: A }))
+    assert.equal(rows.toJSON().children, null, 'opening the conversation clears the icon before its composer mounts')
+    await h.open(A)
+    assert.equal(h.draftOf(A), 'Changed draft')
+    assert.equal(h.active('pending').length, 1, 'clearing unread does not consume the result')
+    await act(() => h.capsule('dsmp-apply')[0].props.onClick())
+    assert.equal(h.draftOf(A), REWRITTEN)
+    assert.equal(rows.toJSON().children, null)
+  } finally {
+    net.restore()
+    await h.unmountAll()
+    if (rows !== undefined) await act(() => rows.unmount())
+    env.dispose()
+  }
+})
+
+test('the selected conversation is not marked read while another main panel covers it', async () => {
+  const env = await bootClient({ navigation: true })
+  const net = stubFetch(['hold'])
+  const h = host(env)
+  let row
+  try {
+    await act(() => {
+      env.current.set({ key: A })
+      row = TestRenderer.create(React.createElement(env.sidebar, { sessionId: A }))
+    })
+    await h.open(A)
+    await h.click()
+    await act(() => env.panelInfo.set({ activePanelId: 'settings' }))
+    await h.navigate.remount.leave()
+    await act(() => net.held[0](okReply()()))
+    assert.equal(row.toJSON().props['data-activity'], 'unread')
+    await act(() => { env.current.set({ key: B }); env.current.set({ key: A }) })
+    assert.equal(row.toJSON().props['data-activity'], 'unread', 'selection behind settings does not clear unread')
+    await act(() => env.panelInfo.set({ activePanelId: null }))
+    assert.equal(row.toJSON(), null, 'returning to the conversation clears unread without changing session id')
+    assert.equal(env.current.listenerCount(), 1)
+    assert.equal(env.panelInfo.listenerCount(), 1)
+    env.dispose()
+    assert.equal(env.current.listenerCount(), 0)
+    assert.equal(env.panelInfo.listenerCount(), 0)
+  } finally {
+    net.restore()
+    await h.unmountAll()
+    if (row !== undefined) await act(() => row.unmount())
+    env.dispose()
+  }
+})
+
+test('foreground success, background failure and a late reply after cancel never mark unread', async () => {
+  const env = await bootClient({ navigation: true })
+  const net = stubFetch([okReply(), 'hold', 'hold'])
+  const h = host(env)
+  let row
+  try {
+    await act(() => {
+      env.current.set({ key: A })
+      row = TestRenderer.create(React.createElement(env.sidebar, { sessionId: A }))
+    })
+    await h.open(A)
+    await h.click()
+    assert.equal(h.draftOf(A), REWRITTEN)
+    assert.equal(row.toJSON(), null, 'success while visible does not flash unread')
+
+    h.edit(A, 'Second draft')
+    await h.rerenderButton(A)
+    await h.click()
+    assert.equal(row.toJSON().props['data-activity'], 'running')
+    await act(() => env.current.set({ key: B }))
+    await act(() => net.held[0](failReply()))
+    assert.equal(row.toJSON(), null, 'a background failure does not become unread')
+
+    await act(() => env.current.set({ key: A }))
+    await h.click()
+    assert.equal(row.toJSON().props['data-activity'], 'running')
+    await h.click() // cancel the in-flight refine
+    assert.equal(net.signals[2].aborted, true)
+    await act(() => env.current.set({ key: B }))
+    await act(() => net.held[1](okReply()()))
+    assert.equal(row.toJSON(), null, 'a cancelled refine cannot mark unread even when fetch replies late')
+  } finally {
+    net.restore()
+    await h.unmountAll()
+    if (row !== undefined) await act(() => row.unmount())
+    env.dispose()
+  }
+})
+
+async function saveSidebarPreference(env, showSidebarRefineStatus) {
+  await act(() => {
+    const snapshot = env.config.getSnapshot()
+    env.config.set({ ...snapshot, value: { ...snapshot.value, showSidebarRefineStatus } })
+  })
+}
+
+test('a saved sidebar preference hides and restores active status without cancelling the rewrite or follow-up', async () => {
+  const env = await bootClient({ settings: {}, followUp: true })
+  const net = stubFetch(['hold', okReply()])
+  const h = host(env)
+  let row, panel
+  try {
+    await act(() => { row = TestRenderer.create(React.createElement(env.sidebar, { sessionId: A })) })
+    await h.open(A)
+    await h.click()
+    const activity = () => row.toJSON()?.props['data-activity'] ?? null
+    assert.equal(activity(), 'running', 'the missing setting means on')
+    await saveSidebarPreference(env, false)
+    assert.equal(activity(), null)
+    assert.ok(h.button.root.findByProps({ className: 'dsmp-btn' }), 'the composer action stays mounted')
+    assert.equal(net.signals[0].aborted, false)
+    await saveSidebarPreference(env, true)
+    assert.equal(activity(), 'running')
+    await act(() => net.held[0]({ json: async () => ({ ok: true, ask: { runId: 'run', questions: [{ id: 'q1', question: 'For which endpoint?' }] } }) }))
+    assert.equal(activity(), 'waiting')
+    const matched = env.pending.get(A)
+    assert.ok(matched, 'the host still holds a pending interaction')
+    await act(() => { panel = TestRenderer.create(React.createElement(env.questionPanel, { matched })) })
+    const question = () => panel.root.findByType('textarea')
+    await act(() => question().props.onChange({ target: { value: 'Login' } }))
+    await saveSidebarPreference(env, false)
+    assert.equal(activity(), null)
+    assert.equal(env.pending.get(A), matched)
+    assert.equal(question().props.value, 'Login')
+    await saveSidebarPreference(env, true)
+    assert.equal(activity(), 'waiting')
+    await saveSidebarPreference(env, false)
+    await act(() => panel.root.findByProps({ className: 'dsmp-ask-btn dsmp-ask-submit' }).props.onClick())
+    assert.deepEqual(net.sent[1], { runId: 'run', answers: [{ id: 'q1', selected: [], custom: 'Login' }] })
+    assert.equal(h.draftOf(A), REWRITTEN)
+    assert.equal(env.pending.has(A), false)
+    assert.equal(activity(), null)
+  } finally {
+    net.restore()
+    await h.unmountAll()
+    await act(() => { row?.unmount(); panel?.unmount() })
+    env.dispose()
+  }
+})
+
+test('re-enabling sidebar status does not replay old or hidden completions and preserves pending results', async () => {
+  const env = await bootClient({ navigation: true, settings: {} })
+  const net = stubFetch(['hold', 'hold', 'hold'])
+  const h = host(env)
+  let row
+  try {
+    await act(() => { env.current.set({ key: B }); row = TestRenderer.create(React.createElement(env.sidebar, { sessionId: A })) })
+    const activity = () => row.toJSON()?.props['data-activity'] ?? null
+    const finishWhileHidden = async (index) => {
+      h.edit(A, 'New draft ' + index)
+      await act(() => env.current.set({ key: A }))
+      await h.open(A)
+      await h.click()
+      await h.unmountAll()
+      await act(() => env.current.set({ key: B }))
+      h.edit(A, 'Edited draft ' + index)
+      await act(() => net.held[index](okReply()()))
+    }
+
+    await finishWhileHidden(0)
+    assert.equal(activity(), 'unread')
+    await saveSidebarPreference(env, false)
+    assert.equal(activity(), null)
+    await saveSidebarPreference(env, true)
+    assert.equal(activity(), null, 'an old unread marker stays cleared')
+    await h.open(A)
+    assert.equal(h.active('pending').length, 1)
+    await act(() => h.capsule('dsmp-apply')[0].props.onClick())
+    assert.equal(h.draftOf(A), REWRITTEN)
+    await h.unmountAll()
+
+    await saveSidebarPreference(env, false)
+    await finishWhileHidden(1)
+    assert.equal(activity(), null)
+    await saveSidebarPreference(env, true)
+    assert.equal(activity(), null, 'a result finished while disabled does not appear later')
+    await h.open(A)
+    assert.equal(h.active('pending').length, 1)
+    await act(() => h.capsule('dsmp-apply')[0].props.onClick())
+    assert.equal(h.draftOf(A), REWRITTEN)
+    await h.unmountAll()
+
+    await finishWhileHidden(2)
+    assert.equal(activity(), 'unread', 'new background completions mark unread again')
+  } finally {
+    net.restore()
+    await h.unmountAll()
+    await act(() => row?.unmount())
+    env.dispose()
   }
 })
 

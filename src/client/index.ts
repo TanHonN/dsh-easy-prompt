@@ -33,6 +33,7 @@ import { hostModule } from './host-modules.js'
 import { NS, en, zh, type TFn } from './locales.js'
 import { provideModeForm } from './mode.js'
 import { asFollowUp, providePublisher, type FollowUpInteraction, type FollowUpPublisher } from './refine.js'
+import { mountSidebarNavigation, type SessionNavigationFace } from './sidebar-navigation.js'
 import { STYLE_ATTR, css } from './styles.js'
 import { ENTRY_ID, PACKAGE_NAME, SettingsSection, settingsSection, type CatalogGroup, type Primitives } from './settings.js'
 
@@ -86,7 +87,7 @@ interface SlotsFace {
 }
 
 /** The slice of the host `uiSession` service (`@deepseek-ai/dsh-client-ui-session`) used here. */
-interface UiSessionFace {
+interface UiSessionFace extends SessionNavigationFace {
   registerPendingInteraction?: (precedence: (interaction: FollowUpInteraction) => number) => FollowUpPublisher
 }
 
@@ -313,11 +314,15 @@ export function apply(ctx: ClientContext): void {
 
   // Composer seat: the follow-up panel. Like `configForms` below, `uiSession` may start after
   // this plugin, and it is never on the inject list, so the composer button never waits for it.
-  const followUp = (owner: ClientContext): void => {
-    mountFollowUp(owner, owner.get?.(UI_SESSION_SERVICE) as UiSessionFace | undefined, t)
+  const uiSession = (owner: ClientContext): UiSessionFace | undefined => owner.get?.(UI_SESSION_SERVICE) as UiSessionFace | undefined
+  if (typeof ctx.inject === 'function') {
+    ctx.inject([UI_SESSION_SERVICE], (owner) => mountFollowUp(owner, uiSession(owner), t))
+    ctx.inject([UI_SESSION_SERVICE, 'layout'], (owner) => mountSidebarNavigation(owner, uiSession(owner)))
+  } else {
+    const session = uiSession(ctx)
+    mountFollowUp(ctx, session, t)
+    mountSidebarNavigation(ctx, session)
   }
-  if (typeof ctx.inject === 'function') ctx.inject([UI_SESSION_SERVICE], followUp)
-  else followUp(ctx)
 
   // The settings services: the star's mode switch and the Plugins page (DSH 0.2+) mode and
   // model settings. Never on the plugin's own inject list, so the composer button never waits

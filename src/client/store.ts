@@ -7,7 +7,7 @@
  */
 
 import type { ReasoningReport } from '../llm-call.js'
-import type { Mode } from '../settings-fields.js'
+import { DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, type Mode } from '../settings-fields.js'
 
 /** Minimal composer action face the plugin uses. */
 export interface InputActionsFace {
@@ -142,6 +142,8 @@ export interface RefineVersion {
 /** Per-session state. */
 export interface SessionState {
   phase: 'idle' | 'busy' | 'pending' | 'done' | 'error'
+  /** A rewrite finished while this session was not visible; survives sidebar row remounts. */
+  unreadRefine: boolean
   /** Draft that may be replaced automatically, independent of the text sent to the model. */
   baseline: DraftBaseline | null
   /** The text this refine started from: the draft, or the refined version an Iterate built on. */
@@ -185,9 +187,12 @@ export interface SessionState {
 
 const states = new Map<string, SessionState>()
 const listeners = new Map<string, Set<() => void>>()
+// Undefined means host navigation is unavailable; null means no conversation is visible.
+let visibleRefineSession: string | null | undefined
+let sidebarRefineStatusEnabled: boolean = DEFAULT_SHOW_SIDEBAR_REFINE_STATUS
 
 function fresh(): SessionState {
-  return { phase: 'idle', baseline: null, backup: '', mode: null, trail: [], enhanced: '', meta: null, error: null, controller: null, actions: null, attachmentIds: [], serialize: null, doneBubbleOwner: null, ask: null,
+  return { phase: 'idle', unreadRefine: false, baseline: null, backup: '', mode: null, trail: [], enhanced: '', meta: null, error: null, controller: null, actions: null, attachmentIds: [], serialize: null, doneBubbleOwner: null, ask: null,
     suggest: { suggestions: [], key: '', current: false, open: false, dismissedKey: '', controller: null, generating: false, error: null } }
 }
 
@@ -198,11 +203,39 @@ export function storeFor(sessionId: string): SessionState {
   return state
 }
 
-/** Sidebar snapshot, without allocating state for rows that have never run a refine. */
-export function refineActivity(sessionId: string): 'running' | 'waiting' | null {
+/** Mark an accepted reply before publishing its pending phase. */
+export function recordRefineSuccess(sessionId: string): void {
+  if (sidebarRefineStatusEnabled && visibleRefineSession !== undefined) {
+    storeFor(sessionId).unreadRefine = visibleRefineSession !== sessionId
+  }
+}
+
+/** Change only sidebar presentation; completed marks must not return on re-enable. */
+export function setSidebarRefineStatusEnabled(enabled: boolean): void {
+  if (enabled === sidebarRefineStatusEnabled) return
+  sidebarRefineStatusEnabled = enabled
+  if (!enabled) {
+    for (const state of states.values()) state.unreadRefine = false
+  }
+  for (const sessionId of listeners.keys()) notify(sessionId)
+}
+
+/** A visible session has been visited, regardless of how the host navigated to it. */
+export function setVisibleRefineSession(sessionId: string | null | undefined): void {
+  visibleRefineSession = sessionId
+  if (typeof sessionId !== 'string') return
   const state = states.get(sessionId)
-  if (state?.phase !== 'busy') return null
-  return state.ask === null ? 'running' : 'waiting'
+  if (state?.unreadRefine !== true) return
+  state.unreadRefine = false
+  notify(sessionId)
+}
+
+/** Sidebar snapshot, without allocating state for rows that have never run a refine. */
+export function refineActivity(sessionId: string): 'running' | 'waiting' | 'unread' | null {
+  if (!sidebarRefineStatusEnabled) return null
+  const state = states.get(sessionId)
+  if (state?.phase === 'busy') return state.ask === null ? 'running' : 'waiting'
+  return state?.unreadRefine === true ? 'unread' : null
 }
 
 /** Subscribe to changes for one session. */

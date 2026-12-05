@@ -11,7 +11,7 @@ import { splitCommand } from '../command.js'
 import type { TFn } from './locales.js'
 import { ENDPOINT, isAbort, postJson, type AnswerBody, type ApiResponse, type Endpoint } from './api.js'
 import { isOneOf, MODE_VALUES, type Mode } from '../settings-fields.js'
-import { clear, closeAsk, notify, storeFor, type AskNotice, type AskQuestion, type AskRun, type DraftBaseline, type Idea, type InputActionsFace } from './store.js'
+import { clear, closeAsk, notify, recordRefineSuccess, storeFor, type AskNotice, type AskQuestion, type AskRun, type DraftBaseline, type Idea, type InputActionsFace } from './store.js'
 
 /** `kind` of the pending interaction the follow-up panel is published as. */
 export const FOLLOW_UP_KIND = 'dsh-smarter-prompt-follow-up'
@@ -157,6 +157,7 @@ function settle(sessionId: string, data: ApiResponse, t: TFn): void {
     latest.meta = data.meta !== undefined ? data.meta : null
     latest.phase = 'pending'
     latest.controller = null
+    recordRefineSuccess(sessionId)
     notify(sessionId)
     return
   }

@@ -5,7 +5,7 @@ import type { TFn } from './locales.js'
 import { expireFailure, retryRefine } from './refine.js'
 import { effortLabel } from './settings.js'
 import { refineActivity, storeFor, subscribe, type Meta } from './store.js'
-import { capsuleButton } from './ui-controls.js'
+import { capsuleButton, ModeIcon } from './ui-controls.js'
 import { useSessionState } from './use-session-state.js'
 
 /** Read-only activity for one sidebar row, even when its composer is not mounted. */
@@ -14,20 +14,15 @@ export function SidebarRefineActivity({ sessionId, t }: { sessionId: string; t: 
   const snapshot = React.useCallback(() => refineActivity(sessionId), [sessionId])
   const activity = React.useSyncExternalStore(listen, snapshot, snapshot)
   if (activity === null) return null
+  if (activity === 'unread') {
+    return React.createElement('span', { className: 'dsmp-sidebar-activity', 'data-activity': activity },
+      ModeIcon('dsmp-sidebar-unread', 'standard'))
+  }
 
   const running = activity === 'running'
   const label = t(running ? 'sidebarRefineRunning' : 'sidebarRefineWaiting')
-  return React.createElement('span', { className: 'dsmp-sidebar-activity', 'data-activity': activity, role: 'img', 'aria-label': label, title: label },
-    React.createElement('svg', {
-      className: running ? 'dsmp-sidebar-spinner' : undefined,
-      viewBox: '0 0 12 12', width: '12', height: '12', 'aria-hidden': 'true', focusable: 'false',
-    },
-      React.createElement('path', {
-        d: running ? 'M6 1.5A4.5 4.5 0 1 1 1.5 6' : 'M2 2.5H10V8H6L3.5 10V8H2Z',
-        fill: 'none', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round', strokeLinejoin: 'round',
-      }),
-    ),
-  )
+  const glyph = ModeIcon(running ? 'dsmp-sidebar-sparkle' : 'dsmp-sidebar-waiting', 'standard')
+  return React.createElement('span', { className: 'dsmp-sidebar-activity', 'data-activity': activity, role: 'img', 'aria-label': label, title: label }, glyph)
 }
 
 /** Token use as `input(cached) - output`, e.g. `1200(3400) - 560`, in plain integers. */

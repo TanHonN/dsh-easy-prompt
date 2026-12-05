@@ -575,6 +575,38 @@ slideTest('BA-01 [EP standard x busy] a [data-busy="true"]-scoped rule spins .ds
   assert.ok(parsed.keyframes[KF.spin] !== undefined, '@keyframes dsmp-icon-spin exists')
 })
 
+slideTest('the sidebar sparkle spins unless reduced motion is requested', async () => {
+  const parsed = await sheet()
+  const selector = '.dsmp-sidebar-sparkle'
+  const spins = rulesNaming(parsed, KF.spin).filter((rule) => rule.selectors.includes(selector))
+  assert.equal(spins.length, 1)
+  assert.match(spins[0].animation, /\binfinite\b/)
+  const reduced = parsed.media.filter((entry) => /prefers-reduced-motion:\s*reduce/.test(entry.query))
+  assert.ok(reduced.flatMap((entry) => entry.rules).some((rule) =>
+    rule.selectors.includes(selector) && /(^|;)\s*animation\s*:\s*none/.test(rule.decls),
+  ), 'the running sparkle stays static under reduced motion')
+})
+
+slideTest('the waiting sidebar sparkle is themed amber and stays static', async () => {
+  const parsed = await sheet()
+  const selector = '.dsmp-sidebar-activity[data-activity="waiting"]'
+  const rule = parsed.rules.find((entry) => entry.selectors.includes(selector))
+  assert.match(rule?.decls ?? '', /color:var\(--dsw-alias-state-warn-primary\)/)
+  assert.ok(![...parsed.rules, ...parsed.media.flatMap((entry) => entry.rules)].some((entry) =>
+    entry.animation !== null && entry.selectors.some((sel) => sel.includes(selector) || sel.includes('.dsmp-sidebar-waiting')),
+  ))
+})
+
+slideTest('the unread sidebar sparkle is themed green and does not use the running animation', async () => {
+  const parsed = await sheet()
+  const selector = '.dsmp-sidebar-activity[data-activity="unread"]'
+  const rule = parsed.rules.find((entry) => entry.selectors.includes(selector))
+  assert.match(rule?.decls ?? '', /color:var\(--dsw-alias-state-success-primary\)/)
+  assert.ok(!parsed.rules.some((entry) => entry.animation !== null && entry.selectors.some((sel) =>
+    sel.includes(selector) || sel.includes('.dsmp-sidebar-unread'),
+  )))
+})
+
 slideTest('BA-02 [EP detailed / light x busy] no rule applies dsmp-icon-spin to the detailed or light icon or the pen / ink parts', async () => {
   const parsed = await sheet()
   for (const sel of rulesNaming(parsed, KF.spin).flatMap((r) => r.selectors)) {

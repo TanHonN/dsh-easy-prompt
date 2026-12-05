@@ -85,6 +85,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     stardeaRounds: z<number, number, "volatile-defined">;
     stardeaWebSearch: z<boolean, boolean, "volatile-defined">;
     autoSuggest: z<boolean, boolean, "volatile-defined">;
+    showSidebarRefineStatus: z<boolean, boolean, "volatile-defined">;
     refineShortcut: z<string, string, "volatile-defined">;
     onboardingSeen: z<boolean, boolean, "volatile-defined">;
     reasoningEffort: z<string, string, "defined">;
@@ -115,6 +116,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     stardeaRounds: z<number, number, "volatile-defined">;
     stardeaWebSearch: z<boolean, boolean, "volatile-defined">;
     autoSuggest: z<boolean, boolean, "volatile-defined">;
+    showSidebarRefineStatus: z<boolean, boolean, "volatile-defined">;
     refineShortcut: z<string, string, "volatile-defined">;
     onboardingSeen: z<boolean, boolean, "volatile-defined">;
     reasoningEffort: z<string, string, "defined">;

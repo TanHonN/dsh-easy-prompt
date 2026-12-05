@@ -13,9 +13,10 @@
  */
 
 import React from 'react'
-import { DEFAULT_AUTO_SUGGEST, DEFAULT_MODE, DEFAULT_REFINE_SHORTCUT, MODE_VALUES, isOneOf, refineShortcutOf, type Mode } from '../settings-fields.js'
+import { DEFAULT_AUTO_SUGGEST, DEFAULT_MODE, DEFAULT_REFINE_SHORTCUT, DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, MODE_VALUES, SHOW_SIDEBAR_REFINE_STATUS_FIELD, isOneOf, refineShortcutOf, type Mode } from '../settings-fields.js'
 import { asRecord } from '../values.js'
 import { FIELD } from './settings.js'
+import { setSidebarRefineStatusEnabled } from './store.js'
 
 /**
  * The modes as the star lays them out, left to right (user decision). Not MODE_VALUES, which is
@@ -144,9 +145,12 @@ const listeners = new Set<() => void>()
 /** Recompute {@link state} from the form and the pending write; notify only when it changed. */
 function refresh(): void {
   let next = NO_FORM
+  let sidebarEnabled: boolean = DEFAULT_SHOW_SIDEBAR_REFINE_STATUS
   if (form !== null) {
     const snapshot = form.getSnapshot()
     const value = asRecord(snapshot.value)
+    const showSidebarStatus = value[SHOW_SIDEBAR_REFINE_STATUS_FIELD]
+    if (typeof showSidebarStatus === 'boolean') sidebarEnabled = showSidebarStatus
     const saved = value[FIELD.mode]
     const auto = value[FIELD.autoSuggest]
     next = {
@@ -157,6 +161,7 @@ function refresh(): void {
       onboardingSeen: value[FIELD.onboardingSeen] === true,
     }
   }
+  setSidebarRefineStatusEnabled(sidebarEnabled)
   if (next.mode === state.mode && next.switchable === state.switchable && next.autoSuggest === state.autoSuggest
     && next.refineShortcut === state.refineShortcut && next.onboardingSeen === state.onboardingSeen) return
   state = next

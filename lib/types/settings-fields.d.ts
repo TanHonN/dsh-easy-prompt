@@ -60,6 +60,9 @@ export declare const DEFAULT_STARDEA_WEB_SEARCH = false;
  * model call per agent reply.
  */
 export declare const DEFAULT_AUTO_SUGGEST = false;
+/** Keep sidebar rewrite indicators visible unless explicitly turned off. */
+export declare const DEFAULT_SHOW_SIDEBAR_REFINE_STATUS = true;
+export declare const SHOW_SIDEBAR_REFINE_STATUS_FIELD = "showSidebarRefineStatus";
 /** The fixed chord from v1.4.1 becomes the initial binding. */
 export declare const DEFAULT_REFINE_SHORTCUT = "ShiftLeft+ShiftRight";
 /** Empty disables the binding; letter or digit combos require Ctrl, Alt or Meta. */

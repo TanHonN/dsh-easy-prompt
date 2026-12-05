@@ -197,10 +197,12 @@ export const css = [
   // Light: the bolt strikes — a quick double flash with a jolt in size, then a dim pause.
   '.dsmp-root[data-busy="true"] .dsmp-icon[data-mode="light"]{animation:dsmp-bolt-strike ' + BOLT_STRIKE + '}',
 
-  /* ---------- sidebar row: fixed icon size for running and waiting ---------- */
+  /* ---------- sidebar row: fixed icon size for running, waiting and unread ---------- */
   '.dsmp-sidebar-activity{display:inline-flex;flex:none;color:var(--dsw-alias-label-secondary,currentColor)}',
-  '.dsmp-sidebar-activity>svg{display:block}',
-  '.dsmp-sidebar-spinner{animation:dsmp-icon-spin .8s linear infinite}',
+  '.dsmp-sidebar-activity>svg{display:block;width:12px;height:12px}',
+  '.dsmp-sidebar-sparkle{animation:dsmp-icon-spin .8s linear infinite}',
+  '.dsmp-sidebar-activity[data-activity="waiting"]{color:var(--dsw-alias-state-warn-primary)}',
+  '.dsmp-sidebar-activity[data-activity="unread"]{color:var(--dsw-alias-state-success-primary)}',
 
   /* ---------- refined: the Revert | Retry | Iterate segments ---------- */
   '.dsmp-divider{width:1px;align-self:stretch;margin:7px 0;background:var(--dsw-alias-border-l2);pointer-events:none}',
@@ -396,6 +398,6 @@ export const css = [
   '@media (prefers-reduced-motion: reduce){',
   '.dsmp-icon,.dsmp-slide,.dsmp-slide-thumb,.dsmp-slide-seg,.dsmp-btn,.dsmp-revert,.dsmp-retry,.dsmp-iterate,.dsmp-apply,.dsmp-bar,.dsmp-bar-retry,.dsmp-idea,.dsmp-ask-btn,.dsmp-stardea,.dsmp-onboard,',
   '.dsmp-root,.dsmp-rays,.dsmp-ray,.dsmp-suggest,.dsmp-suggest-item,.dsmp-suggest-item[data-loading="true"],',
-  '.dsmp-sidebar-spinner,.dsmp-stardea-glyph,.dsmp-stardea-star,.dsmp-stardea-rays,.dsmp-glyph-pen,.dsmp-glyph-ink{animation:none!important;transition-duration:.01ms!important}',
+  '.dsmp-sidebar-sparkle,.dsmp-stardea-glyph,.dsmp-stardea-star,.dsmp-stardea-rays,.dsmp-glyph-pen,.dsmp-glyph-ink{animation:none!important;transition-duration:.01ms!important}',
   '}',
 ].join('\n')

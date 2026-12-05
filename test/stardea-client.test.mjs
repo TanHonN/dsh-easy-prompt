@@ -133,8 +133,8 @@ async function boot({ ui = 'full', inject = 'sync' } = {}) {
   if (inject !== 'get') {
     ctx.inject = (names, callback) => {
       env.injected.push([...names])
-      // Only the ui session is ever provided by this fake host (configForms never is).
-      if (!names.includes('uiSession') || uiSession === undefined) return () => {}
+      // Run only when every dependency is provided; this fake host serves only uiSession.
+      if (uiSession === undefined || !names.every((name) => name === 'uiSession')) return () => {}
       const inner = { ...ctx, get: (name) => (name === 'uiSession' ? uiSession : undefined) }
       const run = () => TestRenderer.act(async () => { callback(inner) })
       if (inject === 'sync') callback(inner)
@@ -517,7 +517,8 @@ for (const action of ['askSubmit', 'askSkip', 'askCancel']) {
       const p = await openPanel(env, live)
       const waiting = row.toJSON()
       assert.equal(waiting.props['data-activity'], 'waiting')
-      assert.equal(waiting.children[0].props.className, undefined, 'the waiting icon has no animation class')
+      assert.equal(waiting.children[0].props.className, 'dsmp-sidebar-waiting')
+      assert.equal(waiting.children[0].props['data-mode'], 'standard', 'waiting uses the standard four-point star')
       assert.equal(waiting.props['aria-label'], 'sidebarRefineWaiting')
       assert.equal(other.toJSON(), null, 'no other session is waiting')
       for (const language of ['en', 'zh']) {
@@ -535,7 +536,8 @@ for (const action of ['askSubmit', 'askSkip', 'askCancel']) {
       const running = row.toJSON()
       assert.equal(running.props['data-activity'], 'running')
       assert.equal(running.props['aria-label'], 'sidebarRefineRunning')
-      assert.notEqual(running.children[0].children[0].props.d, waiting.children[0].children[0].props.d, 'different glyphs even with animations off')
+      assert.equal(running.children[0].props.className, 'dsmp-sidebar-sparkle')
+      assert.deepEqual(running.children[0].children, waiting.children[0].children, 'running and waiting use the same glyph')
       const [request] = net.to('answer')
       if (action === 'askSubmit') {
         await live.click()
