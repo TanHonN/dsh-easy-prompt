@@ -69,8 +69,7 @@ const DEFAULTS = Object.freeze({
   smartContext: true,
   fidelityGate: true,
   lengthGate: true,
-  // Size limit of the workspace knowledge file (SMARTER-PROMPT.md), in characters; 0 turns it off.
-  // Read in full at the start of every refinement, so it is kept to a small share of the prompt.
+  // Characters of existing SMARTER-PROMPT.md to use as context; 0 disables reading it.
   knowledgeChars: 4000,
   // Legacy effort for conversation-model calls outside the refinement flow.
   reasoningEffort: 'low',
@@ -92,7 +91,7 @@ export interface ResolvedConfig {
   readonly smartContext: boolean
   readonly fidelityGate: boolean
   readonly lengthGate: boolean
-  /** Size limit of the workspace knowledge file in characters; 0 turns the file off. */
+  /** Character limit for read-only workspace knowledge; 0 disables reading it. */
   readonly knowledgeChars: number
   readonly provider: string
   readonly model: string

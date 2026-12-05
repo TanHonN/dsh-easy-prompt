@@ -135,9 +135,9 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     return typeof web?.search === 'function' ? { search: (request, signal) => web.search!(request, signal) } : undefined
   }
 
-  // The workspace knowledge file lives in the session's workspace: the directory the session
+  // Read optional notes from the session's workspace: the directory the session
   // was created in (its header), not its current directory, which `cd` can move into a
-  // subfolder or elsewhere. Sessions without one get no knowledge file.
+  // subfolder or elsewhere. Sessions without a workspace have no notes.
   const knowledge = (sessionId: string): KnowledgeStore | undefined => {
     const sessions = service('sessions') as { get?: (id: string) => { header?: { cwd?: unknown } } | undefined } | undefined
     try {
@@ -161,11 +161,11 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     const target = modelFor(deps(settings), sessionId)
     if (!target.ok) return target
     const store = config.knowledgeChars > 0 ? knowledge(sessionId) : undefined
-    const loaded = store !== undefined ? await loadKnowledge(store, config.knowledgeChars) : undefined
+    const notes = store !== undefined ? await loadKnowledge(store, config.knowledgeChars) : ''
     let messages: unknown = []
     // Same source as the refinement's context: a broken session store reads as no conversation.
     try { messages = liveMessages(service('sessions') as SessionsFace | undefined, sessionId) } catch { messages = [] }
-    return nextSteps.request(sessionId, { llm: target.llm, route: target.route, config, messages, knowledge: loaded?.text ?? '' }, more, signal)
+    return nextSteps.request(sessionId, { llm: target.llm, route: target.route, config, messages, knowledge: notes }, more, signal)
   }
 
   // Auto-suggest (settings page): generate after every completed agent reply, whether or not the

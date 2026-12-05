@@ -22,7 +22,7 @@ import { Lookups, RoundBudget, WebLookup, type LookupSource, type WebFace } from
 import { normalizeOutput } from './normalize.js'
 import {
   answersPrompt, answersTurn, attachmentsPrompt, buildAttachmentContent, buildSystemPrompt, buildUserMessage,
-  followUpStatus, knowledgeUpdateTurn, lookupPrompt, questionsPrompt, skippedTurn, stardeaPrompt, stardeaTurn,
+  followUpStatus, lookupPrompt, questionsPrompt, skippedTurn, stardeaPrompt, stardeaTurn,
   type FollowUpState,
 } from './prompts.js'
 import { FOLLOW_UP_POLICY, questionsForReply } from './follow-up-policy.js'
@@ -34,7 +34,7 @@ import { SessionLookup } from './session-lookup.js'
 import { DEFAULT_CONVERSATION_EFFORT, DEFAULT_STARDEA_IDEAS, type ConversationEffort } from './settings-fields.js'
 import { IdeaBook, parseIdeas, type Stardea, type StardeaOutcome } from './stardea.js'
 import type { AnswerMemory } from './answer-memory.js'
-import { knowledgeBlock, loadKnowledge, parseKnowledgeUpdate, type KnowledgeStore, type LoadedKnowledge } from './workspace-knowledge.js'
+import { knowledgeBlock, loadKnowledge, type KnowledgeStore } from './workspace-knowledge.js'
 
 /** Stable error codes the client maps to localized copy. */
 export const ERR = {
@@ -132,13 +132,8 @@ export interface ImproveDeps {
   readonly readAttachments?: ((sessionId: string, wire: readonly unknown[], signal: AbortSignal) => Promise<readonly unknown[]>) | undefined
   /** Loads a session's messages for lookups; undefined when the host cannot. */
   readonly sessionMessages?: ((sessionId: string) => Promise<unknown>) | undefined
-  /** The workspace knowledge file of a session's workspace; undefined when it has none. */
+  /** Read-only workspace knowledge for a session; undefined when it has no workspace. */
   readonly knowledge?: ((sessionId: string) => KnowledgeStore | undefined) | undefined
-  /**
-   * Runs work that outlives the request (the knowledge update), after the outcome is
-   * returned; absent means the work is simply not awaited.
-   */
-  readonly background?: ((task: () => Promise<void>) => void) | undefined
 }
 
 /** One request. */
@@ -291,7 +286,7 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
 
   // ---- workspace knowledge: read first, like workspace instructions ----
   const store = cfg.knowledgeChars > 0 && input.sessionId !== '' ? deps.knowledge?.(input.sessionId) : undefined
-  const knowledge = store !== undefined ? await loadKnowledge(store, cfg.knowledgeChars) : undefined
+  const knowledge = store !== undefined ? await loadKnowledge(store, cfg.knowledgeChars) : ''
 
   // ---- context: the last turn always; more turns only when the draft cannot stand alone ----
   const trigger = cfg.smartContext && cfg.contextTurns > 0
@@ -371,7 +366,7 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
   // ---- first rewrite: may list missing information; a recalled memo answers it at once ----
   const first = await chat.step({
     // The knowledge opens the conversation, ahead of the task, like workspace instructions do.
-    text: [knowledgeBlock(knowledge?.text ?? ''), buildUserMessage(draft, contextBlock, '', memo !== undefined ? formatAnswers(memo.answered) : '')]
+    text: [knowledgeBlock(knowledge), buildUserMessage(draft, contextBlock, '', memo !== undefined ? formatAnswers(memo.answered) : '')]
       .filter((part) => part !== '').join('\n\n') + statusNote(askState(memo !== undefined ? 'limit' : 'unavailable')),
     content: attachmentContent,
   }, rewriteBudget, rewriteTools, input.signal)
@@ -460,11 +455,6 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
   memory?.forget(input.sessionId)
   const lookupsUsed = rewriteBudget.spent()
   const usage = chat.usage.report()
-  if (store !== undefined && knowledge !== undefined) {
-    const update = (): Promise<void> => updateKnowledge(chat, store, knowledge, cfg.knowledgeChars)
-    if (deps.background !== undefined) deps.background(update)
-    else void update()
-  }
   return {
     ok: true,
     text: split.prefix + final.text,
@@ -485,27 +475,4 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
       ...(reasoning !== undefined ? { reasoning } : {}),
     },
   }
-}
-
-/**
- * After a successful refinement, one more turn of the same conversation asks the model to
- * update the workspace knowledge file; it writes only a changed, complete version. Runs
- * after the outcome is returned, so the user never waits for it, and its failures are
- * swallowed: the knowledge is a convenience, the rewrite is already in the composer.
- *
- * @param chat - the refinement's conversation (its prefix is cached, so the turn is cheap).
- * @param store - the workspace's knowledge file.
- * @param knowledge - what the model saw at the start; a clipped file is left alone.
- * @param maxChars - the file's size limit in codepoints.
- */
-async function updateKnowledge(chat: RefineChat, store: KnowledgeStore, knowledge: LoadedKnowledge, maxChars: number): Promise<void> {
-  if (!knowledge.complete) return
-  try {
-    // Its own signal: the request that started the refinement has already been answered.
-    // The call is still bounded by the configured timeout.
-    const reply = await chat.step({ text: knowledgeUpdateTurn(maxChars) }, new RoundBudget(0), new Set(), new AbortController().signal)
-    if (!reply.ok) return
-    const next = parseKnowledgeUpdate(reply.text, knowledge.text, maxChars)
-    if (next !== null) await store.write(next)
-  } catch { /* the knowledge stays as it was */ }
 }

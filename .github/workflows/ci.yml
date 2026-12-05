@@ -56,7 +56,7 @@ jobs:
           test -f prompts/session-lookup.md
           test -f prompts/attachments.md
           test -f prompts/stardea.md
-          test -f prompts/knowledge-update.md
+          test -f prompts/next-steps.md
           pnpm exec tsc --noEmit --strict --skipLibCheck --module NodeNext --target ES2023 test/types/client-export.mts
           node --check lib/client.js
           node -e "import('./lib/index.js').then((m) => {

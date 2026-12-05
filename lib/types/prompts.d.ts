@@ -31,14 +31,6 @@ export declare function questionsPrompt(maxQuestions: number): string;
 export declare function lookupPrompt(maxRounds: number): string;
 /** The instruction for a draft that comes with attachments or earlier images. */
 export declare function attachmentsPrompt(): string;
-/**
- * The user turn, sent after a successful refinement, asking the model to update the
- * workspace knowledge file.
- *
- * @param maxChars - the file's size limit in codepoints.
- * @returns the turn text.
- */
-export declare function knowledgeUpdateTurn(maxChars: number): string;
 /** The instruction for the rewrite that folds the user's answers in. */
 export declare function answersPrompt(): string;
 /**

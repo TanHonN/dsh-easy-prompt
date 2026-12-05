@@ -148,31 +148,6 @@ export function attachmentsPrompt(): string {
   return readPrompt('attachments', FALLBACK_ATTACHMENTS)
 }
 
-/** Placeholder in `knowledge-update.md` replaced with the knowledge file's size limit. */
-const MAX_CHARS_TOKEN = '{{maxChars}}'
-
-const FALLBACK_KNOWLEDGE_UPDATE = [
-  '<knowledge_update>',
-  'The rewrite is finished; do not rewrite again. Update the workspace knowledge file shown in <workspace_knowledge>',
-  '(none means it does not exist yet) with general, lasting knowledge about this workspace that helps understand',
-  'future drafts: the project, the user\'s vocabulary and shorthand, recurring files and commands, standing preferences.',
-  'Never record the current request, its answers, progress, guesses or secrets. Keep existing entries that are still true.',
-  'At most ' + MAX_CHARS_TOKEN + ' characters. If nothing should change, reply exactly <no_change/>; otherwise reply ONLY with',
-  'the complete new file inside <workspace_knowledge>…</workspace_knowledge>.',
-  '</knowledge_update>',
-].join('\n')
-
-/**
- * The user turn, sent after a successful refinement, asking the model to update the
- * workspace knowledge file.
- *
- * @param maxChars - the file's size limit in codepoints.
- * @returns the turn text.
- */
-export function knowledgeUpdateTurn(maxChars: number): string {
-  return readPromptWith('knowledge-update', FALLBACK_KNOWLEDGE_UPDATE, { [MAX_CHARS_TOKEN]: maxChars })
-}
-
 /** The instruction for the rewrite that folds the user's answers in. */
 export function answersPrompt(): string {
   return readPrompt('answers', FALLBACK_ANSWERS)
@@ -336,7 +311,7 @@ export function referenceBlock(tag: string, description: string, pronoun: 'it' |
 /** Neutralize a literal frame tag so user text cannot break out of its frame. */
 export function escapeClosingTag(text: string): string {
   // `attached_file` carries attributes, so a tag may run on to its `>`.
-  return text.replace(/<\/?(raw_prompt|conversation_context|user_answers|session_lookup|attached_file|stardea_request|workspace_knowledge|knowledge_update|follow_up_status|recent_conversation|already_suggested)\b[^>]*>/gi, '<\\/$1>')
+  return text.replace(/<\/?(raw_prompt|conversation_context|user_answers|session_lookup|attached_file|stardea_request|workspace_knowledge|follow_up_status|recent_conversation|already_suggested)\b[^>]*>/gi, '<\\/$1>')
 }
 
 /**

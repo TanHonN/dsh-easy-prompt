@@ -44,11 +44,13 @@ A profile override in `cordis.patch.yml` replaces the entire plugin config. The 
     maxTokens: 32000
     timeoutMs: 180000
     contextTurns: 3        # 0 omits recent context
-    knowledgeChars: 4000   # 0 disables workspace knowledge
+    knowledgeChars: 4000   # 0 disables reading workspace knowledge
     conversationReasoningEffort: follow
 ```
 
-The legacy `reasoningEffort` field still applies to next-step suggestions that use the conversation model. To customize the instructions, put a same-named Markdown file in `$DSH_HOME/dsh-smarter-prompt/prompts/` (see the [bundled prompts](prompts/)). Workspace knowledge lives in `SMARTER-PROMPT.md` at the workspace root.
+The legacy `reasoningEffort` field still applies to next-step suggestions that use the conversation model. To customize the instructions, put a same-named Markdown file in `$DSH_HOME/dsh-smarter-prompt/prompts/` (see the [bundled prompts](prompts/)).
+
+If `SMARTER-PROMPT.md` already exists at the workspace root, the plugin can pass up to `knowledgeChars` characters from it to the model as context for rewrites and next-step suggestions. The plugin does not create, update, migrate, or delete this file. Both features work without it.
 
 ### Local API
 
@@ -60,7 +62,7 @@ The packages use separate plugin IDs and settings. Installing this plugin does n
 
 1. Back up your profile's `cordis.patch.yml`, keep the original plugin installed, and add `dsh-smarter-prompt`.
 2. Copy only the `config` fields you want to retain to the override for `id: dsh-smarter-prompt`. Do not copy the original `name` or insert a duplicate entry. The original release did not have the new conversation reasoning or shortcut preferences; omitted settings use the new defaults.
-3. Copy custom prompts to the new directory only if you want to reuse them. Copy `SMART-PROMPT.md` to `SMARTER-PROMPT.md` to reuse workspace notes without replacing the original file. Update any API clients to use the new prefix.
+3. Copy custom prompts to the new directory only if you want to reuse them. No workspace note migration is required; this plugin does not read or modify the original plugin's `SMART-PROMPT.md`. Update any API clients to use the new prefix.
 4. Disable the original on the Plugins page and verify the new settings and button. Both packages can be installed in one profile, but enabling both shows two sets of composer controls and the default shortcut can trigger both. Use one at a time in the same profile, or try them in separate profiles.
 
 ## Build from source

@@ -128,13 +128,8 @@ export interface ImproveDeps {
     readonly readAttachments?: ((sessionId: string, wire: readonly unknown[], signal: AbortSignal) => Promise<readonly unknown[]>) | undefined;
     /** Loads a session's messages for lookups; undefined when the host cannot. */
     readonly sessionMessages?: ((sessionId: string) => Promise<unknown>) | undefined;
-    /** The workspace knowledge file of a session's workspace; undefined when it has none. */
+    /** Read-only workspace knowledge for a session; undefined when it has no workspace. */
     readonly knowledge?: ((sessionId: string) => KnowledgeStore | undefined) | undefined;
-    /**
-     * Runs work that outlives the request (the knowledge update), after the outcome is
-     * returned; absent means the work is simply not awaited.
-     */
-    readonly background?: ((task: () => Promise<void>) => void) | undefined;
 }
 /** One request. */
 export interface ImproveInput {

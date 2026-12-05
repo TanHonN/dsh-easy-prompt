@@ -12,6 +12,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { resolveConfig } from '../lib/config.js'
 import { apply } from '../lib/index.js'
 import { NextStepBook, SUGGESTION_COUNT, conversationKey, parseSuggestions } from '../lib/next-steps.js'
@@ -99,11 +102,11 @@ test('NS-6 concurrent requests share one generation; a failure keeps earlier sug
 
 // ================================================================ the route and auto-suggest
 
-function mountPlugin(raw = {}, script = []) {
+function mountPlugin(raw = {}, script = [], workspaceRoot) {
   const llm = stubLlm(script)
   const routes = []
   const listeners = {}
-  const sessions = { get: (id) => (id === 's1' ? { header: {}, deriveMessages: () => CONVO } : id === 'blank' ? { header: {}, deriveMessages: () => [] } : undefined) }
+  const sessions = { get: (id) => (id === 's1' ? { header: { cwd: workspaceRoot }, deriveMessages: () => CONVO } : id === 'blank' ? { header: {}, deriveMessages: () => [] } : undefined) }
   const services = { llm, sessions, agentDefaultModel: { currentSelection: () => ROUTE } }
   const ctx = {
     ...services,
@@ -149,6 +152,25 @@ test('NS-7 POST /suggest: get, then get again (no call), then more; bad bodies a
     assert.equal((await post(route, 'suggest', bad)).code, 'BAD_BODY', JSON.stringify(bad))
   }
   assert.equal((await post(route, 'suggest', { sessionId: 'blank', request: 'get' })).code, 'NO_CONTEXT')
+})
+
+test('POST /suggest uses existing workspace notes only when reading is enabled', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'next-steps-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const file = join(root, 'SMARTER-PROMPT.md')
+  const notes = '\n- Integration tests run with pnpm.\n'
+  await writeFile(file, notes)
+
+  for (const [config, enabled] of [[{}, true], [{ knowledgeChars: 0 }, false]]) {
+    const { route, llm } = mountPlugin(config, [reply('A1', 'A2')], root)
+    const result = await post(route, 'suggest', { sessionId: 's1', request: 'get' })
+    assert.deepEqual([result.ok, result.suggestions], [true, ['A1', 'A2']])
+    assert.equal(llm.calls.length, 1)
+    const messages = JSON.stringify(llm.calls[0].messages)
+    assert.equal(messages.includes('<workspace_knowledge>'), enabled)
+    assert.equal(messages.includes(notes.trim()), enabled)
+  }
+  assert.equal(await readFile(file, 'utf8'), notes)
 })
 
 test('NS-8 auto-suggest off (default): a completed turn makes no call', async () => {

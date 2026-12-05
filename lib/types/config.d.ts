@@ -51,7 +51,7 @@ export interface ResolvedConfig {
     readonly smartContext: boolean;
     readonly fidelityGate: boolean;
     readonly lengthGate: boolean;
-    /** Size limit of the workspace knowledge file in characters; 0 turns the file off. */
+    /** Character limit for read-only workspace knowledge; 0 disables reading it. */
     readonly knowledgeChars: number;
     readonly provider: string;
     readonly model: string;
