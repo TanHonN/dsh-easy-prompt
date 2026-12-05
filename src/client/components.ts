@@ -2,7 +2,7 @@
  * The visible pieces: the composer button (star, or Revert | Retry after a refine), the
  * status bar, and the follow-up panel that takes the composer seat while questions are open.
  *
- * @module dsh-smart-prompt/client/components
+ * @module dsh-smarter-prompt/client/components
  */
 
 import React from 'react'
@@ -49,9 +49,9 @@ export function SidebarRefineActivity({ sessionId, t }: { sessionId: string; t: 
 
   const running = activity === 'running'
   const label = t(running ? 'sidebarRefineRunning' : 'sidebarRefineWaiting')
-  return React.createElement('span', { className: 'dip-sidebar-activity', 'data-activity': activity, role: 'img', 'aria-label': label, title: label },
+  return React.createElement('span', { className: 'dsmp-sidebar-activity', 'data-activity': activity, role: 'img', 'aria-label': label, title: label },
     React.createElement('svg', {
-      className: running ? 'dip-sidebar-spinner' : undefined,
+      className: running ? 'dsmp-sidebar-spinner' : undefined,
       viewBox: '0 0 12 12', width: '12', height: '12', 'aria-hidden': 'true', focusable: 'false',
     },
       React.createElement('path', {
@@ -99,7 +99,7 @@ export function StrokeIcon(className: string, kind: keyof typeof STROKE_ICON_PAT
  * keeps the composer's focus on press.
  */
 function capsuleButton(className: string, icon: keyof typeof STROKE_ICON_PATH, title: string, label: string, onClick: (event: React.MouseEvent) => void, disabled?: boolean): React.ReactElement {
-  return React.createElement('button', { type: 'button', className, title, disabled, onMouseDown: keepComposerFocus, onClick }, StrokeIcon('dip-capsule-icon', icon), label)
+  return React.createElement('button', { type: 'button', className, title, disabled, onMouseDown: keepComposerFocus, onClick }, StrokeIcon('dsmp-capsule-icon', icon), label)
 }
 
 /** Four-point sparkle outline on a 16x16 grid, centred on (8, 8); the Stardea glyph reuses it. */
@@ -120,15 +120,15 @@ const STARDEA_STAR_TRANSFORM = 'translate(8 8) scale(.68) translate(-8 -8)'
 export function StardeaGlyph(pops: number): React.ReactElement {
   return React.createElement('svg', {
     key: pops,
-    className: 'dip-stardea-glyph',
+    className: 'dsmp-stardea-glyph',
     viewBox: '0 0 16 16',
     'data-pop': pops > 0 ? 'true' : 'false',
     'aria-hidden': 'true',
     focusable: 'false',
   },
-  React.createElement('g', { className: 'dip-stardea-star' },
+  React.createElement('g', { className: 'dsmp-stardea-star' },
     React.createElement('path', { d: SPARKLE_PATH, transform: STARDEA_STAR_TRANSFORM, fill: 'currentColor' })),
-  React.createElement('path', { className: 'dip-stardea-rays', d: STARDEA_RAYS_PATH, fill: 'none', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round' }),
+  React.createElement('path', { className: 'dsmp-stardea-rays', d: STARDEA_RAYS_PATH, fill: 'none', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round' }),
   )
 }
 
@@ -165,10 +165,10 @@ const MODE_GLYPH: Readonly<Record<Mode, readonly GlyphPath[]>> = {
     { d: 'M8.5 9.6V2.5H1.5v12h7v-1.6M3.5 5.5h3M3.5 8h3M3.5 10.5h2.2', paint: 'stroke' },
     // The handwriting stroke the pen is drawing; it ends at the pen's point. While a rewrite runs
     // it is written out again and again (styles.ts).
-    { d: 'M3.5 12.6c.8-.7 1.5.6 2.3 0s1.2-.4 1.9-.4', paint: 'stroke', className: 'dip-glyph-ink', pathLength: '1' },
+    { d: 'M3.5 12.6c.8-.7 1.5.6 2.3 0s1.2-.4 1.9-.4', paint: 'stroke', className: 'dsmp-glyph-ink', pathLength: '1' },
     // The sparkle, narrowed and lengthened, tilted 40 degrees so its lower point lands at (8, 12).
     // While a rewrite runs it travels along the handwriting stroke (styles.ts).
-    { d: SPARKLE_PATH, paint: 'fill', transform: 'translate(11.41 7.94) rotate(40) scale(.42 .78) translate(-8 -8)', groupClassName: 'dip-glyph-pen' },
+    { d: SPARKLE_PATH, paint: 'fill', transform: 'translate(11.41 7.94) rotate(40) scale(.42 .78) translate(-8 -8)', groupClassName: 'dsmp-glyph-pen' },
   ],
   light: [{ d: 'M9.6 1.2L3.2 9.2h4.1l-1 5.6 6.5-8.1H8.6l1-5.5z', paint: 'fill' }],
 }
@@ -224,10 +224,10 @@ function readAttachmentIds(props: SeatProps): readonly string[] {
  */
 function SuggestRays(): React.ReactElement {
   const { centre, tips, strokeWidth } = SUGGEST_RAYS
-  return React.createElement('svg', { className: 'dip-rays', viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' },
+  return React.createElement('svg', { className: 'dsmp-rays', viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' },
     ...tips.map(([x, y], index) => React.createElement('path', {
       key: index,
-      className: 'dip-ray',
+      className: 'dsmp-ray',
       d: 'M' + String(centre) + ' ' + String(centre) + 'L' + String(x) + ' ' + String(y),
       fill: 'none', stroke: 'currentColor', strokeWidth: String(strokeWidth), strokeLinecap: 'round',
     })))
@@ -425,12 +425,12 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
   }, [sessionId, actions, draft, revision, attachmentIds, t])
 
   if (conflict && sessionId !== undefined) {
-    return React.createElement('div', { className: 'dip-root', role: 'group', 'aria-label': t('pendingResult') },
-      capsuleButton('dip-apply', 'apply', t('applyResultHint'), t('applyResult'), () => {
+    return React.createElement('div', { className: 'dsmp-root', role: 'group', 'aria-label': t('pendingResult') },
+      capsuleButton('dsmp-apply', 'apply', t('applyResultHint'), t('applyResult'), () => {
         if (actions !== null && !frozen) applyRefine(sessionId, draft, revision, actions, true)
       }, actions === null || frozen),
-      React.createElement('span', { className: 'dip-divider', 'aria-hidden': 'true' }),
-      capsuleButton('dip-revert', 'close', t('discardResultHint'), t('discardResult'), () => {
+      React.createElement('span', { className: 'dsmp-divider', 'aria-hidden': 'true' }),
+      capsuleButton('dsmp-revert', 'close', t('discardResultHint'), t('discardResult'), () => {
         if (storeFor(sessionId).phase === 'pending') clear(sessionId)
       }),
     )
@@ -439,12 +439,12 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
   if (refined) {
     // After a refine the button itself becomes the Revert | Retry | Iterate capsule: the same
     // plate, three segments split by hairline dividers (user decision: a third segment, not a menu).
-    return React.createElement('div', { className: 'dip-root', 'data-refined': 'true', role: 'group' },
-      capsuleButton('dip-revert', 'revert', t('revertTitle'), t('revert'), onRevert),
-      React.createElement('span', { className: 'dip-divider', 'aria-hidden': 'true' }),
-      capsuleButton('dip-retry', 'retry', t('retryTitle'), t('retry'), onRetry),
-      React.createElement('span', { className: 'dip-divider', 'aria-hidden': 'true' }),
-      capsuleButton('dip-iterate', 'iterate', t('iterateTitle'), t('iterate'), onIterate),
+    return React.createElement('div', { className: 'dsmp-root', 'data-refined': 'true', role: 'group' },
+      capsuleButton('dsmp-revert', 'revert', t('revertTitle'), t('revert'), onRevert),
+      React.createElement('span', { className: 'dsmp-divider', 'aria-hidden': 'true' }),
+      capsuleButton('dsmp-retry', 'retry', t('retryTitle'), t('retry'), onRetry),
+      React.createElement('span', { className: 'dsmp-divider', 'aria-hidden': 'true' }),
+      capsuleButton('dsmp-iterate', 'iterate', t('iterateTitle'), t('iterate'), onIterate),
     )
   }
 
@@ -453,7 +453,7 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
   // capsule around the button, which then keeps the pointer for the rest of the slide.
   return React.createElement('div', {
     ref: rootRef,
-    className: 'dip-root',
+    className: 'dsmp-root',
     'data-busy': busy ? 'true' : 'false',
     'data-mode': modeState.mode,
     // Absent with a draft, and while disabled (no reply yet, agent replying): a disabled star stays
@@ -466,7 +466,7 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
   },
   React.createElement('button', {
     type: 'button',
-    className: 'dip-btn',
+    className: 'dsmp-btn',
     onMouseDown: keepComposerFocus,
     disabled: isDisabled,
     'aria-label': suggestMode ? t('suggestAria') : t('buttonAria'),
@@ -475,7 +475,7 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     title,
     onClick,
   },
-  ModeIcon('dip-icon', modeState.mode),
+  ModeIcon('dsmp-icon', modeState.mode),
   SuggestRays(),
   ),
   slide.bar !== null ? SlideBar({ view: slide.bar, t }) : null,
@@ -513,22 +513,22 @@ function SlideBar(props: { view: SlideBarView; t: TFn }): React.ReactElement | n
   if (createPortal === null || typeof document === 'undefined' || document.body === null || document.body === undefined) return null
   const index = MODE_ORDER.indexOf(view.selected)
   return createPortal(React.createElement('div', {
-    className: 'dip-slide',
+    className: 'dsmp-slide',
     role: 'listbox',
     'aria-label': t('settingsMode'),
     style: { left: view.left, bottom: view.bottom, transformOrigin: String(view.originX) + 'px 100%' },
   },
-  React.createElement('span', { className: 'dip-slide-thumb', 'aria-hidden': 'true', style: { transform: 'translateX(' + String(index * SLIDE.segmentPx) + 'px)' } }),
+  React.createElement('span', { className: 'dsmp-slide-thumb', 'aria-hidden': 'true', style: { transform: 'translateX(' + String(index * SLIDE.segmentPx) + 'px)' } }),
   ...MODE_ORDER.map((mode) => React.createElement('span', {
     key: mode,
-    className: 'dip-slide-seg',
+    className: 'dsmp-slide-seg',
     role: 'option',
     'data-mode': mode,
     'data-selected': mode === view.selected ? 'true' : 'false',
     'aria-selected': mode === view.selected,
   },
-  ModeIcon('dip-slide-icon', mode),
-  React.createElement('span', { className: 'dip-slide-label' }, t(SLIDE_LABEL[mode])),
+  ModeIcon('dsmp-slide-icon', mode),
+  React.createElement('span', { className: 'dsmp-slide-label' }, t(SLIDE_LABEL[mode])),
   )),
   ), document.body)
 }
@@ -551,21 +551,21 @@ export function OnboardingWindow(props: { t: TFn }): React.ReactElement | null {
   const { mode } = useModeState()
   const titleId = React.useId()
   if (!open) return null
-  return React.createElement('div', { className: 'dip-onboard', role: 'dialog', 'aria-labelledby': titleId, onClick: keepInOverlay },
-    React.createElement('div', { className: 'dip-onboard-head' },
-      React.createElement('p', { id: titleId, className: 'dip-onboard-title' }, t('onboardingTitle')),
-      React.createElement('button', { type: 'button', className: 'dip-onboard-close', 'aria-label': t('onboardingClose'), title: t('onboardingClose'), onMouseDown: keepComposerFocus, onClick: dismissOnboarding },
-        StrokeIcon('dip-onboard-close-icon', 'close'))),
-    React.createElement('p', { className: 'dip-onboard-text' }, t('onboardingDrag')),
-    React.createElement('ul', { className: 'dip-onboard-modes' },
-      ...MODE_ORDER.map((value) => React.createElement('li', { key: value, className: 'dip-onboard-mode', 'data-mode': value, 'data-active': value === mode ? 'true' : 'false' },
-        ModeIcon('dip-onboard-icon', value),
-        React.createElement('span', { className: 'dip-onboard-desc' },
+  return React.createElement('div', { className: 'dsmp-onboard', role: 'dialog', 'aria-labelledby': titleId, onClick: keepInOverlay },
+    React.createElement('div', { className: 'dsmp-onboard-head' },
+      React.createElement('p', { id: titleId, className: 'dsmp-onboard-title' }, t('onboardingTitle')),
+      React.createElement('button', { type: 'button', className: 'dsmp-onboard-close', 'aria-label': t('onboardingClose'), title: t('onboardingClose'), onMouseDown: keepComposerFocus, onClick: dismissOnboarding },
+        StrokeIcon('dsmp-onboard-close-icon', 'close'))),
+    React.createElement('p', { className: 'dsmp-onboard-text' }, t('onboardingDrag')),
+    React.createElement('ul', { className: 'dsmp-onboard-modes' },
+      ...MODE_ORDER.map((value) => React.createElement('li', { key: value, className: 'dsmp-onboard-mode', 'data-mode': value, 'data-active': value === mode ? 'true' : 'false' },
+        ModeIcon('dsmp-onboard-icon', value),
+        React.createElement('span', { className: 'dsmp-onboard-desc' },
           t(MODE_COPY[value].hint),
-          value === DEFAULT_MODE ? React.createElement('span', { className: 'dip-onboard-tag' }, t('onboardingDefault')) : null)))),
-    React.createElement('p', { className: 'dip-onboard-text dip-onboard-note' }, t('onboardingSettings')),
-    React.createElement('div', { className: 'dip-onboard-foot' },
-      React.createElement('button', { type: 'button', className: 'dip-onboard-ok', onMouseDown: keepComposerFocus, onClick: dismissOnboarding }, t('onboardingDismiss'))),
+          value === DEFAULT_MODE ? React.createElement('span', { className: 'dsmp-onboard-tag' }, t('onboardingDefault')) : null)))),
+    React.createElement('p', { className: 'dsmp-onboard-text dsmp-onboard-note' }, t('onboardingSettings')),
+    React.createElement('div', { className: 'dsmp-onboard-foot' },
+      React.createElement('button', { type: 'button', className: 'dsmp-onboard-ok', onMouseDown: keepComposerFocus, onClick: dismissOnboarding }, t('onboardingDismiss'))),
   )
 }
 
@@ -578,7 +578,7 @@ function MoreSuggestionsButton(props: { busy: boolean; t: TFn; onClick: () => vo
   const [pops, setPops] = React.useState(0)
   return React.createElement('button', {
     type: 'button',
-    className: 'dip-stardea dip-suggest-more',
+    className: 'dsmp-stardea dsmp-suggest-more',
     'aria-label': t('suggestMoreTitle'),
     title: t('suggestMoreTitle'),
     'data-busy': busy ? 'true' : 'false',
@@ -587,7 +587,7 @@ function MoreSuggestionsButton(props: { busy: boolean; t: TFn; onClick: () => vo
     onClick: () => { setPops((count: number) => count + 1); props.onClick() },
   },
   StardeaGlyph(pops),
-  React.createElement('span', { className: 'dip-stardea-label' }, t('suggestMore')),
+  React.createElement('span', { className: 'dsmp-stardea-label' }, t('suggestMore')),
   )
 }
 
@@ -607,28 +607,28 @@ export function SuggestPopover(props: { sessionId?: string; t: TFn }): React.Rea
   if (!suggest.open) return null
   const loading = suggest.generating
   const note = suggest.error !== null
-    ? React.createElement('p', { className: 'dip-suggest-note', 'data-kind': 'error', role: 'alert' }, suggest.error)
-    : React.createElement('p', { className: 'dip-suggest-note', role: 'status' }, loading ? t('suggestLoading') : t('suggestMoreHint'))
-  const footer = React.createElement('div', { className: 'dip-suggest-foot' },
+    ? React.createElement('p', { className: 'dsmp-suggest-note', 'data-kind': 'error', role: 'alert' }, suggest.error)
+    : React.createElement('p', { className: 'dsmp-suggest-note', role: 'status' }, loading ? t('suggestLoading') : t('suggestMoreHint'))
+  const footer = React.createElement('div', { className: 'dsmp-suggest-foot' },
     note,
     React.createElement(MoreSuggestionsButton, { busy: suggest.controller !== null, t, onClick: () => { requestMoreSuggestions(sessionId, t) } }))
-  return React.createElement('div', { className: 'dip-suggest', role: 'dialog', 'aria-labelledby': titleId, 'aria-busy': loading, onClick: keepInOverlay },
-    React.createElement('div', { className: 'dip-suggest-head' },
-      React.createElement('p', { id: titleId, className: 'dip-suggest-title' }, t('suggestTitleHead')),
+  return React.createElement('div', { className: 'dsmp-suggest', role: 'dialog', 'aria-labelledby': titleId, 'aria-busy': loading, onClick: keepInOverlay },
+    React.createElement('div', { className: 'dsmp-suggest-head' },
+      React.createElement('p', { id: titleId, className: 'dsmp-suggest-title' }, t('suggestTitleHead')),
       React.createElement('button', {
-        type: 'button', className: 'dip-onboard-close', 'aria-label': t('suggestClose'), title: t('suggestClose'),
+        type: 'button', className: 'dsmp-onboard-close', 'aria-label': t('suggestClose'), title: t('suggestClose'),
         onMouseDown: keepComposerFocus, onClick: () => { dismissSuggest(sessionId) },
-      }, StrokeIcon('dip-onboard-close-icon', 'close'))),
-    React.createElement('ul', { className: 'dip-suggest-list' },
+      }, StrokeIcon('dsmp-onboard-close-icon', 'close'))),
+    React.createElement('ul', { className: 'dsmp-suggest-list' },
       // Suggestions not yet confirmed for this point are from a past round: only placeholders show.
       ...(suggest.current ? suggest.suggestions : []).map((text) => React.createElement('li', { key: text },
         React.createElement('button', {
-          type: 'button', className: 'dip-suggest-item', onMouseDown: keepComposerFocus,
+          type: 'button', className: 'dsmp-suggest-item', onMouseDown: keepComposerFocus,
           onClick: () => { pickSuggestion(sessionId, text, state.actions) },
         }, text))),
       // The row on its way: placeholder cards where it will land.
       ...(loading ? Array.from({ length: SUGGEST_COLUMNS }, (_unused, index) => React.createElement('li', { key: 'loading-' + String(index), 'aria-hidden': 'true' },
-        React.createElement('div', { className: 'dip-suggest-item', 'data-loading': 'true' }))) : [])),
+        React.createElement('div', { className: 'dsmp-suggest-item', 'data-loading': 'true' }))) : [])),
     footer,
   )
 }
@@ -669,7 +669,7 @@ function certificate(meta: Meta, t: TFn): string {
   return parts.join(' \u00b7 ')
 }
 
-/** Exit duration of the status bubble; must match `dip-bar-out` in styles.ts. */
+/** Exit duration of the status bubble; must match `dsmp-bar-out` in styles.ts. */
 const BUBBLE_EXIT_MS = 160
 /** How long a success bubble stays before it hides. */
 const BUBBLE_DONE_MS = 8000
@@ -766,13 +766,13 @@ export function StatusBar(props: { sessionId?: string; t: TFn }): React.ReactEle
   if (visible === null) return null
   const canRetry = visible.kind === 'error' && state !== null && splitCommand(state.backup).body !== ''
   return React.createElement('div', {
-    className: 'dip-bar',
+    className: 'dsmp-bar',
     'data-kind': visible.kind,
     'data-state': bubble === null ? 'leaving' : 'entering',
   },
-  React.createElement('span', { className: 'dip-bar-text', title: visible.kind !== 'error' ? visible.text : undefined, role: visible.kind === 'pending' ? 'status' : undefined }, visible.text),
+  React.createElement('span', { className: 'dsmp-bar-text', title: visible.kind !== 'error' ? visible.text : undefined, role: visible.kind === 'pending' ? 'status' : undefined }, visible.text),
   canRetry
-    ? capsuleButton('dip-bar-retry', 'retry', t('retryFailedTitle'), t('retry'), onRetry)
+    ? capsuleButton('dsmp-bar-retry', 'retry', t('retryFailedTitle'), t('retry'), onRetry)
     : null,
   )
 }

@@ -1,7 +1,7 @@
 /**
  * Modules the host's module loader serves to this bundle at run time (see the tsdown externals).
  *
- * @module dsh-smart-prompt/client/host-modules
+ * @module dsh-smarter-prompt/client/host-modules
  */
 
 /** The module loader's require, when the bundle runs under it. */

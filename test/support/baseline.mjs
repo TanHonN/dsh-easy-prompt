@@ -39,7 +39,7 @@ export async function loadBaseline(ref = BASELINE_REF) {
   } catch {
     return { skip: 'no git checkout with ' + ref + ' to compare against' }
   }
-  const dir = mkdtempSync(join(tmpdir(), 'dsh-smart-prompt-baseline-'))
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-smarter-prompt-baseline-'))
   const dispose = () => rmSync(dir, { recursive: true, force: true })
   try {
     execFileSync('tar', ['-x', '-C', dir], { input: tar })

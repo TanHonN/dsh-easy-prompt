@@ -10,7 +10,7 @@
  * bundle, and described structurally here, so a primitives version skew degrades to "no
  * settings section" instead of breaking the composer button.
  *
- * @module dsh-smart-prompt/client/settings
+ * @module dsh-smarter-prompt/client/settings
  */
 
 import React from 'react'
@@ -23,9 +23,9 @@ import type { TFn } from './components.js'
 import { isShortcutComposition, refineShortcutFromKey } from './shortcut.js'
 
 /** Profile entry id of the host half (cordis.patch.yml) — the configForms key. */
-export const ENTRY_ID = 'dsh-smart-prompt'
+export const ENTRY_ID = 'dsh-smarter-prompt'
 /** Package name — the `plugins.bundle.config` key. */
-export const PACKAGE_NAME = 'dsh-smart-prompt'
+export const PACKAGE_NAME = 'dsh-smarter-prompt'
 
 /** Field names, as declared in the host Config. */
 export const FIELD = {
@@ -360,23 +360,23 @@ function ShortcutRecorder({ value, edit, disabled, t }: {
     edit(next)
     stop()
   }
-  return React.createElement('div', { className: 'dip-set-shortcut' },
-    React.createElement('div', { className: 'dip-set-shortcut-controls' },
+  return React.createElement('div', { className: 'dsmp-set-shortcut' },
+    React.createElement('div', { className: 'dsmp-set-shortcut-controls' },
       React.createElement('span', null, isDefault ? t('settingsShortcutBothShift') : value || t('settingsShortcutUnset')),
       React.createElement('button', {
-        ref: recordButton, type: 'button', className: 'dip-set-shortcut-button', disabled,
+        ref: recordButton, type: 'button', className: 'dsmp-set-shortcut-button', disabled,
         'aria-label': t('settingsShortcut') + ' · ' + recordLabel,
         onClick: () => setStatus(recording ? 'idle' : 'recording'), onKeyDown, onBlur: stop,
       }, recordLabel),
       value !== '' ? React.createElement('button', {
-        type: 'button', className: 'dip-set-shortcut-button', disabled,
+        type: 'button', className: 'dsmp-set-shortcut-button', disabled,
         onClick: () => changeAndFocus(''),
       }, t('settingsShortcutClear')) : null,
       !isDefault ? React.createElement('button', {
-        type: 'button', className: 'dip-set-shortcut-button', disabled,
+        type: 'button', className: 'dsmp-set-shortcut-button', disabled,
         onClick: () => changeAndFocus(DEFAULT_REFINE_SHORTCUT),
       }, t('settingsShortcutRestore')) : null),
-    React.createElement('div', { className: 'dip-set-hint', role: 'status' }, recording
+    React.createElement('div', { className: 'dsmp-set-hint', role: 'status' }, recording
       ? t(status === 'invalid' ? 'settingsShortcutInvalid' : 'settingsShortcutWaiting') : null))
 }
 
@@ -402,12 +402,12 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
 
     // `tip`: an optional second line under the hint, for a usage tip rather than a description.
     const row = (label: string, hint: string, control: React.ReactNode, tip?: string): React.ReactElement =>
-      React.createElement('div', { className: 'dip-set-row' },
-        React.createElement('div', { className: 'dip-set-text' },
-          React.createElement('div', { className: 'dip-set-label' }, label),
-          React.createElement('div', { className: 'dip-set-hint' }, hint),
-          tip !== undefined ? React.createElement('div', { className: 'dip-set-hint dip-set-tip' }, tip) : null),
-        React.createElement('div', { className: 'dip-set-control' }, control))
+      React.createElement('div', { className: 'dsmp-set-row' },
+        React.createElement('div', { className: 'dsmp-set-text' },
+          React.createElement('div', { className: 'dsmp-set-label' }, label),
+          React.createElement('div', { className: 'dsmp-set-hint' }, hint),
+          tip !== undefined ? React.createElement('div', { className: 'dsmp-set-hint dsmp-set-tip' }, tip) : null),
+        React.createElement('div', { className: 'dsmp-set-control' }, control))
 
     // One whole-number row; every number field shares the same input and validation.
     const numberRow = (key: NumberKey, onEdit: (text: string) => void): React.ReactElement => {
@@ -415,7 +415,7 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
       const value = state[key]
       return row(t(spec.label), t(spec.hint),
         React.createElement('input', {
-          className: 'dip-set-number',
+          className: 'dsmp-set-number',
           type: 'number',
           min: spec.min,
           max: Number.isFinite(spec.max) ? spec.max : undefined,
@@ -463,15 +463,15 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
         onChange: (next) => { props.setSource(next as Source) },
       })),
     state.source === 'dedicated'
-      ? React.createElement('div', { className: 'dip-set-dedicated' },
+      ? React.createElement('div', { className: 'dsmp-set-dedicated' },
         state.catalog.status === 'error'
-          ? React.createElement('p', { className: 'dip-set-error', role: 'alert' }, t('settingsCatalogError'), ' ',
-            React.createElement('button', { type: 'button', className: 'dip-set-link', onClick: props.refreshCatalog }, t('settingsRetry')))
+          ? React.createElement('p', { className: 'dsmp-set-error', role: 'alert' }, t('settingsCatalogError'), ' ',
+            React.createElement('button', { type: 'button', className: 'dsmp-set-link', onClick: props.refreshCatalog }, t('settingsRetry')))
           : null,
-        React.createElement('label', { className: 'dip-set-field' },
-          React.createElement('span', { className: 'dip-set-label' }, t('settingsPickModel')),
+        React.createElement('label', { className: 'dsmp-set-field' },
+          React.createElement('span', { className: 'dsmp-set-label' }, t('settingsPickModel')),
           React.createElement('select', {
-            className: 'dip-set-select',
+            className: 'dsmp-set-select',
             value: routeValue,
             disabled: disabled || state.catalog.status === 'loading',
             onChange: (event: React.ChangeEvent<HTMLSelectElement>) => {
@@ -491,10 +491,10 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
             ...group.models.map((model) => React.createElement('option', { key: model.id, value: group.id + ROUTE_SEP + model.id }, model.name)))),
           )),
         efforts.length > 0
-          ? React.createElement('label', { className: 'dip-set-field' },
-            React.createElement('span', { className: 'dip-set-label' }, t('settingsEffort')),
+          ? React.createElement('label', { className: 'dsmp-set-field' },
+            React.createElement('span', { className: 'dsmp-set-label' }, t('settingsEffort')),
             React.createElement('select', {
-              className: 'dip-set-select',
+              className: 'dsmp-set-select',
               value: state.effort,
               disabled,
               onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { props.setEffort(event.target.value) },
@@ -503,11 +503,11 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
             ...efforts.map((effort) => React.createElement('option', { key: effort.id, value: effort.id }, effort.name))))
           : null,
         state.provider === '' || state.model === ''
-          ? React.createElement('p', { className: 'dip-set-error' }, t('settingsPickModelRequired'))
+          ? React.createElement('p', { className: 'dsmp-set-error' }, t('settingsPickModelRequired'))
           : null)
       : row(t('settingsConversationEffort'), t('settingsConversationEffortHint'),
         React.createElement('select', {
-          className: 'dip-set-select',
+          className: 'dsmp-set-select',
           'aria-label': t('settingsConversationEffort'),
           value: state.conversationEffort,
           disabled,

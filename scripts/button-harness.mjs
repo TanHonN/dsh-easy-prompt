@@ -7,7 +7,7 @@
  *  - dsh-plan-board: the .pb-entry CSS strings out of its source and a DOM faithful to its
  *    render function (aurora, ring, orb SVG, label, dot, shine).
  *
- * The page exposes window.__DIP_BOXES__ (label and pill boxes in CSS px) so the rendered
+ * The page exposes window.__DSMP_BOXES__ (label and pill boxes in CSS px) so the rendered
  * text-versus-plate contrast can be measured from pixels — the plate is a gradient, so
  * computed colours cannot answer it.
  *
@@ -116,7 +116,7 @@ const vars = (t) => Object.entries(THEMES[t]).filter(([k]) => k.startsWith('--')
 
 const row = (theme) => [
   '<section class="row" data-theme="' + theme + '" style="' + vars(theme) + ';background:' + THEMES[theme].page + '">',
-  '  <div class="side"><div class="cap" style="color:' + THEMES[theme].cap + '">dsh-smart-prompt</div>',
+  '  <div class="side"><div class="cap" style="color:' + THEMES[theme].cap + '">dsh-smarter-prompt</div>',
   '    <div class="seatwrap" id="mine-' + theme + '">' + markup + '</div></div>',
   '  <div class="side"><div class="cap" style="color:' + THEMES[theme].cap + '">dsh-plan-board (reference)</div>',
   '    <div class="seatwrap" id="theirs-' + theme + '">' + pbButton + '</div></div>',
@@ -125,12 +125,12 @@ const row = (theme) => [
 
 const boxes = [
   '<script>',
-  'window.__DIP_BOXES__ = () => {',
+  'window.__DSMP_BOXES__ = () => {',
   '  const out = {}',
   '  for (const theme of ["dark", "light"]) {',
   '    const scope = "#mine-" + theme',
-  '    const chip = document.querySelector(scope + " .dip-root")',
-  '    const label = document.querySelector(scope + " .dip-label")',
+  '    const chip = document.querySelector(scope + " .dsmp-root")',
+  '    const label = document.querySelector(scope + " .dsmp-label")',
   '    if (!chip || !label) continue',
   '    const box = (sel) => {',
   '      const el = document.querySelector(scope + " " + sel)',
@@ -138,12 +138,12 @@ const boxes = [
   '      const b = el.getBoundingClientRect()',
   '      return { x: b.x, y: b.y, w: b.width, h: b.height }',
   '    }',
-  '    out[theme] = { chip: box(".dip-root"), main: box(".dip-btn"), label: box(".dip-label"),',
-  '      spark: box(".dip-spark"), divider: box(".dip-divider"), chevron: box(".dip-chevron"),',
-  '      caret: box(".dip-caret"), arc: box(".dip-arc") }',
+  '    out[theme] = { chip: box(".dsmp-root"), main: box(".dsmp-btn"), label: box(".dsmp-label"),',
+  '      spark: box(".dsmp-spark"), divider: box(".dsmp-divider"), chevron: box(".dsmp-chevron"),',
+  '      caret: box(".dsmp-caret"), arc: box(".dsmp-arc") }',
   '  }',
   '  const mock = document.querySelector("#concise-mock")',
-  '  const simChip = document.querySelector("#sim-mine .dip-root")',
+  '  const simChip = document.querySelector("#sim-mine .dsmp-root")',
   '  const picker = document.querySelector("#picker-mock")',
   '  if (mock !== null && simChip !== null && picker !== null) {',
   '    const mb = mock.getBoundingClientRect(), cb = simChip.getBoundingClientRect(), pb = picker.getBoundingClientRect()',
@@ -186,7 +186,7 @@ const html = [
   '</body></html>',
 ].join('\n')
 
-const out = process.argv[2] ?? '/tmp/dip-button-harness.html'
+const out = process.argv[2] ?? '/tmp/dsmp-button-harness.html'
 writeFileSync(out, html)
 console.log('harness written:', out)
 console.log('my css chars:', mineCss.length, '| plan-board css chars:', pbCss.length)

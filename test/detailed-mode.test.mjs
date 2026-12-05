@@ -24,7 +24,7 @@ import { Config, readLiveSettings, resolveConfig } from '../lib/config.js'
 import { improveDraft } from '../lib/orchestrate.js'
 import { userPromptDir } from '../lib/prompts.js'
 
-const API = '/dsh-smart-prompt/api'
+const API = '/dsh-smarter-prompt/api'
 // Short draft with no hard facts, so the fidelity gate stays silent and the length
 // gate alone decides.
 const DRAFT = '把这个模块重构一下做得更清晰一些，另外再看下有没有多余的东西'
@@ -449,7 +449,7 @@ async function bootSettings(value) {
     get(name) {
       if (name === 'configForms') {
         return {
-          get(id) { assert.equal(id, 'dsh-smart-prompt'); return scope },
+          get(id) { assert.equal(id, 'dsh-smarter-prompt'); return scope },
           whileServed(_namespaces, register) { return register() },
         }
       }
@@ -471,7 +471,7 @@ async function mountSettings(entry, localeRegistrations) {
   const dict = localeRegistrations.length > 0 ? localeRegistrations[localeRegistrations.length - 1].dicts.zh : {}
   const t = (key) => dict[key] ?? key
   const face = entry.options.inject()
-  const store = face.hooks.smartPromptSettings
+  const store = face.hooks.smarterPromptSettings
   const props = { ...face, view: 'page', t, useSmartPromptSettings: (selector) => selector(store.getSnapshot()) }
   delete props.hooks
   let renderer = null

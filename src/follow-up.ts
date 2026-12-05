@@ -9,7 +9,7 @@
  *
  * Kept free of HTTP: index.ts maps requests onto these calls.
  *
- * @module dsh-smart-prompt/follow-up
+ * @module dsh-smarter-prompt/follow-up
  */
 
 import { randomUUID } from 'node:crypto'

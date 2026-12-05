@@ -1,5 +1,5 @@
 /**
- * dsh-smart-prompt — host half.
+ * dsh-smarter-prompt — host half.
  *
  * One loopback route that rewrites a composer draft into a sharper, agent-ready
  * prompt, wrapped in two deterministic gates that no other prompt enhancer in the
@@ -23,7 +23,7 @@
  * The draft's attachments, and the images of the earlier turns carried as context, are
  * sent to the refinement model with the draft.
  *
- * @module dsh-smart-prompt
+ * @module dsh-smarter-prompt
  */
 /**
  * The slice of the Cordis host context this plugin touches.
@@ -42,7 +42,7 @@ export interface HostContext {
     };
 }
 /** Cordis plugin name. */
-export declare const name = "dsh-smart-prompt";
+export declare const name = "dsh-smarter-prompt";
 /** Required services: the model registry and the HTTP carrier. */
 export declare const inject: string[];
 export { Config } from './config.js';

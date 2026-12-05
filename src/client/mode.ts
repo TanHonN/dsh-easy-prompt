@@ -9,7 +9,7 @@
  * value kept here is the mode a slide has just written and the host has not confirmed yet: the
  * star shows it at once, and the next slide starts from it. It goes when that write settles.
  *
- * @module dsh-smart-prompt/client/mode
+ * @module dsh-smarter-prompt/client/mode
  */
 
 import React from 'react'

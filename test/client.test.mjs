@@ -107,47 +107,47 @@ function okResponse(over = {}) {
 
 test('the built bundle registers the composer entries and a passive sidebar row entry', async () => {
   const { id, module, registered } = await boot()
-  assert.equal(id, 'dsh-smart-prompt')
+  assert.equal(id, 'dsh-smarter-prompt')
   assert.deepEqual(module.inject, ['slots', 'locale'])
   assert.equal(registered.length, 4)
   // The suggestions sit in the composer's dock, not its overlay: they push the transcript up (user decision).
   const [button, bar, dock, sidebar] = registered
   assert.deepEqual([button, bar, dock].map((r) => r.options.name), ['conversation.input.right', 'conversation.input.overlay', 'conversation.input.dock'])
-  assert.deepEqual([button, bar, dock].map((r) => r.options.id), ['dsh-smart-prompt-button', 'dsh-smart-prompt-bar', 'dsh-smart-prompt-suggest'])
+  assert.deepEqual([button, bar, dock].map((r) => r.options.id), ['dsh-smarter-prompt-button', 'dsh-smarter-prompt-bar', 'dsh-smarter-prompt-suggest'])
   for (const entry of [button, bar, dock]) {
-    assert.equal(entry.options.locale, 'dsh-smart-prompt', 'every entry is localizable')
+    assert.equal(entry.options.locale, 'dsh-smarter-prompt', 'every entry is localizable')
     assert.equal(entry.options.inject('s9').sessionId, 's9', 'the session id reaches the component')
   }
   assert.equal(typeof button.options.inject('s9').serializeAttachments, 'function', 'the button also gets the draft-attachment serializer')
   assert.equal(sidebar.options.name, 'sidebar.session.row.trailing')
-  assert.equal(sidebar.options.id, 'dsh-smart-prompt-sidebar-activity')
-  assert.equal(sidebar.options.locale, 'dsh-smart-prompt')
+  assert.equal(sidebar.options.id, 'dsh-smarter-prompt-sidebar-activity')
+  assert.equal(sidebar.options.locale, 'dsh-smarter-prompt')
   assert.equal(sidebar.options.inject, undefined, 'uses the row owner props, not a session binding')
 })
 
 test('a host without a sidebar row slot still registers all composer entries', async () => {
   const { registered } = await boot({ sidebarSlot: false })
-  assert.deepEqual(registered.map((r) => r.options.id), ['dsh-smart-prompt-button', 'dsh-smart-prompt-bar', 'dsh-smart-prompt-suggest'])
+  assert.deepEqual(registered.map((r) => r.options.id), ['dsh-smarter-prompt-button', 'dsh-smarter-prompt-bar', 'dsh-smarter-prompt-suggest'])
 })
 
 test('the button renders enabled with a draft, enabled for next steps on an empty composer, and disabled on a bare slash command', async () => {
   const { button } = await boot()
 
   const enabled = await mount(button, seatProps())
-  const enabledBtn = enabled.root.findAllByProps({ className: 'dip-btn' })[0]
+  const enabledBtn = enabled.root.findAllByProps({ className: 'dsmp-btn' })[0]
   assert.equal(enabledBtn.props.disabled, false)
-  assert.equal(enabled.root.findAllByProps({ className: 'dip-chevron' }).length, 0, 'no mode switch on the button')
+  assert.equal(enabled.root.findAllByProps({ className: 'dsmp-chevron' }).length, 0, 'no mode switch on the button')
 
   // An empty composer: the star works the next-step suggestions (user requirement), clickable in every mode.
   const empty = await mount(button, seatProps({ draft: '   ' }))
-  assert.equal(empty.root.findAllByProps({ className: 'dip-btn' })[0].props.disabled, false)
-  assert.equal(empty.root.findAllByProps({ className: 'dip-btn' })[0].props['aria-label'], 'suggestAria')
+  assert.equal(empty.root.findAllByProps({ className: 'dsmp-btn' })[0].props.disabled, false)
+  assert.equal(empty.root.findAllByProps({ className: 'dsmp-btn' })[0].props['aria-label'], 'suggestAria')
 
   // A bare command has no body — nothing to rewrite. (A command WITH a body is
   // enhancable; that case is covered by the slash-command test below.)
   const command = await mount(button, seatProps({ draft: '/help' }))
-  assert.equal(command.root.findAllByProps({ className: 'dip-btn' })[0].props.disabled, true)
-  assert.equal(command.root.findAllByProps({ className: 'dip-btn' })[0].props.title, 'commandOnlyTitle')
+  assert.equal(command.root.findAllByProps({ className: 'dsmp-btn' })[0].props.disabled, true)
+  assert.equal(command.root.findAllByProps({ className: 'dsmp-btn' })[0].props.title, 'commandOnlyTitle')
 })
 
 test('a slash command with a body stays clickable, a bare command does not', async () => {
@@ -155,19 +155,19 @@ test('a slash command with a body stays clickable, a bare command does not', asy
 
   // The case that used to be blocked by mistake: /bugfix <正文> has a real body.
   const withBody = await mount(button, seatProps({ draft: '/bugfix ISS-202607-00090605A 填充后密码框被清空' }))
-  assert.equal(withBody.root.findAllByProps({ className: 'dip-btn' })[0].props.disabled, false,
+  assert.equal(withBody.root.findAllByProps({ className: 'dsmp-btn' })[0].props.disabled, false,
     'a command carrying a body must be enhancable')
-  assert.equal(withBody.root.findAllByProps({ className: 'dip-btn' })[0].props.title, 'buttonTitleCommand',
+  assert.equal(withBody.root.findAllByProps({ className: 'dsmp-btn' })[0].props.title, 'buttonTitleCommand',
     'and the tooltip says the prefix is preserved')
 
   // A command with nothing after it still has nothing to rewrite.
   const bare = await mount(button, seatProps({ draft: '/bugfix' }))
-  assert.equal(bare.root.findAllByProps({ className: 'dip-btn' })[0].props.disabled, true)
+  assert.equal(bare.root.findAllByProps({ className: 'dsmp-btn' })[0].props.disabled, true)
   // The locale key is the contract; the copy itself lives in locales.ts.
-  assert.equal(bare.root.findAllByProps({ className: 'dip-btn' })[0].props.title, 'commandOnlyTitle')
+  assert.equal(bare.root.findAllByProps({ className: 'dsmp-btn' })[0].props.title, 'commandOnlyTitle')
 
   const blankCommand = await mount(button, seatProps({ draft: '/bugfix   ' }))
-  assert.equal(blankCommand.root.findAllByProps({ className: 'dip-btn' })[0].props.disabled, true)
+  assert.equal(blankCommand.root.findAllByProps({ className: 'dsmp-btn' })[0].props.disabled, true)
 })
 
 test('clicking on a slash-command draft sends only the body', async () => {
@@ -177,7 +177,7 @@ test('clicking on a slash-command draft sends only the body', async () => {
   globalThis.fetch = async (url, options) => { calls.push(JSON.parse(options.body)); return okResponse() }
   try {
     const renderer = await mount(button, seatProps({ draft: '/bugfix 把登录接口改快一点' }))
-    await TestRenderer.act(async () => { await renderer.root.findAllByProps({ className: 'dip-btn' })[0].props.onClick() })
+    await TestRenderer.act(async () => { await renderer.root.findAllByProps({ className: 'dsmp-btn' })[0].props.onClick() })
     assert.equal(calls.length, 1)
     assert.equal(calls[0].text, '/bugfix 把登录接口改快一点', 'the full draft goes to the host, which owns the split')
   } finally {
@@ -193,7 +193,7 @@ test('the button still renders on a host that only provides a point-in-time inpu
     inputActions: { setDraft() {} },
     t: (key) => key,
   })
-  assert.equal(renderer.root.findAllByProps({ className: 'dip-btn' })[0].props.disabled, false)
+  assert.equal(renderer.root.findAllByProps({ className: 'dsmp-btn' })[0].props.disabled, false)
 })
 
 test('clicking posts the draft and writes the enhanced text back', async () => {
@@ -204,10 +204,10 @@ test('clicking posts the draft and writes the enhanced text back', async () => {
   globalThis.fetch = async (url, options) => { calls.push({ url, body: JSON.parse(options.body) }); return okResponse() }
   try {
     const renderer = await mount(button, seatProps({ inputActions: { setDraft: (text) => { written = text } } }))
-    await TestRenderer.act(async () => { await renderer.root.findAllByProps({ className: 'dip-btn' })[0].props.onClick() })
+    await TestRenderer.act(async () => { await renderer.root.findAllByProps({ className: 'dsmp-btn' })[0].props.onClick() })
 
     assert.equal(calls.length, 1)
-    assert.equal(calls[0].url, '/dsh-smart-prompt/api/improve')
+    assert.equal(calls[0].url, '/dsh-smarter-prompt/api/improve')
     assert.equal(calls[0].body.sessionId, 's1')
     assert.equal(calls[0].body.mode, undefined, 'the host reads the mode from the plugin settings')
     assert.equal(calls[0].body.text, '把那个接口加上限流')
@@ -224,14 +224,14 @@ test('a failed call never touches the draft and surfaces localized copy', async 
   globalThis.fetch = async () => ({ json: async () => ({ ok: false, code: 'LENGTH_EXCEEDED', message: 'host copy' }) })
   try {
     const renderer = await mount(button, seatProps({ inputActions: { setDraft: (text) => { written = text } } }))
-    await TestRenderer.act(async () => { await renderer.root.findAllByProps({ className: 'dip-btn' })[0].props.onClick() })
+    await TestRenderer.act(async () => { await renderer.root.findAllByProps({ className: 'dsmp-btn' })[0].props.onClick() })
     assert.equal(written, null, 'the draft must not be touched on failure')
 
     // The status bar renders the LOCALIZED copy for a registered code — the harness
     // convention is that an unregistered key comes back unchanged.
     const barRenderer = await mount(bar, { sessionId: 's1', t: (key) => key })
     const text = JSON.stringify(barRenderer.toJSON())
-    assert.match(text, /dip-bar/)
+    assert.match(text, /dsmp-bar/)
     assert.match(text, /已保留原文（本地化文案）/, 'the code is localized, not echoed from the host')
     assert.ok(!text.includes('host copy'), 'the host copy is only the fallback')
   } finally {
@@ -258,27 +258,27 @@ test('after a refine the composer button becomes the Revert | Retry | Iterate ca
   globalThis.fetch = async () => okResponse({ meta: { contextUsed: 'anaphora' } })
   try {
     const live = await mountLive(button, '把那个接口加上限流')
-    await TestRenderer.act(async () => { await live.find('dip-btn')[0].props.onClick() })
+    await TestRenderer.act(async () => { await live.find('dsmp-btn')[0].props.onClick() })
     assert.equal(live.draft, REFINED)
     await live.rerender()
 
-    assert.equal(live.find('dip-btn').length, 0, 'the star is replaced while the refined text is untouched')
-    assert.equal(live.find('dip-revert').length, 1)
-    assert.equal(live.find('dip-retry').length, 1)
-    assert.equal(live.find('dip-iterate').length, 1)
-    assert.equal(live.find('dip-capsule-icon').length, 3, 'each segment carries its icon')
+    assert.equal(live.find('dsmp-btn').length, 0, 'the star is replaced while the refined text is untouched')
+    assert.equal(live.find('dsmp-revert').length, 1)
+    assert.equal(live.find('dsmp-retry').length, 1)
+    assert.equal(live.find('dsmp-iterate').length, 1)
+    assert.equal(live.find('dsmp-capsule-icon').length, 3, 'each segment carries its icon')
 
     const barRenderer = await mount(bar, { sessionId: 's1', t: (key) => key })
     const shown = JSON.stringify(barRenderer.toJSON())
-    assert.match(shown, /dip-bar/)
+    assert.match(shown, /dsmp-bar/)
     assert.match(shown, /1\.4x/)
     assert.match(shown, /contextTag/)
-    assert.doesNotMatch(shown, /dip-revert|dip-retry/, 'the bar no longer carries the buttons')
+    assert.doesNotMatch(shown, /dsmp-revert|dsmp-retry/, 'the bar no longer carries the buttons')
 
-    await TestRenderer.act(async () => { live.find('dip-revert')[0].props.onClick() })
+    await TestRenderer.act(async () => { live.find('dsmp-revert')[0].props.onClick() })
     assert.equal(live.draft, '把那个接口加上限流', 'Revert puts the original draft back')
     await live.rerender()
-    assert.equal(live.find('dip-btn').length, 1, 'after Revert the star returns')
+    assert.equal(live.find('dsmp-btn').length, 1, 'after Revert the star returns')
   } finally {
     globalThis.fetch = originalFetch
   }
@@ -291,14 +291,14 @@ test('the status bubble slides in, then stays mounted to slide out before unmoun
   try {
     const live = await mountLive(button, '把那个接口加上限流')
     const barRenderer = await mount(bar, { sessionId: 's1', t: (key) => key })
-    await TestRenderer.act(async () => { await live.find('dip-btn')[0].props.onClick() })
-    const entering = barRenderer.root.findAllByProps({ className: 'dip-bar' })
+    await TestRenderer.act(async () => { await live.find('dsmp-btn')[0].props.onClick() })
+    const entering = barRenderer.root.findAllByProps({ className: 'dsmp-bar' })
     assert.equal(entering.length, 1)
     assert.equal(entering[0].props['data-state'], 'entering')
 
     await live.rerender()
-    await TestRenderer.act(async () => { live.find('dip-revert')[0].props.onClick() })
-    const leaving = barRenderer.root.findAllByProps({ className: 'dip-bar' })
+    await TestRenderer.act(async () => { live.find('dsmp-revert')[0].props.onClick() })
+    const leaving = barRenderer.root.findAllByProps({ className: 'dsmp-bar' })
     assert.equal(leaving.length, 1, 'the hidden bubble stays mounted for its exit animation')
     assert.equal(leaving[0].props['data-state'], 'leaving')
 
@@ -315,14 +315,14 @@ test('editing the refined draft returns the composer button to the star', async 
   globalThis.fetch = async () => okResponse()
   try {
     const live = await mountLive(button, '把那个接口加上限流')
-    await TestRenderer.act(async () => { await live.find('dip-btn')[0].props.onClick() })
+    await TestRenderer.act(async () => { await live.find('dsmp-btn')[0].props.onClick() })
     await live.rerender()
-    assert.equal(live.find('dip-revert').length, 1)
+    assert.equal(live.find('dsmp-revert').length, 1)
 
     live.draft = REFINED + ' 另外加日志'
     await live.rerender()
-    assert.equal(live.find('dip-revert').length, 0)
-    assert.equal(live.find('dip-btn').length, 1)
+    assert.equal(live.find('dsmp-revert').length, 0)
+    assert.equal(live.find('dsmp-btn').length, 1)
   } finally {
     globalThis.fetch = originalFetch
   }
@@ -339,11 +339,11 @@ test('pressing any chip button does not take focus from the composer', async () 
       live.find(className)[0].props.onMouseDown({ preventDefault: () => { prevented = true } })
       return prevented
     }
-    assert.equal(pressed('dip-btn'), true, 'main button keeps the caret in the composer')
-    await TestRenderer.act(async () => { await live.find('dip-btn')[0].props.onClick() })
+    assert.equal(pressed('dsmp-btn'), true, 'main button keeps the caret in the composer')
+    await TestRenderer.act(async () => { await live.find('dsmp-btn')[0].props.onClick() })
     await live.rerender()
-    assert.equal(pressed('dip-revert'), true)
-    assert.equal(pressed('dip-retry'), true)
+    assert.equal(pressed('dsmp-revert'), true)
+    assert.equal(pressed('dsmp-retry'), true)
   } finally {
     globalThis.fetch = originalFetch
   }
@@ -359,9 +359,9 @@ test('Retry regenerates from the original draft, not the refined text', async ()
   }
   try {
     const live = await mountLive(button, '把那个接口加上限流')
-    await TestRenderer.act(async () => { await live.find('dip-btn')[0].props.onClick() })
+    await TestRenderer.act(async () => { await live.find('dsmp-btn')[0].props.onClick() })
     await live.rerender()
-    await TestRenderer.act(async () => { live.find('dip-retry')[0].props.onClick(); await new Promise((r) => setTimeout(r, 0)) })
+    await TestRenderer.act(async () => { live.find('dsmp-retry')[0].props.onClick(); await new Promise((r) => setTimeout(r, 0)) })
 
     assert.equal(sent.length, 2, 'Retry issues a second request')
     assert.equal(sent[1], '把那个接口加上限流', 'Retry sends the pre-refine draft')
@@ -377,7 +377,7 @@ test('an unregistered error code falls back to the host message', async () => {
   globalThis.fetch = async () => ({ json: async () => ({ ok: false, code: 'SOMETHING_NEW', message: 'host copy' }) })
   try {
     const renderer = await mount(button, seatProps({ inputActions: { setDraft() {} } }))
-    await TestRenderer.act(async () => { await renderer.root.findAllByProps({ className: 'dip-btn' })[0].props.onClick() })
+    await TestRenderer.act(async () => { await renderer.root.findAllByProps({ className: 'dsmp-btn' })[0].props.onClick() })
     const barRenderer = await mount(bar, { sessionId: 's1', t: (key) => key })
     assert.match(JSON.stringify(barRenderer.toJSON()), /host copy/)
   } finally {
@@ -402,7 +402,7 @@ test('a cancellation aborts the in-flight request instead of writing anything', 
   }
   try {
     const renderer = await mount(button, seatProps({ inputActions: { setDraft: (text) => { written = text } } }))
-    await TestRenderer.act(async () => { await renderer.root.findAllByProps({ className: 'dip-btn' })[0].props.onClick() })
+    await TestRenderer.act(async () => { await renderer.root.findAllByProps({ className: 'dsmp-btn' })[0].props.onClick() })
     assert.ok(seenSignal !== null && seenSignal.aborted === false, 'the request carries a live AbortSignal')
     assert.equal(written, '为登录接口增加按 IP 的限流，每分钟 60 次。')
   } finally {
@@ -414,29 +414,29 @@ test('the button is a single action: one capsule holding only the sparkle', asyn
   const { button } = await boot()
   const renderer = await mount(button, seatProps())
 
-  const chip = renderer.root.findAllByProps({ className: 'dip-root' })
+  const chip = renderer.root.findAllByProps({ className: 'dsmp-root' })
   assert.equal(chip.length, 1)
   const chipChildren = chip[0].children.map((c) => (typeof c === 'string' ? c : c.props.className))
-  assert.deepEqual(chipChildren, ['dip-btn'], 'no mode switch, divider or decoration layers')
+  assert.deepEqual(chipChildren, ['dsmp-btn'], 'no mode switch, divider or decoration layers')
 
-  const main = renderer.root.findAllByProps({ className: 'dip-btn' })[0]
+  const main = renderer.root.findAllByProps({ className: 'dsmp-btn' })[0]
   // The mode glyph, and the Stardea ray layer (hidden unless the composer is empty; next-step suggestions).
-  assert.deepEqual(main.children.map((c) => (typeof c === 'string' ? c : c.props.className)), ['dip-icon', 'dip-rays'], 'icons only, no mode label')
+  assert.deepEqual(main.children.map((c) => (typeof c === 'string' ? c : c.props.className)), ['dsmp-icon', 'dsmp-rays'], 'icons only, no mode label')
   assert.equal(chip[0].props['data-suggest'], undefined, 'with a draft the rays stay hidden')
   assert.equal(main.props['aria-label'], 'buttonAria', 'the accessible name no longer names a mode')
-  assert.equal(renderer.root.findAllByProps({ className: 'dip-icon' })[0].props['aria-hidden'], 'true')
-  assert.ok(!JSON.stringify(renderer.toJSON()).includes('dip-spark-grad'), 'the icon has no gradient')
+  assert.equal(renderer.root.findAllByProps({ className: 'dsmp-icon' })[0].props['aria-hidden'], 'true')
+  assert.ok(!JSON.stringify(renderer.toJSON()).includes('dsmp-spark-grad'), 'the icon has no gradient')
 })
 
 test('the stylesheet is a plain capsule in host tokens', async () => {
   const fs = await import('node:fs')
   const css = fs.readFileSync(new URL('../src/client/styles.ts', import.meta.url), 'utf8')
 
-  assert.match(css, /\.dip-root\{[^}]*border:1px solid var\(--dsw-alias-border-l2\);border-radius:999px/, 'capsule outline in the host border token')
+  assert.match(css, /\.dsmp-root\{[^}]*border:1px solid var\(--dsw-alias-border-l2\);border-radius:999px/, 'capsule outline in the host border token')
   assert.match(css, /HOVER_BG = 'var\(--dsw-alias-interactive-bg-hover\)'/, 'hover uses the host hover token')
   // no hover expansion and no glow/light layers
-  assert.ok(!/EXPANDED|max-width:0|dip-aurora|dip-ring|dip-burst|dip-attract|conic-gradient|drop-shadow/.test(css), 'no fancy effects')
-  assert.ok(!/\.dip-root:hover\{/.test(css), 'hovering the capsule changes nothing about its size or glow')
+  assert.ok(!/EXPANDED|max-width:0|dsmp-aurora|dsmp-ring|dsmp-burst|dsmp-attract|conic-gradient|drop-shadow/.test(css), 'no fancy effects')
+  assert.ok(!/\.dsmp-root:hover\{/.test(css), 'hovering the capsule changes nothing about its size or glow')
   assert.ok(!/#[0-9a-f]{6}/i.test(css.slice(0, css.indexOf('status bar'))), 'button colours come from host tokens only')
   assert.match(css, /prefers-reduced-motion: reduce/)
 })
@@ -444,7 +444,7 @@ test('the stylesheet is a plain capsule in host tokens', async () => {
 test('the injected stylesheet is scoped by a plugin data attribute', async () => {
   const source = await import('node:fs').then((fs) => fs.readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8'))
   assert.match(source, /data-plugin/)
-  assert.match(source, /dsh-smart-prompt/)
+  assert.match(source, /dsh-smarter-prompt/)
 })
 /**
  * Fake host primitives with the same contract as dsh-client-ui-primitives: a staged
@@ -486,7 +486,7 @@ async function bootWithSettings(value) {
   const { ctx, registered } = fakeCtx()
   const scope = { getSnapshot: () => ({ status: 'ready', value, writable: true }), subscribe: () => () => {} }
   ctx.get = (name) => {
-    if (name === 'configForms') return { get: (id) => { assert.equal(id, 'dsh-smart-prompt'); return scope }, whileServed: (_ns, register) => register() }
+    if (name === 'configForms') return { get: (id) => { assert.equal(id, 'dsh-smarter-prompt'); return scope }, whileServed: (_ns, register) => register() }
     // As on the host: the session namespace is its own `remote.session` service, and
     // reading it through `remote` without injecting it throws.
     if (name === 'remote') return { get session() { throw new Error('cannot get property "remote.session" without inject') } }
@@ -513,7 +513,7 @@ async function loadClientModuleWith(primitives) {
 
 async function mountSection(entry) {
   const face = entry.options.inject()
-  const store = face.hooks.smartPromptSettings
+  const store = face.hooks.smarterPromptSettings
   const props = { ...face, view: 'page', t: (k) => k, useSmartPromptSettings: (sel) => sel(store.getSnapshot()) }
   delete props.hooks
   const renderer = await mount(entry.component, props)
@@ -526,7 +526,7 @@ test('the settings section registers on the plugin page only when the host serve
   assert.equal(registered.some((r) => r.options.name === 'plugins.bundle.config'), false, 'no settings section without configForms')
   const entry = await bootWithSettings({ defaultMode: 'standard', modelSource: 'conversation' })
   assert.ok(entry !== undefined)
-  assert.equal(entry.options.key, 'dsh-smart-prompt', 'keyed by package name')
+  assert.equal(entry.options.key, 'dsh-smarter-prompt', 'keyed by package name')
 })
 
 test('the section shows the mode and model-source choices from the saved settings', async () => {

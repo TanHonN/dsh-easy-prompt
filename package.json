@@ -1,5 +1,5 @@
 {
-  "name": "dsh-smart-prompt",
+  "name": "dsh-smarter-prompt",
   "version": "1.4.1",
   "description": "Rewrite the composer draft into a clearer, agent-ready prompt in one click, with Revert and Retry. 一键把输入框草稿改写为更清晰、更贴 Agent 执行的提示词。",
   "icon": "./assets/icon.svg",
@@ -17,18 +17,20 @@
     "README.md",
     "README.en.md",
     "CHANGELOG.md",
-    "CONTRIBUTORS",
     "LICENSE"
   ],
   "license": "MIT",
-  "author": "Samuel Lin (fork of dsh-improve-prompt by hoyyang)",
+  "author": {
+    "name": "TanHonN",
+    "url": "https://github.com/TanHonN"
+  },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Arrosam/dsh-smart-prompt.git"
+    "url": "git+https://github.com/TanHonN/dsh-smarter-prompt.git"
   },
-  "homepage": "https://github.com/Arrosam/dsh-smart-prompt#readme",
+  "homepage": "https://github.com/TanHonN/dsh-smarter-prompt#readme",
   "bugs": {
-    "url": "https://github.com/Arrosam/dsh-smart-prompt/issues"
+    "url": "https://github.com/TanHonN/dsh-smarter-prompt/issues"
   },
   "keywords": [
     "deepseek-harness",

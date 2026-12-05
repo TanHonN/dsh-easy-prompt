@@ -2,7 +2,7 @@
  * Output normalization: turn whatever the model returned into the exact text that
  * belongs back in the composer.
  *
- * @module dsh-smart-prompt/normalize
+ * @module dsh-smarter-prompt/normalize
  */
 /**
  * Strip the container the model sometimes wraps a rewrite in: a whole-text code

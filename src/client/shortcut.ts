@@ -6,7 +6,7 @@
  * the star is mounted inside that editor's `data-composer-card`; comparing the two cards keeps
  * a resident or hidden composer from refining another session's draft.
  *
- * @module dsh-smart-prompt/client/shortcut
+ * @module dsh-smarter-prompt/client/shortcut
  */
 
 import React from 'react'

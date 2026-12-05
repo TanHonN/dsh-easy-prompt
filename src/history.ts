@@ -6,7 +6,7 @@
  * context are excluded by design, so enabling context never leaks project data the user
  * did not provide.
  *
- * @module dsh-smart-prompt/history
+ * @module dsh-smarter-prompt/history
  */
 
 import { charLength } from './length-gate.js'

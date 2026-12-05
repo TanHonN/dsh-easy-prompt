@@ -1,4 +1,4 @@
-// Workspace knowledge (SMART-PROMPT.md) and last-turn context: improveDraft (lib/orchestrate.js)
+// Workspace knowledge (SMARTER-PROMPT.md) and last-turn context: improveDraft (lib/orchestrate.js)
 // with stub model, stub knowledge store and stub sessions; resolveConfig (lib/config.js).
 //
 // Techniques:
@@ -403,9 +403,9 @@ test('WK-33 [EP combined] knowledge and last-turn context together: knowledge fi
 
 // ================================================================ system-level: real file, fire-and-forget
 
-test('WK-34 [State absent -> created -> injected] a real SMART-PROMPT.md is created by one refinement and fed into the next', async () => {
+test('WK-34 [State absent -> created -> injected] a real SMARTER-PROMPT.md is created by one refinement and fed into the next', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'wk-'))
-  const file = join(dir, 'SMART-PROMPT.md')
+  const file = join(dir, 'SMARTER-PROMPT.md')
   const knowledge = () => ({
     read: async () => { try { return await readFile(file, 'utf8') } catch { return '' } },
     write: async (text) => { await writeFile(file, text, 'utf8') },

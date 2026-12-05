@@ -2,10 +2,10 @@
  * External prompt loading: behaviour lives in `prompts/*.md`, not in code, so a
  * user can retune the plugin without touching TypeScript.
  *
- * Resolution order per file: `$DSH_HOME/dsh-smart-prompt/prompts/<name>.md`
+ * Resolution order per file: `$DSH_HOME/dsh-smarter-prompt/prompts/<name>.md`
  * (user override) then the packaged `prompts/<name>.md`.
  *
- * @module dsh-smart-prompt/prompts
+ * @module dsh-smarter-prompt/prompts
  */
 import { type Mode, type ResolvedConfig } from './config.js';
 import type { HistoryTurn } from './history.js';

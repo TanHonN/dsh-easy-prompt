@@ -1,5 +1,5 @@
 /**
- * dsh-smart-prompt — host half.
+ * dsh-smarter-prompt — host half.
  *
  * One loopback route that rewrites a composer draft into a sharper, agent-ready
  * prompt, wrapped in two deterministic gates that no other prompt enhancer in the
@@ -23,7 +23,7 @@
  * The draft's attachments, and the images of the earlier turns carried as context, are
  * sent to the refinement model with the draft.
  *
- * @module dsh-smart-prompt
+ * @module dsh-smarter-prompt
  */
 
 import z from '@deepseek-ai/schemastery'
@@ -58,7 +58,7 @@ export interface HostContext {
 }
 
 /** Cordis plugin name. */
-export const name = 'dsh-smart-prompt'
+export const name = 'dsh-smarter-prompt'
 
 /** Required services: the model registry and the HTTP carrier. */
 export const inject = ['llm', 'webServer']
@@ -66,7 +66,7 @@ export const inject = ['llm', 'webServer']
 export { Config } from './config.js'
 
 /** Route namespace. */
-const API = '/dsh-smart-prompt/api'
+const API = '/dsh-smarter-prompt/api'
 
 /** Endpoints under {@link API}. */
 const ENDPOINT = Object.freeze({ config: '/config', improve: '/improve', stardea: '/stardea', answer: '/answer', cancel: '/cancel', suggest: '/suggest' })
@@ -80,7 +80,7 @@ function isEndpoint(url: string, endpoint: string): boolean {
 }
 
 /** Prefix of every host log line. */
-const LOG_PREFIX = '[dsh-smart-prompt] '
+const LOG_PREFIX = '[dsh-smarter-prompt] '
 
 /** Request body cap without images; the composer limit is far lower, this only stops abuse. */
 const MAX_TEXT_BODY_BYTES = 512 * 1024
@@ -186,7 +186,7 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   const answers = new AnswerMemory()
   // Refinements whose follow-up questions are open in a composer panel.
   const desk = new FollowUpDesk()
-  ctx.effect(() => () => { desk.dispose() }, 'dsh-smart-prompt: follow-up questions')
+  ctx.effect(() => () => { desk.dispose() }, 'dsh-smarter-prompt: follow-up questions')
 
   // The draft's attachments. Images go through the host's prompt admission, the same
   // validation and content-addressed storage a sent prompt uses (sending the draft later
@@ -240,7 +240,7 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
 
   // Next-step suggestions per session; one generation per point of a conversation.
   const nextSteps = new NextStepBook()
-  ctx.effect(() => () => { nextSteps.dispose() }, 'dsh-smart-prompt: next-step suggestions')
+  ctx.effect(() => () => { nextSteps.dispose() }, 'dsh-smarter-prompt: next-step suggestions')
 
   /**
    * Next-step suggestions for one session. `more` asks for new ones; otherwise the ones made for
@@ -389,7 +389,7 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
         sendJson(res, 200, { ok: false, code: ERR.UNKNOWN, message })
       }
     },
-  }), 'dsh-smart-prompt: improve api')
+  }), 'dsh-smarter-prompt: improve api')
 
   /**
    * Start one refinement from an `/improve` body. A request that says its client can show

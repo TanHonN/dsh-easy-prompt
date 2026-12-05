@@ -5,7 +5,7 @@
  * schema and resolver (config.ts) and the browser settings section (client/settings.ts),
  * which validates before Save and must agree with what the schema accepts.
  *
- * @module dsh-smart-prompt/settings-fields
+ * @module dsh-smarter-prompt/settings-fields
  */
 
 /**

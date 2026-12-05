@@ -173,7 +173,7 @@ export function assertStripped(out, body) {
 
 // ================================================================ HTTP route (system level)
 
-export const API = '/dsh-smart-prompt/api'
+export const API = '/dsh-smarter-prompt/api'
 
 /** Apply the plugin with stub host services and a scripted model; `raw` is the plugin config. */
 export function mountRoute({ raw, script = [] } = {}) {

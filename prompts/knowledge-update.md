@@ -1,5 +1,5 @@
 <knowledge_update>
-The rewrite is finished. Do not rewrite again. Now maintain `SMART-PROMPT.md`, the workspace knowledge
+The rewrite is finished. Do not rewrite again. Now maintain `SMARTER-PROMPT.md`, the workspace knowledge
 file shown in `<workspace_knowledge>` at the start of this conversation (none means it does not
 exist yet). Future refinements in this workspace read it first, to understand what the user means
 in drafts that are short, vague or full of shorthand.

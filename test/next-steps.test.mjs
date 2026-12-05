@@ -120,7 +120,7 @@ function mountPlugin(raw = {}, script = []) {
 function post(route, endpoint, payload) {
   const req = new EventEmitter()
   req.method = 'POST'
-  req.url = '/dsh-smart-prompt/api/' + endpoint
+  req.url = '/dsh-smarter-prompt/api/' + endpoint
   const res = new EventEmitter()
   const out = { json: null }
   res.writableEnded = false

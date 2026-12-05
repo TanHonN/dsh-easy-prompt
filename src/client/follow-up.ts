@@ -6,7 +6,7 @@
  * Everything it shows lives in the session store (see `AskRun`); the panel only renders it
  * and forwards the user's actions to the refine flow.
  *
- * @module dsh-smart-prompt/client/follow-up
+ * @module dsh-smarter-prompt/client/follow-up
  */
 
 import React from 'react'
@@ -31,7 +31,7 @@ function StardeaButton(props: { busy: boolean; t: TFn; onClick: () => void }): R
   }
   return React.createElement('button', {
     type: 'button',
-    className: 'dip-stardea',
+    className: 'dsmp-stardea',
     'aria-label': t('stardeaAria'),
     title: t('stardeaAria'),
     'data-busy': busy ? 'true' : 'false',
@@ -39,22 +39,22 @@ function StardeaButton(props: { busy: boolean; t: TFn; onClick: () => void }): R
     onClick,
   },
   StardeaGlyph(pops),
-  React.createElement('span', { className: 'dip-stardea-label' }, t('stardea')),
+  React.createElement('span', { className: 'dsmp-stardea-label' }, t('stardea')),
   )
 }
 
 /** One idea as a checkbox; ticking it adds the idea's text to the question's answer. */
 function IdeaOption(sessionId: string, question: AskQuestion, idea: Idea, t: TFn): React.ReactElement {
   const tagKey = Object.hasOwn(SOURCE_TAG_KEY, idea.source) ? SOURCE_TAG_KEY[idea.source] : undefined
-  return React.createElement('label', { key: idea.id, className: 'dip-idea' },
+  return React.createElement('label', { key: idea.id, className: 'dsmp-idea' },
     React.createElement('input', {
       type: 'checkbox',
-      className: 'dip-idea-check',
+      className: 'dsmp-idea-check',
       checked: question.selected.has(idea.id),
       onChange: () => { toggleIdea(sessionId, question, idea.id) },
     }),
-    React.createElement('span', { className: 'dip-idea-text' }, idea.text),
-    tagKey !== undefined ? React.createElement('span', { className: 'dip-idea-source', 'data-source': idea.source }, t(tagKey)) : null,
+    React.createElement('span', { className: 'dsmp-idea-text' }, idea.text),
+    tagKey !== undefined ? React.createElement('span', { className: 'dsmp-idea-source', 'data-source': idea.source }, t(tagKey)) : null,
   )
 }
 
@@ -63,19 +63,19 @@ function QuestionBlock(props: { sessionId: string; question: AskQuestion; t: TFn
   const { sessionId, question, t } = props
   const textId = React.useId()
   const notice = question.notice
-  return React.createElement('div', { className: 'dip-ask-q', role: 'group', 'aria-labelledby': textId },
-    React.createElement('div', { className: 'dip-ask-q-head' },
-      React.createElement('p', { className: 'dip-ask-q-text', id: textId }, question.question),
+  return React.createElement('div', { className: 'dsmp-ask-q', role: 'group', 'aria-labelledby': textId },
+    React.createElement('div', { className: 'dsmp-ask-q-head' },
+      React.createElement('p', { className: 'dsmp-ask-q-text', id: textId }, question.question),
       React.createElement(StardeaButton, { busy: question.pending, t, onClick: () => { void requestIdeas(sessionId, question, t) } }),
     ),
     question.ideas.length > 0
-      ? React.createElement('div', { className: 'dip-ideas' }, question.ideas.map((idea) => IdeaOption(sessionId, question, idea, t)))
+      ? React.createElement('div', { className: 'dsmp-ideas' }, question.ideas.map((idea) => IdeaOption(sessionId, question, idea, t)))
       : null,
     notice !== null
-      ? React.createElement('p', { className: 'dip-ask-error', 'data-kind': notice.kind, role: notice.kind === 'error' ? 'alert' : 'status' }, notice.text)
+      ? React.createElement('p', { className: 'dsmp-ask-error', 'data-kind': notice.kind, role: notice.kind === 'error' ? 'alert' : 'status' }, notice.text)
       : null,
     React.createElement('textarea', {
-      className: 'dip-ask-own',
+      className: 'dsmp-ask-own',
       rows: 2,
       placeholder: t('askOwnWords'),
       'aria-label': t('askOwnWords'),
@@ -116,27 +116,27 @@ export function FollowUpPanel(props: { matched?: unknown; t: TFn }): React.React
   // The store is the authority: an interaction whose run already ended renders nothing.
   if (run === null || run.runId !== interaction.key) return null
 
-  return React.createElement('div', { className: 'dip-ask' },
-    React.createElement('section', { ref: card, className: 'dip-ask-card', 'aria-labelledby': titleId, tabIndex: -1 },
-      React.createElement('header', { className: 'dip-ask-head' },
-        React.createElement('h2', { className: 'dip-ask-title', id: titleId }, t('askTitle')),
+  return React.createElement('div', { className: 'dsmp-ask' },
+    React.createElement('section', { ref: card, className: 'dsmp-ask-card', 'aria-labelledby': titleId, tabIndex: -1 },
+      React.createElement('header', { className: 'dsmp-ask-head' },
+        React.createElement('h2', { className: 'dsmp-ask-title', id: titleId }, t('askTitle')),
         React.createElement('button', {
           type: 'button',
-          className: 'dip-ask-close',
+          className: 'dsmp-ask-close',
           'aria-label': t('askCancel'),
           title: t('askCancel'),
           onClick: () => { cancelRefine(sessionId, t) },
-        }, StrokeIcon('dip-ask-close-icon', 'close')),
+        }, StrokeIcon('dsmp-ask-close-icon', 'close')),
       ),
-      React.createElement('div', { className: 'dip-ask-body' },
-        React.createElement('div', { className: 'dip-ask-label', id: originalId }, t('askOriginal')),
+      React.createElement('div', { className: 'dsmp-ask-body' },
+        React.createElement('div', { className: 'dsmp-ask-label', id: originalId }, t('askOriginal')),
         // `backup` is the draft the refine was started with: what the user typed.
-        React.createElement('div', { className: 'dip-ask-original', role: 'region', 'aria-labelledby': originalId, tabIndex: 0 }, state.backup),
+        React.createElement('div', { className: 'dsmp-ask-original', role: 'region', 'aria-labelledby': originalId, tabIndex: 0 }, state.backup),
         run.questions.map((question) => React.createElement(QuestionBlock, { key: question.id, sessionId, question, t })),
       ),
-      React.createElement('footer', { className: 'dip-ask-foot' },
-        React.createElement('button', { type: 'button', className: 'dip-ask-btn dip-ask-skip', onClick: () => { skipAsk(sessionId, t) } }, t('askSkip')),
-        React.createElement('button', { type: 'button', className: 'dip-ask-btn dip-ask-submit', onClick: () => { submitAsk(sessionId, t) } }, t('askSubmit')),
+      React.createElement('footer', { className: 'dsmp-ask-foot' },
+        React.createElement('button', { type: 'button', className: 'dsmp-ask-btn dsmp-ask-skip', onClick: () => { skipAsk(sessionId, t) } }, t('askSkip')),
+        React.createElement('button', { type: 'button', className: 'dsmp-ask-btn dsmp-ask-submit', onClick: () => { submitAsk(sessionId, t) } }, t('askSubmit')),
       ),
     ),
   )

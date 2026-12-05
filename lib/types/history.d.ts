@@ -6,7 +6,7 @@
  * context are excluded by design, so enabling context never leaks project data the user
  * did not provide.
  *
- * @module dsh-smart-prompt/history
+ * @module dsh-smarter-prompt/history
  */
 /** One question/answer pair from the session. */
 export interface HistoryTurn {

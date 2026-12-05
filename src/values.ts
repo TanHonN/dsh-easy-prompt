@@ -3,7 +3,7 @@
  * service payloads). One implementation each, so every boundary treats malformed input
  * the same way.
  *
- * @module dsh-smart-prompt/values
+ * @module dsh-smarter-prompt/values
  */
 
 /**

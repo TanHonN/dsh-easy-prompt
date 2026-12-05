@@ -1,7 +1,7 @@
 /**
  * Plugin configuration: schema, defaults, and defensive resolution.
  *
- * @module dsh-smart-prompt/config
+ * @module dsh-smarter-prompt/config
  */
 
 import { homedir } from 'node:os'
@@ -69,7 +69,7 @@ const DEFAULTS = Object.freeze({
   smartContext: true,
   fidelityGate: true,
   lengthGate: true,
-  // Size limit of the workspace knowledge file (SMART-PROMPT.md), in characters; 0 turns it off.
+  // Size limit of the workspace knowledge file (SMARTER-PROMPT.md), in characters; 0 turns it off.
   // Read in full at the start of every refinement, so it is kept to a small share of the prompt.
   knowledgeChars: 4000,
   // Legacy effort for conversation-model calls outside the refinement flow.

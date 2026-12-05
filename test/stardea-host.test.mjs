@@ -39,7 +39,7 @@ import { AnswerMemory } from '../lib/answer-memory.js'
 import { apply } from '../lib/index.js'
 
 const CFG = resolveConfig({})
-const API = '/dsh-smart-prompt/api'
+const API = '/dsh-smarter-prompt/api'
 /**
  * The mode these cases run in. They exercise one panel holding every question (ids q1, q2),
  * one rewrite with the answers and Skip keeping the first rewrite: light keeps that single

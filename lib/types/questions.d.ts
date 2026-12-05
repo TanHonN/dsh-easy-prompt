@@ -6,7 +6,7 @@
  * own follow-up panel, then rewrites once more with the answers. Kept pure: parsing and
  * formatting only, no host access.
  *
- * @module dsh-smart-prompt/questions
+ * @module dsh-smarter-prompt/questions
  */
 /** A rewrite with any missing-information block taken out. */
 export interface ParsedRewrite {

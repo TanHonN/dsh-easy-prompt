@@ -9,7 +9,7 @@
  * repeats the previous one's request as its prefix (prompt-cache friendly) and lookups
  * found in one step stay visible to every later step.
  *
- * @module dsh-smart-prompt/orchestrate
+ * @module dsh-smarter-prompt/orchestrate
  */
 import { type Mode, type ResolvedConfig } from './config.js';
 import { type SessionsFace } from './history.js';

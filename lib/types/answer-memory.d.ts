@@ -6,7 +6,7 @@
  * answers away. The orchestrator records them here once given and drops them when a
  * refinement for that session succeeds.
  *
- * @module dsh-smart-prompt/answer-memory
+ * @module dsh-smarter-prompt/answer-memory
  */
 import type { AnsweredQuestion } from './questions.js';
 /** What one refinement learned from the user. */

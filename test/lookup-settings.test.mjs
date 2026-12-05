@@ -171,7 +171,7 @@ async function mount(Component, props, options) {
 
 async function mountSection(entry, options) {
   const face = entry.options.inject()
-  const store = face.hooks.smartPromptSettings
+  const store = face.hooks.smarterPromptSettings
   const props = { ...face, view: 'page', t: (k) => k, useSmartPromptSettings: (sel) => sel(store.getSnapshot()) }
   delete props.hooks
   const renderer = await mount(entry.component, props, options)
@@ -253,7 +253,7 @@ test('LS-18 [EP en/zh] both locales carry the lookup-round and attachment copy',
   const module = await loadClient()
   const { ctx, locales } = fakeCtx()
   await TestRenderer.act(async () => { module.apply(ctx) })
-  const dict = locales['dsh-smart-prompt']
+  const dict = locales['dsh-smarter-prompt']
   assert.ok(dict !== undefined, 'the plugin registers its locale namespace')
   for (const lang of ['en', 'zh']) {
     for (const key of ['settingsLookupRounds', 'settingsLookupRoundsHint', 'err_ATTACHMENTS']) {
@@ -291,8 +291,8 @@ async function bootButton(services = {}, dict = {}) {
   const module = await loadClient()
   const { ctx, registered } = fakeCtx(services, dict)
   await TestRenderer.act(async () => { module.apply(ctx) })
-  const entry = registered.find((r) => r.options.id === 'dsh-smart-prompt-button')
-  const bar = registered.find((r) => r.options.id === 'dsh-smart-prompt-bar').component
+  const entry = registered.find((r) => r.options.id === 'dsh-smarter-prompt-button')
+  const bar = registered.find((r) => r.options.id === 'dsh-smarter-prompt-bar').component
   return { entry, button: entry.component, bar }
 }
 
@@ -326,7 +326,7 @@ async function mountComposer(env, { attachmentIds = ['a1', 'a2'], idsAbsent = fa
   live.bar = await mount(env.bar, { sessionId: 's1', t: (k) => k })
   live.rerender = async () => { await TestRenderer.act(async () => { live.button.update(React.createElement(env.button, props())) }) }
   live.find = (className) => live.button.root.findAllByProps({ className })
-  live.click = async () => { await TestRenderer.act(async () => { await live.find('dip-btn')[0].props.onClick() }); await flush() }
+  live.click = async () => { await TestRenderer.act(async () => { await live.find('dsmp-btn')[0].props.onClick() }); await flush() }
   live.barText = () => JSON.stringify(live.bar.toJSON())
   return live
 }
@@ -360,7 +360,7 @@ test('LS-22 [EP some attachments] a click with attachment ids posts the serializ
     const live = await mountComposer(env)
     await live.click()
     assert.equal(net.sent.length, 1)
-    assert.equal(net.sent[0].url, '/dsh-smart-prompt/api/improve')
+    assert.equal(net.sent[0].url, '/dsh-smarter-prompt/api/improve')
     assert.deepEqual(net.sent[0].body, { sessionId: 's1', text: ORIGINAL, attachments: SERIALIZED })
     assert.deepEqual(conversation.asked, [['a1', 'a2']])
     assert.deepEqual(live.written, [REWRITTEN])
@@ -414,7 +414,7 @@ test('LS-26 [EP serializer rejects] a still-uploading attachment makes no reques
     assert.equal(net.sent.length, 0, 'no fetch is made')
     assert.deepEqual(live.written, [], 'the draft is untouched')
     assert.ok(live.barText().includes(EN_NOT_READY), live.barText())
-    const bubble = live.bar.root.findAll((n) => n.props.className === 'dip-bar')
+    const bubble = live.bar.root.findAll((n) => n.props.className === 'dsmp-bar')
     assert.equal(bubble[0]?.props['data-kind'], 'error')
   } finally { net.restore() }
 })
@@ -427,8 +427,8 @@ test('LS-27 [State done->retry] Retry on the Revert|Retry capsule re-sends the a
     const live = await mountComposer(env)
     await live.click()
     await live.rerender()
-    assert.equal(live.find('dip-retry').length, 1, 'the capsule shows Retry')
-    await TestRenderer.act(async () => { live.find('dip-retry')[0].props.onClick({ preventDefault() {}, stopPropagation() {} }) })
+    assert.equal(live.find('dsmp-retry').length, 1, 'the capsule shows Retry')
+    await TestRenderer.act(async () => { live.find('dsmp-retry')[0].props.onClick({ preventDefault() {}, stopPropagation() {} }) })
     await flush()
     assert.equal(net.sent.length, 2)
     assert.equal(net.sent[1].body.text, ORIGINAL)
@@ -443,7 +443,7 @@ test('LS-28 [State error->retry] Retry in the error bubble re-sends the attachme
   try {
     const live = await mountComposer(env)
     await live.click()
-    const retry = live.bar.root.findAll((n) => n.props.className === 'dip-bar-retry' && typeof n.type === 'string')
+    const retry = live.bar.root.findAll((n) => n.props.className === 'dsmp-bar-retry' && typeof n.type === 'string')
     assert.equal(retry.length, 1, 'the error bubble offers Retry')
     await TestRenderer.act(async () => { retry[0].props.onClick({ preventDefault() {}, stopPropagation() {} }) })
     await flush()

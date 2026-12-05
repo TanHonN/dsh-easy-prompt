@@ -11,7 +11,7 @@
  * object. Type-only imports are erased at emit, so the built plugin carries no
  * runtime dependency on the harness at all.
  *
- * @module dsh-smart-prompt/llm-call
+ * @module dsh-smarter-prompt/llm-call
  */
 import type { ResolvedConfig } from './config.js';
 import type { ConversationEffort } from './settings-fields.js';

@@ -4,7 +4,7 @@
  * The composer button, the status bubble and the panel all drive refines through these
  * functions, so each step has one implementation.
  *
- * @module dsh-smart-prompt/client/refine
+ * @module dsh-smarter-prompt/client/refine
  */
 
 import { splitCommand } from '../command.js'
@@ -14,7 +14,7 @@ import { isOneOf, MODE_VALUES, type Mode } from '../settings-fields.js'
 import { clear, closeAsk, notify, storeFor, type AskNotice, type AskQuestion, type AskRun, type DraftBaseline, type Idea, type InputActionsFace } from './store.js'
 
 /** `kind` of the pending interaction the follow-up panel is published as. */
-export const FOLLOW_UP_KIND = 'dsh-smart-prompt-follow-up'
+export const FOLLOW_UP_KIND = 'dsh-smarter-prompt-follow-up'
 
 /** The pending interaction that puts the follow-up panel into a session's composer seat. */
 export interface FollowUpInteraction {
@@ -142,7 +142,7 @@ function openAsk(sessionId: string, reply: { runId: string; questions: { id: str
     // The panel cannot be handed to another UI, so a host teardown that takes it away cancels the refine.
     run.unpublish = publish({ kind: FOLLOW_UP_KIND, key: run.runId, sessionId }, () => (storeFor(sessionId).ask === run ? cancelAsk(sessionId, t) : Promise.resolve()))
   } catch (error) {
-    console.error('[dsh-smart-prompt] follow-up panel could not be shown', error)
+    console.error('[dsh-smarter-prompt] follow-up panel could not be shown', error)
     void cancelAsk(sessionId, t)
     return
   }

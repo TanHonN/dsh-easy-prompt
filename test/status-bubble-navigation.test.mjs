@@ -80,8 +80,8 @@ async function bootClient() {
     get() { return undefined },
   }
   await TestRenderer.act(async () => { module.apply(ctx) })
-  const button = registered.find((r) => r.options.id === 'dsh-smart-prompt-button').component
-  const bar = registered.find((r) => r.options.id === 'dsh-smart-prompt-bar').component
+  const button = registered.find((r) => r.options.id === 'dsh-smarter-prompt-button').component
+  const bar = registered.find((r) => r.options.id === 'dsh-smarter-prompt-bar').component
   const sidebar = registered.find((r) => r.options.name === 'sidebar.session.row.trailing').component
   return { button, bar, sidebar, clock }
 }
@@ -189,11 +189,11 @@ function host(env) {
     },
   }
 
-  h.click = async () => { await act(() => h.button.root.findAllByProps({ className: 'dip-btn' })[0].props.onClick()); await flush() }
+  h.click = async () => { await act(() => h.button.root.findAllByProps({ className: 'dsmp-btn' })[0].props.onClick()); await flush() }
   h.capsule = (cls) => h.button.root.findAll((n) => n.props.className === cls && typeof n.type === 'string')
-  h.bubbles = () => (h.bar === null ? [] : h.bar.root.findAll((n) => n.props.className === 'dip-bar'))
+  h.bubbles = () => (h.bar === null ? [] : h.bar.root.findAll((n) => n.props.className === 'dsmp-bar'))
   h.active = (kind) => h.bubbles().filter((b) => b.props['data-kind'] === kind && b.props['data-state'] !== 'leaving')
-  h.retryInBubble = () => (h.bar === null ? [] : h.bar.root.findAll((n) => n.props.className === 'dip-bar-retry' && typeof n.type === 'string'))
+  h.retryInBubble = () => (h.bar === null ? [] : h.bar.root.findAll((n) => n.props.className === 'dsmp-bar-retry' && typeof n.type === 'string'))
   return h
 }
 
@@ -232,7 +232,7 @@ test('SN-01 [BVA 8 s / State done->leaving->gone] the success bubble is shown un
     await advance(env, EXIT_SETTLE_MS)
     assert.equal(h.bar.toJSON(), null, 'gone after the exit animation')
     await h.rerenderButton(A)
-    assert.equal(h.capsule('dip-revert').length, 1, 'the auto-hide leaves the Revert | Retry capsule in place')
+    assert.equal(h.capsule('dsmp-revert').length, 1, 'the auto-hide leaves the Revert | Retry capsule in place')
   } finally { net.restore() }
 })
 
@@ -316,11 +316,11 @@ for (const kind of ['remount', 'rerender']) {
       await advance(env, 3000)
       await h.navigate[kind].back(A)
       if (kind === 'rerender') await h.rerenderButton(A)
-      assert.equal(h.capsule('dip-revert').length, 1)
-      assert.equal(h.capsule('dip-retry').length, 1)
+      assert.equal(h.capsule('dsmp-revert').length, 1)
+      assert.equal(h.capsule('dsmp-retry').length, 1)
       assert.equal(h.active('done').length, 0, 'but no success bubble')
 
-      await act(() => { h.capsule('dip-revert')[0].props.onClick() })
+      await act(() => { h.capsule('dsmp-revert')[0].props.onClick() })
       assert.equal(h.draftOf(A), ORIGINAL, 'Revert still restores the original draft after navigation')
     } finally { net.restore() }
   })
@@ -339,7 +339,7 @@ test('SN-05 [State done->busy->done] Retry from the capsule after navigating bac
     await h.navigate.remount.back(A)
     assert.equal(h.active('done').length, 0)
 
-    await act(() => { h.capsule('dip-retry')[0].props.onClick() })
+    await act(() => { h.capsule('dsmp-retry')[0].props.onClick() })
     await flush()
     assert.equal(net.sent.length, 2)
     assert.equal(net.sent[1].text, ORIGINAL, 'Retry regenerates from the original draft')
@@ -363,7 +363,7 @@ test('SN-06 [State] a new click after Revert, with the overlay kept from navigat
     await h.rerenderButton(A)
     assert.equal(h.active('done').length, 0)
 
-    await act(() => { h.capsule('dip-revert')[0].props.onClick() })
+    await act(() => { h.capsule('dsmp-revert')[0].props.onClick() })
     await h.rerenderButton(A)
     await h.click()
     assert.equal(net.sent.length, 2)
@@ -384,7 +384,7 @@ test('SN-07 [State] a Retry that finishes while A is away fills the new composer
     await refineInA(env, h)
     await advance(env, DONE_HIDE_MS + EXIT_SETTLE_MS)
     await h.rerenderButton(A)
-    await act(() => { h.capsule('dip-retry')[0].props.onClick() })
+    await act(() => { h.capsule('dsmp-retry')[0].props.onClick() })
     const oldShell = h.shellFor(A)
     await h.navigate.remount.leave()
     h.dispose(A)
@@ -423,14 +423,14 @@ for (const decision of ['apply', 'discard']) {
       await h.open(B)
       await act(() => { net.held[0](okReply()()) })
       assert.equal(h.writes.length, 0)
-      assert.equal(h.capsule('dip-apply').length, 0, 'B does not see the action')
+      assert.equal(h.capsule('dsmp-apply').length, 0, 'B does not see the action')
       await h.unmountAll()
       await h.open(A)
       assert.equal(h.draftOf(A), latest)
       assert.equal(h.writes.length, 0)
       assert.equal(h.active('done').length, 0, 'result ready is not a successful fill')
       assert.equal(h.active('pending').length, 1, 'the result is visibly marked as pending')
-      const apply = h.capsule('dip-apply')[0]
+      const apply = h.capsule('dsmp-apply')[0]
       assert.ok(apply, 'A offers an explicit Apply action')
       if (decision === 'apply') {
         await act(() => apply.props.onClick())
@@ -438,12 +438,12 @@ for (const decision of ['apply', 'discard']) {
         assert.equal(h.writes.length, 1)
         assert.equal(h.writes[0].sid, A)
       } else {
-        await act(() => h.capsule('dip-revert')[0].props.onClick())
+        await act(() => h.capsule('dsmp-revert')[0].props.onClick())
         assert.equal(h.draftOf(A), latest)
         assert.equal(h.writes.length, 0)
       }
       assert.equal(net.sent.length, 1, 'applying or discarding makes no new request')
-      assert.equal(h.capsule('dip-apply').length, 0)
+      assert.equal(h.capsule('dsmp-apply').length, 0)
       await h.unmountAll()
     } finally { net.restore() }
   })
@@ -462,7 +462,7 @@ test('SN-07c a same-shell edit back to the old text still requires explicit Appl
     await act(() => { net.held[0](okReply()()) })
     assert.equal(h.draftOf(A), ORIGINAL)
     assert.equal(h.writes.length, 0)
-    assert.equal(h.capsule('dip-apply').length, 1)
+    assert.equal(h.capsule('dsmp-apply').length, 1)
     await h.unmountAll()
   } finally { net.restore() }
 })
@@ -499,7 +499,7 @@ test('SN-07e changing attachments without a text revision also requires explicit
     await act(() => { net.held[0](okReply()()) })
     assert.equal(h.draftOf(A), ORIGINAL)
     assert.equal(h.writes.length, 0)
-    assert.equal(h.capsule('dip-apply').length, 1)
+    assert.equal(h.capsule('dsmp-apply').length, 1)
     await h.unmountAll()
   } finally { net.restore() }
 })
@@ -579,7 +579,7 @@ test('sidebar activity stays on the source row through navigation and ends befor
     assert.equal(activity().length, 1)
     const [icon] = activity()
     assert.equal(icon.props['data-activity'], 'running')
-    assert.equal(icon.children[0].props.className, 'dip-sidebar-spinner')
+    assert.equal(icon.children[0].props.className, 'dsmp-sidebar-spinner')
     assert.equal(icon.props.role, 'img')
     assert.equal(icon.props['aria-label'], 'sidebarRefineRunning')
     assert.equal(icon.props.title, icon.props['aria-label'])
@@ -604,7 +604,7 @@ test('sidebar activity stays on the source row through navigation and ends befor
     await h.open(A)
     assert.equal(h.active('pending').length, 1, 'the result is still waiting to be applied')
     assert.deepEqual(activity(), [], 'Apply/Discard belongs to the composer, not the sidebar')
-    await act(() => h.capsule('dip-apply')[0].props.onClick())
+    await act(() => h.capsule('dsmp-apply')[0].props.onClick())
     assert.deepEqual(activity(), [])
   } finally {
     net.restore()
@@ -625,10 +625,10 @@ test('reasoning fallback is shown with the pending result and after Apply, only 
     await act(() => net.held[0](okReply(REWRITTEN, 2100, { requested: 'max', effective: 'xhigh', fallback: 'unsupported-override' })()))
     assert.equal(h.bar.toJSON(), null)
     await h.navigate.rerender.back(A)
-    const text = () => h.bar.root.findByProps({ className: 'dip-bar-text' }).children.join('')
+    const text = () => h.bar.root.findByProps({ className: 'dsmp-bar-text' }).children.join('')
     assert.equal(h.active('pending').length, 1)
     assert.match(text(), /effort_max → effort_xhigh \(effortUnsupported\)/)
-    await act(() => h.capsule('dip-apply')[0].props.onClick())
+    await act(() => h.capsule('dsmp-apply')[0].props.onClick())
     assert.equal(h.active('done').length, 1)
     assert.match(text(), /effort_max → effort_xhigh \(effortUnsupported\)/)
     await h.navigate.rerender.leave()

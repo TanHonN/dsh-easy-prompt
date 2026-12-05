@@ -3,7 +3,7 @@
  * They live in the same client module instance and address this store by session id,
  * independently of the selected session.
  *
- * @module dsh-smart-prompt/client/store
+ * @module dsh-smarter-prompt/client/store
  */
 
 import type { ReasoningReport } from '../llm-call.js'

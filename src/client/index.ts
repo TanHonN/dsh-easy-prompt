@@ -1,5 +1,5 @@
 /**
- * dsh-smart-prompt — client half.
+ * dsh-smarter-prompt — client half.
  *
  * Slot entries:
  * - `conversation.input.right` — the sparkle button in the composer tool row.
@@ -20,7 +20,7 @@
  * a session-scoped entry receives `useInput` + `inputActions` (the standard session
  * props) plus whatever `inject` adds — here the `sessionId`.
  *
- * @module dsh-smart-prompt/client
+ * @module dsh-smarter-prompt/client
  */
 
 import React from 'react'
@@ -116,13 +116,13 @@ const SLOT = Object.freeze({
 })
 
 /** Entry id of the follow-up panel in the composer chain. */
-const FOLLOW_UP_ENTRY_ID = 'dsh-smart-prompt-follow-up'
+const FOLLOW_UP_ENTRY_ID = 'dsh-smarter-prompt-follow-up'
 
 /** Entry id of the next-step suggestions popover in the overlay slot. */
-const SUGGEST_ENTRY_ID = 'dsh-smart-prompt-suggest'
+const SUGGEST_ENTRY_ID = 'dsh-smarter-prompt-suggest'
 
 /** Entry id of the first-use window in the overlay slot. */
-const ONBOARDING_ENTRY_ID = 'dsh-smart-prompt-onboarding'
+const ONBOARDING_ENTRY_ID = 'dsh-smarter-prompt-onboarding'
 
 /**
  * Precedence of the follow-up panel among a session's pending interactions (larger wins).
@@ -181,10 +181,10 @@ function registerSlotEntry(
         yield ctx.slots.register(options, render)
       })
     } catch (error) {
-      console.error('[dsh-smart-prompt] ' + logName + ' slot registration failed', error)
+      console.error('[dsh-smarter-prompt] ' + logName + ' slot registration failed', error)
       return () => {}
     }
-  }, 'dsh-smart-prompt: ' + label)
+  }, 'dsh-smarter-prompt: ' + label)
 }
 
 /**
@@ -202,10 +202,10 @@ function mountFollowUp(ctx: ClientContext, uiSession: UiSessionFace | undefined,
   try {
     publish = uiSession.registerPendingInteraction(() => FOLLOW_UP_PRECEDENCE)
   } catch (error) {
-    console.error('[dsh-smart-prompt] follow-up registration failed; refines ask no questions', error)
+    console.error('[dsh-smarter-prompt] follow-up registration failed; refines ask no questions', error)
     return
   }
-  ctx.effect(() => providePublisher(publish), 'dsh-smart-prompt: follow-up questions')
+  ctx.effect(() => providePublisher(publish), 'dsh-smarter-prompt: follow-up questions')
   registerSlotEntry(ctx, {
     name: SLOT.composer,
     id: FOLLOW_UP_ENTRY_ID,
@@ -248,21 +248,21 @@ export function apply(ctx: ClientContext): void {
     style.textContent = css
     document.head.appendChild(style)
     return () => { style.remove() }
-  }, 'dsh-smart-prompt: styles')
+  }, 'dsh-smarter-prompt: styles')
 
   if (ctx.locale !== undefined) {
-    ctx.effect(() => ctx.locale!.register(NS, { zh, en }), 'dsh-smart-prompt: locale')
+    ctx.effect(() => ctx.locale!.register(NS, { zh, en }), 'dsh-smarter-prompt: locale')
     try {
       t = ctx.locale.bind(NS)
     } catch (error) {
-      console.error('[dsh-smart-prompt] locale bind failed; using the built-in English copy', error)
+      console.error('[dsh-smarter-prompt] locale bind failed; using the built-in English copy', error)
     }
   } else {
-    console.error('[dsh-smart-prompt] no locale service; using the built-in English copy')
+    console.error('[dsh-smarter-prompt] no locale service; using the built-in English copy')
   }
 
   if (ctx.slots === undefined) {
-    console.error('[dsh-smart-prompt] no slots service; composer entries not registered')
+    console.error('[dsh-smarter-prompt] no slots service; composer entries not registered')
     return
   }
 
@@ -275,13 +275,13 @@ export function apply(ctx: ClientContext): void {
   }
 
   // Composer tool row: the sparkle button, immediately before the submit action.
-  registerComposerEntry(ctx, SLOT.button, 'dsh-smart-prompt-button',
+  registerComposerEntry(ctx, SLOT.button, 'dsh-smarter-prompt-button',
     (sessionId) => ({ sessionId, serializeAttachments }),
     (slotProps) => React.createElement(ImproveButton, Object.assign({}, slotProps, { t }) as never),
     'composer button', 'button')
 
   // Floating over the transcript, just above the composer card: the certificate bubble.
-  registerComposerEntry(ctx, SLOT.bar, 'dsh-smart-prompt-bar',
+  registerComposerEntry(ctx, SLOT.bar, 'dsh-smarter-prompt-bar',
     (sessionId) => ({ sessionId }),
     (slotProps) => {
       const sessionId = typeof slotProps?.sessionId === 'string' ? slotProps.sessionId : undefined
@@ -302,7 +302,7 @@ export function apply(ctx: ClientContext): void {
     'next-step suggestions', 'next-step suggestions')
 
   // A root list slot: use the row's owner props, not the active composer or a session binding.
-  registerSlotEntry(ctx, { name: SLOT.sidebarActivity, id: 'dsh-smart-prompt-sidebar-activity', locale: NS },
+  registerSlotEntry(ctx, { name: SLOT.sidebarActivity, id: 'dsh-smarter-prompt-sidebar-activity', locale: NS },
     ({ sessionId }) => typeof sessionId === 'string' && sessionId !== ''
       ? React.createElement(SidebarRefineActivity, { sessionId, t })
       : null,
@@ -355,10 +355,10 @@ function mountModeSwitch(ctx: ClientContext, configForms: ConfigFormsFace | unde
     try {
       return provideModeForm(configForms.get(ENTRY_ID))
     } catch (error) {
-      console.error('[dsh-smart-prompt] mode switch unavailable; the star keeps the default mode', error)
+      console.error('[dsh-smarter-prompt] mode switch unavailable; the star keeps the default mode', error)
       return () => {}
     }
-  }, 'dsh-smart-prompt: mode switch')
+  }, 'dsh-smarter-prompt: mode switch')
   registerComposerEntry(ctx, SLOT.bar, ONBOARDING_ENTRY_ID, () => ({}),
     () => React.createElement(OnboardingWindow, { t }),
     'first-use window', 'first-use window')
@@ -387,14 +387,14 @@ function mountSettings(
         name: SLOT.settings,
         key: PACKAGE_NAME,
         locale: NS,
-        inject: () => ({ hooks: { smartPromptSettings: section.store }, ...section.actions }),
+        inject: () => ({ hooks: { smarterPromptSettings: section.store }, ...section.actions }),
       }, (props: Record<string, unknown>) => React.createElement(Section, Object.assign({}, props, { t }) as never))) as () => void)
       // Model list changes (new adapters, edited settings) re-read the catalog.
       const offAdapters = remote?.$on?.('llm/adapters-updated', section.actions.refreshCatalog)
       return () => { stopServing(); offAdapters?.(); section.dispose() }
     } catch (error) {
-      console.error('[dsh-smart-prompt] settings section registration failed', error)
+      console.error('[dsh-smarter-prompt] settings section registration failed', error)
       return () => {}
     }
-  }, 'dsh-smart-prompt: settings section')
+  }, 'dsh-smarter-prompt: settings section')
 }

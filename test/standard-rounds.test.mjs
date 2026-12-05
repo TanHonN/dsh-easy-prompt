@@ -339,7 +339,7 @@ function renumberIds(trace) {
     if (Array.isArray(value)) return value.map(walk)
     if (value === null || typeof value !== 'object') return value
     return Object.fromEntries(Object.entries(value).map(([key, v]) => {
-      if (key !== 'id' || typeof v !== 'string' || !/^dsh-smart-prompt-\d+$/.test(v)) return [key, walk(v)]
+      if (key !== 'id' || typeof v !== 'string' || !/^dsh-smart(?:er)?-prompt-\d+$/.test(v)) return [key, walk(v)]
       if (!seen.has(v)) seen.set(v, 'msg-' + String(seen.size + 1))
       return [key, seen.get(v)]
     }))

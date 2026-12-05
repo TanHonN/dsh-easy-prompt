@@ -3,11 +3,11 @@
  * Host errors carry stable codes; the codes are translated here so the message
  * matches the interface language rather than the host's.
  *
- * @module dsh-smart-prompt/client/locales
+ * @module dsh-smarter-prompt/client/locales
  */
 
 /** Locale namespace. */
-export const NS = 'dsh-smart-prompt'
+export const NS = 'dsh-smarter-prompt'
 
 export const zh: Record<string, string> = {
   buttonAria: '把草稿改写为更清晰、更贴 Agent 执行的提示词',
@@ -30,7 +30,7 @@ export const zh: Record<string, string> = {
   onboardingTitle: '按住星标，滑动切换改写方式',
   onboardingDrag: '按住输入框旁的星标（或直接左右滑动），上方会弹出模式条；滑到想要的方式后松手即可，按 Esc 取消。从左到右：',
   onboardingDefault: '默认',
-  onboardingSettings: '星标图标显示当前方式；也可在「插件」页的 dsh-smart-prompt 设置中切换，两处同步。可在插件配置中录制增强快捷键。',
+  onboardingSettings: '星标图标显示当前方式；也可在「插件」页的 dsh-smarter-prompt 设置中切换，两处同步。可在插件配置中录制增强快捷键。',
   onboardingDismiss: '知道了',
   onboardingClose: '关闭使用提示',
   settingsModeDragHint: '提示：在输入框中按住星标并左右滑动也能选择改写方式（向左：详细模式，向右：轻），与这里的设置同步。',
@@ -167,7 +167,7 @@ export const en: Record<string, string> = {
   onboardingTitle: 'Hold the star to switch modes',
   onboardingDrag: 'Hold the star (or slide it sideways) to open the mode bar, slide to the method you want and let go. Esc cancels. Left to right:',
   onboardingDefault: 'default',
-  onboardingSettings: 'The star\'s icon shows the active method. You can also change it in dsh-smart-prompt settings on the Plugins page. Record an improvement shortcut in the plugin settings.',
+  onboardingSettings: 'The star\'s icon shows the active method. You can also change it in dsh-smarter-prompt settings on the Plugins page. Record an improvement shortcut in the plugin settings.',
   onboardingDismiss: 'Got it',
   onboardingClose: 'Close this tip',
   settingsModeDragHint: 'Tip: you can also hold the star in the composer and slide left or right to pick the method (left: Detailed, right: Light). It stays in sync with this setting.',

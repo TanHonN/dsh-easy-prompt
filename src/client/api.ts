@@ -2,13 +2,13 @@
  * The host routes the client calls. Every route takes a JSON `POST` and answers HTTP 200
  * with JSON, so one request helper serves them all.
  *
- * @module dsh-smart-prompt/client/api
+ * @module dsh-smarter-prompt/client/api
  */
 
 import type { Meta } from './store.js'
 
 /** Base path the host mounts the plugin's routes under. */
-const API_BASE = '/dsh-smart-prompt/api/'
+const API_BASE = '/dsh-smarter-prompt/api/'
 
 /** Route names under {@link API_BASE}. */
 export const ENDPOINT = Object.freeze({

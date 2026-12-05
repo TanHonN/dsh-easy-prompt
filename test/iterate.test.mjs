@@ -38,7 +38,7 @@ async function boot() {
     get: () => undefined,
   }
   await act(async () => { module.apply(ctx) })
-  return registered.find((r) => r.options.id === 'dsh-smart-prompt-button').component
+  return registered.find((r) => r.options.id === 'dsh-smarter-prompt-button').component
 }
 
 /** Host that answers each /improve with `v<n>` and reports the mode it was asked for (or `standard`). */
@@ -76,12 +76,12 @@ test('IT-1 the refined capsule has a third Iterate segment', async () => {
   const host = versionHost()
   try {
     const live = await mountLive(button, 'it1', 'draft')
-    await live.press('dip-btn')
+    await live.press('dsmp-btn')
     assert.equal(live.draft, 'v1')
-    assert.equal(live.find('dip-revert').length, 1)
-    assert.equal(live.find('dip-retry').length, 1)
-    assert.equal(live.find('dip-iterate').length, 1)
-    assert.equal(live.find('dip-divider').length, 2, 'three segments, two dividers')
+    assert.equal(live.find('dsmp-revert').length, 1)
+    assert.equal(live.find('dsmp-retry').length, 1)
+    assert.equal(live.find('dsmp-iterate').length, 1)
+    assert.equal(live.find('dsmp-divider').length, 2, 'three segments, two dividers')
   } finally { host.restore() }
 })
 
@@ -90,13 +90,13 @@ test('IT-2 Iterate refines the refined prompt in the mode that made it', async (
   const host = versionHost()
   try {
     const live = await mountLive(button, 'it2', 'draft')
-    await live.press('dip-btn')
+    await live.press('dsmp-btn')
     assert.equal(host.bodies[0].mode, undefined, 'the star leaves the mode to the settings page')
-    await live.press('dip-iterate')
+    await live.press('dsmp-iterate')
     assert.equal(host.bodies[1].text, 'v1', 'Iterate sends the refined prompt')
     assert.equal(host.bodies[1].mode, 'standard', 'in the mode the host reported for v1')
     assert.equal(live.draft, 'v2')
-    assert.equal(live.find('dip-iterate').length, 1, 'the capsule stays for further iterates')
+    assert.equal(live.find('dsmp-iterate').length, 1, 'the capsule stays for further iterates')
   } finally { host.restore() }
 })
 
@@ -105,18 +105,18 @@ test('IT-3 Revert steps back one version per click, down to the original draft',
   const host = versionHost()
   try {
     const live = await mountLive(button, 'it3', 'draft')
-    await live.press('dip-btn')
-    await live.press('dip-iterate')
-    await live.press('dip-iterate')
+    await live.press('dsmp-btn')
+    await live.press('dsmp-iterate')
+    await live.press('dsmp-iterate')
     assert.equal(live.draft, 'v3')
-    await live.press('dip-revert')
+    await live.press('dsmp-revert')
     assert.equal(live.draft, 'v2', 'back to the previous refined prompt')
-    assert.equal(live.find('dip-revert').length, 1, 'still refined: the capsule stays')
-    await live.press('dip-revert')
+    assert.equal(live.find('dsmp-revert').length, 1, 'still refined: the capsule stays')
+    await live.press('dsmp-revert')
     assert.equal(live.draft, 'v1')
-    await live.press('dip-revert')
+    await live.press('dsmp-revert')
     assert.equal(live.draft, 'draft', 'then the original draft')
-    assert.equal(live.find('dip-btn').length, 1, 'and the star returns')
+    assert.equal(live.find('dsmp-btn').length, 1, 'and the star returns')
   } finally { host.restore() }
 })
 
@@ -125,13 +125,13 @@ test('IT-4 after an Iterate, Retry redoes that iterate from the previous version
   const host = versionHost()
   try {
     const live = await mountLive(button, 'it4', 'draft')
-    await live.press('dip-btn')
-    await live.press('dip-iterate')
-    await live.press('dip-retry')
+    await live.press('dsmp-btn')
+    await live.press('dsmp-iterate')
+    await live.press('dsmp-retry')
     assert.equal(host.bodies[2].text, 'v1', 'Retry starts from the version the iterate built on')
     assert.equal(host.bodies[2].mode, 'standard')
     assert.equal(live.draft, 'v3')
-    await live.press('dip-revert')
+    await live.press('dsmp-revert')
     assert.equal(live.draft, 'v1', 'Revert still steps back one version after a Retry')
   } finally { host.restore() }
 })
@@ -141,11 +141,11 @@ test('IT-5 a failed Iterate keeps the version it started from and its capsule', 
   const host = versionHost(new Set([2]))
   try {
     const live = await mountLive(button, 'it5', 'draft')
-    await live.press('dip-btn')
-    await live.press('dip-iterate')
+    await live.press('dsmp-btn')
+    await live.press('dsmp-iterate')
     assert.equal(live.draft, 'v1', 'the composer is untouched')
-    assert.equal(live.find('dip-iterate').length, 1, 'the capsule stays')
-    await live.press('dip-revert')
+    assert.equal(live.find('dsmp-iterate').length, 1, 'the capsule stays')
+    await live.press('dsmp-revert')
     assert.equal(live.draft, 'draft', 'Revert from v1 goes to the draft')
   } finally { host.restore() }
 })
@@ -155,13 +155,13 @@ test('IT-6 a new refine from the star starts a fresh trail', async () => {
   const host = versionHost()
   try {
     const live = await mountLive(button, 'it6', 'draft')
-    await live.press('dip-btn')
-    await live.press('dip-iterate')
+    await live.press('dsmp-btn')
+    await live.press('dsmp-iterate')
     live.draft = 'another draft'
     await live.rerender()
-    await live.press('dip-btn')
+    await live.press('dsmp-btn')
     assert.equal(host.bodies[2].mode, undefined)
-    await live.press('dip-revert')
+    await live.press('dsmp-revert')
     assert.equal(live.draft, 'another draft', 'the earlier iterations are gone')
   } finally { host.restore() }
 })

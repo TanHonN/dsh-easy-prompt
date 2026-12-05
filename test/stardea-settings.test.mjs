@@ -51,7 +51,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const T = { timeout: 15000 }
 const CFG = resolveConfig({})
-const API = '/dsh-smart-prompt/api'
+const API = '/dsh-smarter-prompt/api'
 /** Light keeps one panel with every question (q1, q2); see PANEL_MODE in stardea-host.test.mjs. */
 const PANEL_MODE = 'light'
 const DEFAULTS = { stardeaIdeas: 4, stardeaRounds: 1, stardeaWebSearch: false }
@@ -532,7 +532,7 @@ async function bootSection({ value = { defaultMode: 'standard', modelSource: 'co
 
 async function mountSection(entry) {
   const face = entry.options.inject()
-  const store = face.hooks.smartPromptSettings
+  const store = face.hooks.smarterPromptSettings
   const props = { ...face, view: 'page', t: (k) => k, useSmartPromptSettings: (sel) => sel(store.getSnapshot()) }
   delete props.hooks
   let renderer = null
@@ -645,7 +645,7 @@ test('SS-37 [BVA save] invalid stardea values block the save; valid boundaries a
 
 test('SS-38 [EP locale] en and zh carry the six Stardea settings keys; English labels', async () => {
   const { locales } = await bootSection()
-  const dict = locales['dsh-smart-prompt']
+  const dict = locales['dsh-smarter-prompt']
   const keys = ['settingsStardeaIdeas', 'settingsStardeaIdeasHint', 'settingsStardeaRounds', 'settingsStardeaRoundsHint', 'settingsStardeaWeb', 'settingsStardeaWebHint']
   for (const lang of ['en', 'zh']) for (const key of keys) assert.ok(typeof dict[lang]?.[key] === 'string' && dict[lang][key].length > 0, lang + '.' + key)
   assert.equal(dict.en.settingsStardeaIdeas, 'Stardea ideas per click')
@@ -656,7 +656,7 @@ test('SS-38 [EP locale] en and zh carry the six Stardea settings keys; English l
 test('SS-39 [EP primitives] without Switch no settings section is registered; the composer button still is', async () => {
   const { entry, registered } = await bootSection({ withSwitch: false })
   assert.equal(entry, undefined)
-  assert.ok(registered.some((r) => r.options.id === 'dsh-smart-prompt-button'), 'the composer button is registered')
+  assert.ok(registered.some((r) => r.options.id === 'dsh-smarter-prompt-button'), 'the composer button is registered')
 })
 
 // ================================================================ supplement: orchestration
@@ -780,7 +780,7 @@ test('SS-46 [EP primitives] each required primitive missing or null: no settings
     for (const [how, patch] of [['missing', (p) => { delete p[name] }], ['null', (p) => { p[name] = null }]]) {
       const { entry, registered } = await bootSection({ patch })
       assert.equal(entry, undefined, name + ' ' + how)
-      assert.ok(registered.some((r) => r.options.id === 'dsh-smart-prompt-button'), name + ' ' + how + ': button')
+      assert.ok(registered.some((r) => r.options.id === 'dsh-smarter-prompt-button'), name + ' ' + how + ': button')
     }
   }
 })

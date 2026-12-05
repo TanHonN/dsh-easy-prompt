@@ -6,10 +6,10 @@
  * project's vocabulary, the things the user keeps referring to, standing preferences), not
  * the current task: the criteria live in `prompts/knowledge-update.md`.
  *
- * @module dsh-smart-prompt/workspace-knowledge
+ * @module dsh-smarter-prompt/workspace-knowledge
  */
 /** File name at the workspace root. Named after the plugin so its owner is obvious to a reader. */
-export declare const KNOWLEDGE_FILE = "SMART-PROMPT.md";
+export declare const KNOWLEDGE_FILE = "SMARTER-PROMPT.md";
 /** Frame of the knowledge in the first user message, and of the model's updated version. */
 export declare const KNOWLEDGE_TAG = "workspace_knowledge";
 /** Where one workspace's knowledge is kept. */

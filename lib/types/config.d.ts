@@ -1,7 +1,7 @@
 /**
  * Plugin configuration: schema, defaults, and defensive resolution.
  *
- * @module dsh-smart-prompt/config
+ * @module dsh-smarter-prompt/config
  */
 import z from '@deepseek-ai/schemastery';
 import { DEFAULT_LOOKUP_ROUNDS, DEFAULT_MAX_QUESTIONS, MAX_LOOKUP_ROUNDS, MODE_VALUES, MODEL_SOURCE_VALUES, type ConversationEffort, type Mode, type ModelSource } from './settings-fields.js';

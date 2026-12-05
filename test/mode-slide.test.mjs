@@ -87,8 +87,8 @@ const require = createRequire(import.meta.url)
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const T = { timeout: 60000 }
-const NS = 'dsh-smart-prompt'
-const BUTTON_ID = 'dsh-smart-prompt-button'
+const NS = 'dsh-smarter-prompt'
+const BUTTON_ID = 'dsh-smarter-prompt-button'
 const OVERLAY_SLOT = 'conversation.input.overlay'
 const CONFIG_FORMS = 'configForms'
 const REMOTE_SESSION = 'remote.session'
@@ -100,7 +100,7 @@ const MODES = ['detailed', 'standard', 'light']
 const DEFAULT_MODE = 'standard'
 /** Gesture and layout rules of the mode bar (S1, S3, S4). */
 const SLIDE = Object.freeze({ holdMs: 300, openTravelPx: 16, segmentPx: 88, padPx: 4, widthPx: 272, edgePx: 8, gapPx: 8 })
-const CLS = { root: 'dip-root', star: 'dip-btn', icon: 'dip-icon', bar: 'dip-slide', seg: 'dip-slide-seg', thumb: 'dip-slide-thumb', revert: 'dip-revert', onboard: 'dip-onboard' }
+const CLS = { root: 'dsmp-root', star: 'dsmp-btn', icon: 'dsmp-icon', bar: 'dsmp-slide', seg: 'dsmp-slide-seg', thumb: 'dsmp-slide-thumb', revert: 'dsmp-revert', onboard: 'dsmp-onboard' }
 const ROLE = { bar: 'listbox', seg: 'option' }
 const LABEL = { zh: { detailed: '详细模式', standard: '标准', light: '轻' }, en: { detailed: 'Detailed', standard: 'Standard', light: 'Light' } }
 /** New copy mentions holding the star (S10). */
@@ -118,8 +118,8 @@ const ESCAPE = 'Escape'
 const DRAFT = '把那个接口加上限流'
 const REFINED = '为登录接口增加按 IP 的限流，每分钟 60 次。'
 const META = { mode: 'standard', model: 'p/m', ratio: 1.4, ratioLabel: '1.4x', elapsedMs: 2100, anchors: { total: 0, kept: 0, reinjected: 0 }, note: '', contextUsed: 'none' }
-const IMPROVE_URL = '/dsh-smart-prompt/api/improve'
-const SUGGEST_URL = '/dsh-smart-prompt/api/suggest'
+const IMPROVE_URL = '/dsh-smarter-prompt/api/improve'
+const SUGGEST_URL = '/dsh-smarter-prompt/api/suggest'
 /** Availability states in which switching is impossible (S1). */
 const NOT_SWITCHABLE = [
   { name: 'no configForms service', form: undefined, shows: 'standard' },
@@ -332,7 +332,7 @@ function seatProps(env, entry, live, actions) {
 }
 
 /**
- * Mount the composer star. live.el is the pressed div.dip-root as a DOM element: it records
+ * Mount the composer star. live.el is the pressed div.dsmp-root as a DOM element: it records
  * pointer captures and (unless rect is false) reports its bounding rect.
  */
 async function mountStar(env, { rect = true, draft = DRAFT, session, card } = {}) {
@@ -382,12 +382,12 @@ function pointerEvent(live, type, x, y, { pointerId = PRESSED_ID, button = 0, bu
 }
 
 /**
- * Deliver a pointer event on the star: to div.dip-root's React handler, then (bubbling) to
+ * Deliver a pointer event on the star: to div.dsmp-root's React handler, then (bubbling) to
  * window listeners of that type, as a browser does. strict requires the React handler.
  */
 async function deliver(live, prop, type, event, strict) {
   const fn = live.root()?.props[prop]
-  if (strict) assert.equal(typeof fn, 'function', '.dip-root carries ' + prop)
+  if (strict) assert.equal(typeof fn, 'function', '.dsmp-root carries ' + prop)
   await act(() => {
     if (typeof fn === 'function') fn(event)
     live.env.dispatch(type, event)
@@ -509,7 +509,7 @@ function assertClosed(live, message) { assert.equal(bars(live).length, 0, messag
 
 function readBar(live, message) {
   const found = bars(live)
-  assert.equal(found.length, 1, message + ': exactly one div.dip-slide')
+  assert.equal(found.length, 1, message + ': exactly one div.dsmp-slide')
   const [bar] = found
   return { bar, segs: byClass(bar, CLS.seg), thumbs: byClass(bar, CLS.thumb) }
 }
@@ -535,8 +535,8 @@ function assertPlacement(live, { left, bottom, originX }, message) {
 
 function assertShows(live, mode, message) {
   assert.ok(live.root() !== undefined && live.star() !== undefined, message + ': the star is rendered')
-  assert.equal(live.root().props['data-mode'], mode, message + ': div.dip-root data-mode')
-  assert.equal(live.icon()?.props['data-mode'], mode, message + ': svg.dip-icon data-mode')
+  assert.equal(live.root().props['data-mode'], mode, message + ': div.dsmp-root data-mode')
+  assert.equal(live.icon()?.props['data-mode'], mode, message + ': svg.dsmp-icon data-mode')
 }
 
 function assertWrites(form, modes, message) {

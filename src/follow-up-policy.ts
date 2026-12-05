@@ -8,7 +8,7 @@
  *
  * Pure data, so the orchestrator's loop has one implementation for every mode.
  *
- * @module dsh-smart-prompt/follow-up-policy
+ * @module dsh-smarter-prompt/follow-up-policy
  */
 
 import type { Mode } from './settings-fields.js'

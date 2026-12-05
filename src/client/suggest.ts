@@ -14,7 +14,7 @@
  *   user is looking, and the popover opens on its own while the composer is empty, unless the
  *   user already closed it for this point.
  *
- * @module dsh-smart-prompt/client/suggest
+ * @module dsh-smarter-prompt/client/suggest
  */
 
 import type { TFn } from './components.js'
