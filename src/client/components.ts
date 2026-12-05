@@ -14,7 +14,7 @@ import { claimOnboarding, dismissOnboarding, useOnboardingOpen } from './onboard
 import { applyRefine, cancelRefine, draftBaseline, draftMatches, expireFailure, failedIterate, iterateRefine, retryRefine, revertRefine, runImprove } from './refine.js'
 import { useRefineShortcut } from './shortcut.js'
 import { effortLabel, MODE_COPY } from './settings.js'
-import { clear, storeFor, subscribe, type AttachmentSerializer, type InputActionsFace, type Meta } from './store.js'
+import { clear, refineActivity, storeFor, subscribe, type AttachmentSerializer, type InputActionsFace, type Meta } from './store.js'
 import { autoSuggest, clickSuggest, closeOnEdit, dismissSuggest, doubtSuggestions, pickSuggestion, requestMoreSuggestions, retireSuggestions } from './suggest.js'
 import { SUGGEST_COLUMNS, SUGGEST_RAYS } from './styles.js'
 
@@ -38,6 +38,28 @@ export interface SeatProps {
    */
   useSession?: (selector: (state: unknown) => unknown) => unknown
   t: TFn
+}
+
+/** Read-only activity for one sidebar row, even when its composer is not mounted. */
+export function SidebarRefineActivity({ sessionId, t }: { sessionId: string; t: TFn }): React.ReactElement | null {
+  const listen = React.useCallback((listener: () => void) => subscribe(sessionId, listener), [sessionId])
+  const snapshot = React.useCallback(() => refineActivity(sessionId), [sessionId])
+  const activity = React.useSyncExternalStore(listen, snapshot, snapshot)
+  if (activity === null) return null
+
+  const running = activity === 'running'
+  const label = t(running ? 'sidebarRefineRunning' : 'sidebarRefineWaiting')
+  return React.createElement('span', { className: 'dip-sidebar-activity', 'data-activity': activity, role: 'img', 'aria-label': label, title: label },
+    React.createElement('svg', {
+      className: running ? 'dip-sidebar-spinner' : undefined,
+      viewBox: '0 0 12 12', width: '12', height: '12', 'aria-hidden': 'true', focusable: 'false',
+    },
+      React.createElement('path', {
+        d: running ? 'M6 1.5A4.5 4.5 0 1 1 1.5 6' : 'M2 2.5H10V8H6L3.5 10V8H2Z',
+        fill: 'none', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round', strokeLinejoin: 'round',
+      }),
+    ),
+  )
 }
 
 /**

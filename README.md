@@ -42,6 +42,8 @@ Press the **left and right Shift keys together** to use the default shortcut. To
 
 If you switch sessions, the improved prompt stays in the session where you started the rewrite. When you return, the result fills in automatically if the draft text and attachments are unchanged. If either has changed, click **Apply improved prompt** to replace the draft text or **Discard** to keep your current draft. Send the prompt yourself when you're ready.
 
+On DSH builds with session-row slots, the original session's sidebar row shows a spinner during the rewrite and a speech bubble while waiting for an answer. The icon disappears as soon as the result is ready, or the rewrite fails or is canceled. This is separate from the agent's own activity indicator. Blank session rows have no trailing slot, and on hover-capable devices, row actions temporarily replace the icon while the row is hovered or focused or its menu is open.
+
 Slash commands work too: in `/bugfix <text>` the command stays as is and only the text is rewritten.
 
 ### Modes

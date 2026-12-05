@@ -145,6 +145,7 @@ async function boot({ ui = 'full', inject = 'sync' } = {}) {
   await TestRenderer.act(async () => { module.apply(ctx) })
   env.button = env.registered.find((r) => r.options.id === 'dsh-smart-prompt-button')
   env.bar = env.registered.find((r) => r.options.id === 'dsh-smart-prompt-bar')
+  env.sidebar = env.registered.find((r) => r.options.name === 'sidebar.session.row.trailing')
   env.followUp = () => env.registered.filter((r) => r.options.id === FOLLOW_UP_ID)
   assert.ok(env.button !== undefined && env.bar !== undefined, 'the composer button and the status bar are registered')
   return env
@@ -504,6 +505,59 @@ test('SC-10 [EP failure] a failed or rejected Stardea request shows an inline er
 })
 
 // ================================================================ answering
+
+for (const action of ['askSubmit', 'askSkip', 'askCancel']) {
+  test('sidebar activity distinguishes waiting from processing when the follow-up action is ' + action, T, async () => {
+    const env = await boot()
+    const net = stubFetch({ improve: [askReply], answer: ['hold'] })
+    const row = await create(env.sidebar.component, { sessionId: 's1' })
+    const other = await create(env.sidebar.component, { sessionId: 's2' })
+    const live = await mountComposer(env)
+    try {
+      const p = await openPanel(env, live)
+      const waiting = row.toJSON()
+      assert.equal(waiting.props['data-activity'], 'waiting')
+      assert.equal(waiting.children[0].props.className, undefined, 'the waiting icon has no animation class')
+      assert.equal(waiting.props['aria-label'], 'sidebarRefineWaiting')
+      assert.equal(other.toJSON(), null, 'no other session is waiting')
+      for (const language of ['en', 'zh']) {
+        assert.ok(env.locales[NS][language].sidebarRefineWaiting)
+        assert.ok(env.locales[NS][language].sidebarRefineRunning)
+      }
+      if (action === 'askCancel') {
+        await p.press(p.close())
+        assert.equal(row.toJSON(), null, 'canceling an open question clears the icon')
+        return
+      }
+
+      if (action === 'askSubmit') await p.type(0, OWN_1)
+      await p.press(p.button(action))
+      const running = row.toJSON()
+      assert.equal(running.props['data-activity'], 'running')
+      assert.equal(running.props['aria-label'], 'sidebarRefineRunning')
+      assert.notEqual(running.children[0].children[0].props.d, waiting.children[0].children[0].props.d, 'different glyphs even with animations off')
+      const [request] = net.to('answer')
+      if (action === 'askSubmit') {
+        await live.click()
+        assert.equal(request.signal.aborted, true)
+        assert.equal(row.toJSON(), null, 'abort clears the icon')
+      } else {
+        await act(() => request.resolve({ ok: false, code: 'UPSTREAM', message: 'model failed' }))
+        assert.equal(row.toJSON(), null, 'failure clears the icon')
+      }
+      assert.equal(other.toJSON(), null)
+      assert.deepEqual(live.written, [], 'abort or failure leaves the draft unchanged')
+    } finally {
+      net.restore()
+      await act(() => {
+        row.unmount()
+        other.unmount()
+        live.button.unmount()
+        live.bar.unmount()
+      })
+    }
+  })
+}
 
 test('SC-11 [Decision submit] selected idea texts + own words per question go to /answer; the panel goes away; the star is busy; then the draft is replaced and tokens shown', T, async () => {
   const env = await boot()

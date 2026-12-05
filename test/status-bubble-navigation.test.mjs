@@ -82,7 +82,8 @@ async function bootClient() {
   await TestRenderer.act(async () => { module.apply(ctx) })
   const button = registered.find((r) => r.options.id === 'dsh-smart-prompt-button').component
   const bar = registered.find((r) => r.options.id === 'dsh-smart-prompt-bar').component
-  return { button, bar, clock }
+  const sidebar = registered.find((r) => r.options.name === 'sidebar.session.row.trailing').component
+  return { button, bar, sidebar, clock }
 }
 
 /** Install a fetch stub answering from `replies` in order ('hold' parks the reply in `held`). */
@@ -560,6 +561,57 @@ test('SN-10 [State error->busy->done] a failed refine retried from the bubble sh
 })
 
 // ================================================================ sessions are independent
+
+test('sidebar activity stays on the source row through navigation and ends before a pending result is applied', async () => {
+  const env = await bootClient()
+  const net = stubFetch(['hold'])
+  const h = host(env)
+  let rows
+  const row = (sid) => React.createElement(env.sidebar, { sessionId: sid })
+  const view = (first) => React.createElement('aside', {}, row(first), row(B))
+  try {
+    await act(() => { rows = TestRenderer.create(view(A)) })
+    const activity = () => rows.toJSON().children ?? []
+    assert.deepEqual(activity(), [], 'idle rows add no icon or placeholder')
+
+    await h.open(A)
+    await h.click()
+    assert.equal(activity().length, 1)
+    const [icon] = activity()
+    assert.equal(icon.props['data-activity'], 'running')
+    assert.equal(icon.children[0].props.className, 'dip-sidebar-spinner')
+    assert.equal(icon.props.role, 'img')
+    assert.equal(icon.props['aria-label'], 'sidebarRefineRunning')
+    assert.equal(icon.props.title, icon.props['aria-label'])
+    assert.equal(icon.props.tabIndex, undefined, 'the icon is not a new keyboard stop')
+
+    // Reusing a row instance for another id must drop its old subscription. Restoring the
+    // source row during the same run must recover the indicator from the shared store.
+    await h.navigate.remount.leave()
+    await h.open(B)
+    assert.deepEqual(activity(), [icon], 'switching composers keeps the original row running')
+    await act(() => { rows.update(view(undefined)) })
+    assert.deepEqual(activity(), [], 'a row without the source id does not show the activity')
+    await act(() => { rows.update(view(A)) })
+    assert.deepEqual(activity(), [icon], 'the source row reads the ongoing activity on mount')
+
+    h.edit(A, 'Changed draft')
+    await act(() => net.held[0](okReply()()))
+    assert.deepEqual(activity(), [], 'a result ready in the background is no longer running')
+    assert.deepEqual(h.writes, [], 'nothing was applied while the other composer was open')
+
+    await h.navigate.remount.leave()
+    await h.open(A)
+    assert.equal(h.active('pending').length, 1, 'the result is still waiting to be applied')
+    assert.deepEqual(activity(), [], 'Apply/Discard belongs to the composer, not the sidebar')
+    await act(() => h.capsule('dip-apply')[0].props.onClick())
+    assert.deepEqual(activity(), [])
+  } finally {
+    net.restore()
+    await h.unmountAll()
+    if (rows !== undefined) await act(() => { rows.unmount() })
+  }
+})
 
 test('reasoning fallback is shown with the pending result and after Apply, only in the original session', async () => {
   const env = await bootClient()

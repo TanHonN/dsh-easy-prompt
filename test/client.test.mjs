@@ -39,11 +39,12 @@ async function loadClientModule() {
 /** Copy a real locale registration would provide; anything absent is "unregistered". */
 const DICT = { err_LENGTH_EXCEEDED: '已保留原文（本地化文案）' }
 
-function fakeCtx() {
+function fakeCtx({ sidebarSlot = true } = {}) {
   const registered = []
   const ctx = {
     slots: {
       inject(seat, fn) {
+        if (!sidebarSlot && seat === 'sidebar.session.row.trailing') return () => {}
         const iterator = fn()
         if (iterator !== undefined && typeof iterator.next === 'function') iterator.next()
         return () => {}
@@ -81,10 +82,10 @@ async function mount(Component, props) {
   return renderer
 }
 
-/** Boot the bundle and hand back the two registered entries. */
-async function boot() {
+/** Boot the bundle and hand back the registered entries. */
+async function boot(options) {
   const { id, module } = await loadClientModule()
-  const { ctx, registered } = fakeCtx()
+  const { ctx, registered } = fakeCtx(options)
   await TestRenderer.act(async () => { module.apply(ctx) })
   return { id, module, registered, button: registered[0].component, bar: registered[1].component, popover: registered[2].component }
 }
@@ -104,19 +105,29 @@ function okResponse(over = {}) {
   }
 }
 
-test('the built bundle registers exactly the three composer entries under the right ids', async () => {
+test('the built bundle registers the composer entries and a passive sidebar row entry', async () => {
   const { id, module, registered } = await boot()
   assert.equal(id, 'dsh-smart-prompt')
   assert.deepEqual(module.inject, ['slots', 'locale'])
-  assert.equal(registered.length, 3)
+  assert.equal(registered.length, 4)
   // The suggestions sit in the composer's dock, not its overlay: they push the transcript up (user decision).
-  assert.deepEqual(registered.map((r) => r.options.name), ['conversation.input.right', 'conversation.input.overlay', 'conversation.input.dock'])
-  assert.deepEqual(registered.map((r) => r.options.id), ['dsh-smart-prompt-button', 'dsh-smart-prompt-bar', 'dsh-smart-prompt-suggest'])
-  for (const entry of registered) {
+  const [button, bar, dock, sidebar] = registered
+  assert.deepEqual([button, bar, dock].map((r) => r.options.name), ['conversation.input.right', 'conversation.input.overlay', 'conversation.input.dock'])
+  assert.deepEqual([button, bar, dock].map((r) => r.options.id), ['dsh-smart-prompt-button', 'dsh-smart-prompt-bar', 'dsh-smart-prompt-suggest'])
+  for (const entry of [button, bar, dock]) {
     assert.equal(entry.options.locale, 'dsh-smart-prompt', 'every entry is localizable')
     assert.equal(entry.options.inject('s9').sessionId, 's9', 'the session id reaches the component')
   }
-  assert.equal(typeof registered[0].options.inject('s9').serializeAttachments, 'function', 'the button also gets the draft-attachment serializer')
+  assert.equal(typeof button.options.inject('s9').serializeAttachments, 'function', 'the button also gets the draft-attachment serializer')
+  assert.equal(sidebar.options.name, 'sidebar.session.row.trailing')
+  assert.equal(sidebar.options.id, 'dsh-smart-prompt-sidebar-activity')
+  assert.equal(sidebar.options.locale, 'dsh-smart-prompt')
+  assert.equal(sidebar.options.inject, undefined, 'uses the row owner props, not a session binding')
+})
+
+test('a host without a sidebar row slot still registers all composer entries', async () => {
+  const { registered } = await boot({ sidebarSlot: false })
+  assert.deepEqual(registered.map((r) => r.options.id), ['dsh-smart-prompt-button', 'dsh-smart-prompt-bar', 'dsh-smart-prompt-suggest'])
 })
 
 test('the button renders enabled with a draft, enabled for next steps on an empty composer, and disabled on a bare slash command', async () => {

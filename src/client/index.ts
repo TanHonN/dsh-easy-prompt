@@ -12,6 +12,8 @@
  *   `conversation.input.dock` row the bubble used to sit in did).
  * - `conversation.composer` (chain) — the follow-up panel, which takes the composer seat while
  *   a refine waits for answers. Only on hosts with the `uiSession` pending-interaction registry.
+ * - `sidebar.session.row.trailing` — the owning session's refine activity, on hosts with a row
+ *   slot.
  * - `plugins.bundle.config` — the settings section, on hosts that serve settings forms.
  *
  * Slot contract verified against @deepseek-ai/dsh-client-ui-conversation 0.1.5-rc.1:
@@ -22,7 +24,7 @@
  */
 
 import React from 'react'
-import { ImproveButton, OnboardingWindow, StatusBar, SuggestPopover, type TFn } from './components.js'
+import { ImproveButton, OnboardingWindow, SidebarRefineActivity, StatusBar, SuggestPopover, type TFn } from './components.js'
 import { FollowUpPanel } from './follow-up.js'
 import { hostModule } from './host-modules.js'
 import { NS, en, zh } from './locales.js'
@@ -109,6 +111,7 @@ const SLOT = Object.freeze({
   bar: 'conversation.input.overlay',
   dock: 'conversation.input.dock',
   composer: 'conversation.composer',
+  sidebarActivity: 'sidebar.session.row.trailing',
   settings: 'plugins.bundle.config',
 })
 
@@ -297,6 +300,13 @@ export function apply(ctx: ClientContext): void {
       t,
     } as never),
     'next-step suggestions', 'next-step suggestions')
+
+  // A root list slot: use the row's owner props, not the active composer or a session binding.
+  registerSlotEntry(ctx, { name: SLOT.sidebarActivity, id: 'dsh-smart-prompt-sidebar-activity', locale: NS },
+    ({ sessionId }) => typeof sessionId === 'string' && sessionId !== ''
+      ? React.createElement(SidebarRefineActivity, { sessionId, t })
+      : null,
+    'sidebar refine activity', 'sidebar refine activity')
 
   // Composer seat: the follow-up panel. Like `configForms` below, `uiSession` may start after
   // this plugin, and it is never on the inject list, so the composer button never waits for it.

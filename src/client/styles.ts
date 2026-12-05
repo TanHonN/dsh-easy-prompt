@@ -197,6 +197,11 @@ export const css = [
   // Light: the bolt strikes — a quick double flash with a jolt in size, then a dim pause.
   '.dip-root[data-busy="true"] .dip-icon[data-mode="light"]{animation:dip-bolt-strike ' + BOLT_STRIKE + '}',
 
+  /* ---------- sidebar row: fixed icon size for running and waiting ---------- */
+  '.dip-sidebar-activity{display:inline-flex;flex:none;color:var(--dsw-alias-label-secondary,currentColor)}',
+  '.dip-sidebar-activity>svg{display:block}',
+  '.dip-sidebar-spinner{animation:dip-icon-spin .8s linear infinite}',
+
   /* ---------- refined: the Revert | Retry | Iterate segments ---------- */
   '.dip-divider{width:1px;align-self:stretch;margin:7px 0;background:var(--dsw-alias-border-l2);pointer-events:none}',
 
@@ -391,6 +396,6 @@ export const css = [
   '@media (prefers-reduced-motion: reduce){',
   '.dip-icon,.dip-slide,.dip-slide-thumb,.dip-slide-seg,.dip-btn,.dip-revert,.dip-retry,.dip-iterate,.dip-apply,.dip-bar,.dip-bar-retry,.dip-idea,.dip-ask-btn,.dip-stardea,.dip-onboard,',
   '.dip-root,.dip-rays,.dip-ray,.dip-suggest,.dip-suggest-item,.dip-suggest-item[data-loading="true"],',
-  '.dip-stardea-glyph,.dip-stardea-star,.dip-stardea-rays,.dip-glyph-pen,.dip-glyph-ink{animation:none!important;transition-duration:.01ms!important}',
+  '.dip-sidebar-spinner,.dip-stardea-glyph,.dip-stardea-star,.dip-stardea-rays,.dip-glyph-pen,.dip-glyph-ink{animation:none!important;transition-duration:.01ms!important}',
   '}',
 ].join('\n')

@@ -1,7 +1,7 @@
 /**
- * Per-session enhancement state shared between the composer button and the status
- * bar. Both live in the same client module instance, so a module-level map plus a
- * listener set is the whole mechanism — and the bar needs no slot props at all.
+ * Per-session enhancement state shared by the composer, status bar, and sidebar icon.
+ * They live in the same client module instance and address this store by session id,
+ * independently of the selected session.
  *
  * @module dsh-smart-prompt/client/store
  */
@@ -198,12 +198,21 @@ export function storeFor(sessionId: string): SessionState {
   return state
 }
 
+/** Sidebar snapshot, without allocating state for rows that have never run a refine. */
+export function refineActivity(sessionId: string): 'running' | 'waiting' | null {
+  const state = states.get(sessionId)
+  if (state?.phase !== 'busy') return null
+  return state.ask === null ? 'running' : 'waiting'
+}
+
 /** Subscribe to changes for one session. */
 export function subscribe(sessionId: string, listener: () => void): () => void {
   let set = listeners.get(sessionId)
   if (set === undefined) { set = new Set(); listeners.set(sessionId, set) }
   set.add(listener)
-  return () => { set?.delete(listener) }
+  return () => {
+    if (set.delete(listener) && set.size === 0) listeners.delete(sessionId)
+  }
 }
 
 /** Publish a change for one session. */
