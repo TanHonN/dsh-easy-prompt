@@ -1,18 +1,18 @@
 /** DSH Host entry: wire services and per-instance state to the plugin's operations. */
 import z from '@deepseek-ai/schemastery'
 import { MODE_VALUES, maxRatioFor, readLiveSettings, resolveConfig, type LiveSettings, type Mode, type ResolvedConfig } from './config.js'
-import { improveDraft, modelFor, type ImproveDeps, type SessionsFace } from './orchestrate.js'
+import { improveDraft, modelFor, type ImproveDeps } from './orchestrate.js'
 import type { LlmFace, Route } from './llm-call.js'
 import { AnswerMemory } from './answer-memory.js'
 import { readAttachments, type AttachmentServices } from './attachments.js'
 import { FollowUpDesk, type Exchange } from './follow-up.js'
 import { liveMessages } from './history.js'
+import { hostSessions } from './host-sessions.js'
 import { NextStepBook, type NextStepsOutcome } from './next-steps.js'
 import type { WebFace } from './lookups.js'
-import { messagesOfLog } from './session-lookup.js'
 import { isOneOf } from './settings-fields.js'
 import { errorMessage } from './values.js'
-import { fileKnowledgeStore, loadKnowledge, type KnowledgeStore } from './workspace-knowledge.js'
+import { loadKnowledge } from './workspace-knowledge.js'
 import { createHttpRoute } from './http-route.js'
 import { PLUGIN_ID } from './api-routes.js'
 
@@ -61,6 +61,7 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   // ctx.get() is the non-throwing accessor for a service outside the declared inject
   // list; reading ctx.<service> directly throws for an uninjected one.
   const service = (serviceName: string): unknown => ctx.get(serviceName)
+  const { sessions, conversationModel, sessionMessages, knowledge } = hostSessions(service)
 
   // Last route observed on the live waterfall: the fallback when neither the config
   // nor the default-model selection names one. Waterfall listeners MUST delegate.
@@ -72,25 +73,6 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     }
     return next()
   }) as never)
-
-  // The model picked in one conversation: the host's durable `modelSelection` session
-  // projection (`next` = pending pick, else the last request's route). Read structurally
-  // and defensively — on hosts without it the route falls back to the default model.
-  const conversationModel: NonNullable<ImproveDeps['conversationModel']> = (sessionId) => {
-    const sessions = service('sessions') as { get?: (id: string) => unknown } | undefined
-    const projections = service('sessionProjections') as { stateOf?: (session: unknown, key: string) => unknown } | undefined
-    if (typeof sessions?.get !== 'function' || typeof projections?.stateOf !== 'function') return undefined
-    try {
-      const session = sessions.get(sessionId)
-      if (session === undefined) return undefined
-      type Selection = ReturnType<NonNullable<ImproveDeps['conversationModel']>>
-      const state = projections.stateOf(session, 'modelSelection') as
-        { pending?: Selection | null; lastUsed?: Selection | null } | undefined
-      return state?.pending ?? state?.lastUsed ?? undefined
-    } catch {
-      return undefined
-    }
-  }
 
   // One per plugin instance: answers outlive a failed request so its retry does not ask again.
   const answers = new AnswerMemory()
@@ -116,36 +98,11 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     }
   }
 
-  // A session's messages for lookups. The query service reads the whole log, including
-  // turns a compaction has since summarized; without it, the live session's current messages.
-  const sessionMessages = async (sessionId: string): Promise<unknown> => {
-    const query = service('sessionQuery') as { readSession?: (id: string) => Promise<{ events?: unknown }> } | undefined
-    if (typeof query?.readSession === 'function') {
-      try {
-        return messagesOfLog((await query.readSession(sessionId)).events)
-      } catch { /* fall back to the live session below */ }
-    }
-    return liveMessages(service('sessions') as SessionsFace | undefined, sessionId)
-  }
-
   // DSH's web search service (`@deepseek-ai/dsh-web`), the one its own `web_search` tool
   // uses, with whichever provider the user configured. Absent on hosts without it.
   const webSearch = (): WebFace | undefined => {
     const web = service('web') as { search?: WebFace['search'] } | undefined
     return typeof web?.search === 'function' ? { search: (request, signal) => web.search!(request, signal) } : undefined
-  }
-
-  // Read optional notes from the session's workspace: the directory the session
-  // was created in (its header), not its current directory, which `cd` can move into a
-  // subfolder or elsewhere. Sessions without a workspace have no notes.
-  const knowledge = (sessionId: string): KnowledgeStore | undefined => {
-    const sessions = service('sessions') as { get?: (id: string) => { header?: { cwd?: unknown } } | undefined } | undefined
-    try {
-      const root = sessions?.get?.(sessionId)?.header?.cwd
-      return typeof root === 'string' && root !== '' ? fileKnowledgeStore(root) : undefined
-    } catch {
-      return undefined
-    }
   }
 
   // Next-step suggestions per session; one generation per point of a conversation.
@@ -164,7 +121,7 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     const notes = store !== undefined ? await loadKnowledge(store, config.knowledgeChars) : ''
     let messages: unknown = []
     // Same source as the refinement's context: a broken session store reads as no conversation.
-    try { messages = liveMessages(service('sessions') as SessionsFace | undefined, sessionId) } catch { messages = [] }
+    try { messages = liveMessages(sessions(), sessionId) } catch { messages = [] }
     return nextSteps.request(sessionId, { llm: target.llm, route: target.route, config, messages, knowledge: notes }, more, signal)
   }
 
@@ -197,7 +154,7 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
         ? (defaults.currentSelection() as { provider?: unknown; model?: unknown } | undefined)
         : undefined,
       lastRoute,
-      sessions: service('sessions') as SessionsFace | undefined,
+      sessions: sessions(),
       answers,
       web: webSearch(),
       readAttachments: attachments !== undefined

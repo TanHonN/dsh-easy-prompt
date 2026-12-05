@@ -67,9 +67,11 @@ The packages use separate plugin IDs and settings. Installing this plugin does n
 
 ## Build from source
 
+Use Node.js 22.18+ (22.x) or 24.11+, and pnpm 11. Building does not require a local DSH installation.
+
 ```sh
 pnpm install --frozen-lockfile
-pnpm exec tsc -p tsconfig.json
+pnpm run build
 pnpm run typecheck:client
 pnpm run build:client
 pnpm test

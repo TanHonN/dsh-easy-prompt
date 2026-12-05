@@ -49,19 +49,31 @@ function sendJson(res: HttpResponse, status: number, payload: unknown): void {
   res.end(JSON.stringify(payload))
 }
 
-function readBody(req: HttpRequest, maxBytes: number): Promise<string> {
-  return new Promise((resolve, reject) => {
+function readBody(req: HttpRequest, maxBytes: number, signal: AbortSignal): Promise<string> {
+  signal.throwIfAborted()
+  let abort: () => void
+  return new Promise<string>((resolve, reject) => {
     let size = 0
+    let failed = false
     const chunks: Buffer[] = []
+    function fail(error: unknown): void {
+      if (failed) return
+      failed = true
+      chunks.length = 0
+      reject(error)
+    }
+    abort = () => fail(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
     req.on('data', (...args: unknown[]) => {
+      if (failed) return
       const chunk = args[0] as Buffer
       size += chunk.length
-      if (size > maxBytes) { reject(new Error('body too large')); return }
+      if (size > maxBytes) { fail(new Error('body too large')); return }
       chunks.push(chunk)
     })
-    req.on('end', () => { resolve(Buffer.concat(chunks).toString('utf8')) })
-    req.on('error', (error: unknown) => { reject(error instanceof Error ? error : new Error(String(error))) })
-  })
+    req.on('end', () => { if (!failed) resolve(Buffer.concat(chunks).toString('utf8')) })
+    req.on('error', (error: unknown) => { fail(error instanceof Error ? error : new Error(String(error))) })
+  }).finally(() => { signal.removeEventListener('abort', abort) })
 }
 
 interface RouteOperations {
@@ -100,20 +112,22 @@ export function createHttpRoute(ops: RouteOperations) {
         return
       }
 
-      let body: unknown
-      try {
-        body = JSON.parse(await readBody(req, maxBodyBytes(ops.maxImageBytes()))) as unknown
-      } catch (error) {
-        sendJson(res, 400, { ok: false, code: ERR.BAD_BODY, message: error instanceof Error ? error.message : 'invalid JSON' })
-        return
-      }
-      const input = asRecord(body)
-
-      // Cancellation: a browser aborting the fetch must stop what it waits for.
+      // A disconnect cancels both an unfinished upload and subsequent model work.
       const controller = new AbortController()
       res.on('close', () => {
         if (res.writableEnded !== true) controller.abort()
       })
+      let body: unknown
+      try {
+        body = JSON.parse(await readBody(req, maxBodyBytes(ops.maxImageBytes()), controller.signal)) as unknown
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          sendJson(res, 400, { ok: false, code: ERR.BAD_BODY, message: error instanceof Error ? error.message : 'invalid JSON' })
+        }
+        return
+      }
+      if (controller.signal.aborted) return
+      const input = asRecord(body)
       const started = Date.now()
       const reply = (payload: unknown): void => { if (!controller.signal.aborted) sendJson(res, 200, payload) }
 

@@ -32,17 +32,22 @@ jobs:
 
       - name: Type check (host + client)
         run: |
-          npm run typecheck
-          npm run typecheck:client
+          pnpm run typecheck
+          pnpm run typecheck:client
+
+      # Start without lib/ so stale artifacts left behind by removed sources fail too.
+      - name: Rebuild and verify committed artifacts
+        run: |
+          mv lib "$(mktemp -d "$RUNNER_TEMP/plugin-artifacts.XXXXXX")/lib"
+          pnpm run build
+          pnpm run build:client
+          git diff --exit-code -- lib
+          test -z "$(git ls-files --others --exclude-standard -- lib)"
 
       - name: Unit tests
-        run: npm test
+        run: pnpm test
 
-      # The host build links packages out of a local dsh installation
-      # (scripts/build.sh), which a vanilla runner does not have — so the
-      # prebuilt lib/ is what ships, and CI verifies it is present, parses, and
-      # actually imports instead of trying to rebuild it.
-      - name: Committed artifacts load
+      - name: Package entry points and prompt files load
         run: |
           test -f lib/index.js
           test -f lib/client.js

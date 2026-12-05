@@ -175,6 +175,26 @@ test('closing the response during generation aborts the model and sends no late 
   await handled
 })
 
+test('closing the response during upload releases the route without a model call or reply', async () => {
+  const llm = stubLlm([])
+  const { route } = mountPlugin(undefined, { llm })
+  const req = Object.assign(new EventEmitter(), { method: 'POST', url: API + '/improve' })
+  const res = Object.assign(new EventEmitter(), {
+    writableEnded: false,
+    writeHead() { assert.fail('attempted to write headers after disconnect') },
+    end() { assert.fail('attempted to write a response after disconnect') },
+  })
+  const handled = route.handler(req, res)
+  req.emit('data', Buffer.from('{"text":'))
+  res.emit('close')
+  const completed = await Promise.race([
+    handled.then(() => true),
+    new Promise((resolve) => setImmediate(() => resolve(false))),
+  ])
+  assert.equal(completed, true, 'the request will never emit end after an interrupted upload')
+  assert.deepEqual(llm.calls, [])
+})
+
 test('RR-05 [EP] a body that is not JSON answers 400 BAD_BODY', async () => {
   const { route } = mountPlugin(undefined)
   for (const body of ['{not json', '', 'undefined']) {

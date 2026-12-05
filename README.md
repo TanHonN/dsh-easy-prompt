@@ -67,9 +67,11 @@ DSH 的 Web 服务承载 `/dsh-smarter-prompt/api/` 路由。`GET config` 查询
 
 ## 从源码构建
 
+使用 Node.js 22.18+（22.x）或 24.11+，以及 pnpm 11。构建不需要本机安装 DSH。
+
 ```sh
 pnpm install --frozen-lockfile
-pnpm exec tsc -p tsconfig.json
+pnpm run build
 pnpm run typecheck:client
 pnpm run build:client
 pnpm test
