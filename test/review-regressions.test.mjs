@@ -138,6 +138,43 @@ test('RR-04 [EP] a non-POST improve answers 405 UNKNOWN', async () => {
   }
 })
 
+test('each command has an exact POST path and accepts one optional trailing slash', async () => {
+  const { route } = mountPlugin(undefined)
+  for (const command of ['improve', 'answer', 'cancel', 'stardea', 'suggest']) {
+    for (const suffix of ['', '/']) {
+      const url = `${API}/${command}${suffix}`
+      assert.equal((await request(route, 'GET', url)).status, 405, url)
+      assert.equal((await request(route, 'POST', url, '{}')).status, 200, url)
+    }
+    assert.equal((await request(route, 'POST', `${API}/${command}//`, '{}')).status, 404)
+    assert.equal((await request(route, 'POST', `${API}/${command}?extra`, '{}')).status, 404)
+  }
+})
+
+test('closing the response during generation aborts the model and sends no late reply', async () => {
+  let entered
+  const started = new Promise((resolve) => { entered = resolve })
+  const llm = { async *stream({ signal }) {
+    const aborted = new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+    entered(signal)
+    await aborted
+  } }
+  const { route } = mountPlugin(undefined, { llm })
+  const req = Object.assign(new EventEmitter(), { method: 'POST', url: API + '/improve' })
+  const res = Object.assign(new EventEmitter(), {
+    writableEnded: false,
+    writeHead() { assert.fail('attempted to write headers after disconnect') },
+    end() { assert.fail('attempted to write a response after disconnect') },
+  })
+  const handled = route.handler(req, res)
+  req.emit('data', Buffer.from(improve()))
+  req.emit('end')
+  const signal = await started
+  res.emit('close')
+  assert.equal(signal.aborted, true)
+  await handled
+})
+
 test('RR-05 [EP] a body that is not JSON answers 400 BAD_BODY', async () => {
   const { route } = mountPlugin(undefined)
   for (const body of ['{not json', '', 'undefined']) {

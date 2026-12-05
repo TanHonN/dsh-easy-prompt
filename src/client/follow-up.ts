@@ -10,7 +10,9 @@
  */
 
 import React from 'react'
-import { StardeaGlyph, StrokeIcon, useSessionState, type TFn } from './components.js'
+import type { TFn } from './locales.js'
+import { StardeaGlyph, StrokeIcon } from './ui-controls.js'
+import { useSessionState } from './use-session-state.js'
 import { asFollowUp, cancelRefine, requestIdeas, setOwnWords, skipAsk, submitAsk, toggleIdea } from './refine.js'
 import { storeFor, type AskQuestion, type Idea } from './store.js'
 

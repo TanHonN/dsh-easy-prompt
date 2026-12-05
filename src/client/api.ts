@@ -5,26 +5,9 @@
  * @module dsh-smarter-prompt/client/api
  */
 
+import { apiPath, type PostEndpoint } from '../api-routes.js'
 import type { Meta } from './store.js'
-
-/** Base path the host mounts the plugin's routes under. */
-const API_BASE = '/dsh-smarter-prompt/api/'
-
-/** Route names under {@link API_BASE}. */
-export const ENDPOINT = Object.freeze({
-  /** Refine a draft; may answer with follow-up questions instead of a result. */
-  improve: 'improve',
-  /** Ask for more candidate answers (ideas) to one follow-up question. */
-  stardea: 'stardea',
-  /** Answer (or skip) the follow-up questions; answers like `improve`. */
-  answer: 'answer',
-  /** Drop a refine that waits for answers. */
-  cancel: 'cancel',
-  /** Next-step suggestions for an empty composer: the ones made, or new ones on request. */
-  suggest: 'suggest',
-})
-
-export type Endpoint = typeof ENDPOINT[keyof typeof ENDPOINT]
+export { POST as ENDPOINT, type PostEndpoint as Endpoint } from '../api-routes.js'
 
 /** One question's answer as `/answer` takes it: the ticked idea texts plus the user's own words. */
 export interface AnswerBody {
@@ -60,8 +43,8 @@ export interface ApiResponse {
  * @returns the parsed response body.
  * @throws on network failure, abort (see {@link isAbort}) or a body that is not JSON.
  */
-export async function postJson(endpoint: Endpoint, body: unknown, signal?: AbortSignal): Promise<ApiResponse> {
-  const response = await fetch(API_BASE + endpoint, {
+export async function postJson(endpoint: PostEndpoint, body: unknown, signal?: AbortSignal): Promise<ApiResponse> {
+  const response = await fetch(apiPath(endpoint), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),

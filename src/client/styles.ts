@@ -30,7 +30,7 @@
 
 import { SLIDE, SLIDE_BAR_WIDTH_PX } from './mode.js'
 
-export const STYLE_ATTR = 'dsh-smarter-prompt'
+export { PLUGIN_ID as STYLE_ATTR } from '../api-routes.js'
 
 /** Hover/press fill for every half of the capsule: the host's interactive hover token. */
 const HOVER_BG = 'var(--dsw-alias-interactive-bg-hover)'

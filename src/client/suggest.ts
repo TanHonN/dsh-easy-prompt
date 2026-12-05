@@ -17,19 +17,11 @@
  * @module dsh-smarter-prompt/client/suggest
  */
 
-import type { TFn } from './components.js'
+import type { TFn } from './locales.js'
+import { SUGGEST_REQUEST, type SuggestRequest } from '../api-routes.js'
 import { ENDPOINT, postJson, type ApiResponse } from './api.js'
 import { failureText, transportFailureText } from './refine.js'
 import { notify, storeFor, type InputActionsFace, type SuggestState } from './store.js'
-
-/** What a `/suggest` request asks for; must match the host's `SUGGEST_REQUESTS`. */
-const SUGGEST_REQUEST = Object.freeze({
-  /** The ones made for this point of the conversation, generating them only when there are none. */
-  get: 'get',
-  /** New suggestions, beyond the ones made. */
-  more: 'more',
-})
-type SuggestRequest = typeof SUGGEST_REQUEST[keyof typeof SUGGEST_REQUEST]
 
 /** The well-formed suggestions of a reply, or null when it carries none. */
 function parseReply(data: ApiResponse): { key: string; suggestions: string[] } | null {

@@ -24,10 +24,13 @@
  */
 
 import React from 'react'
-import { ImproveButton, OnboardingWindow, SidebarRefineActivity, StatusBar, SuggestPopover, type TFn } from './components.js'
+import { ImproveButton } from './composer-button.js'
+import { OnboardingWindow } from './mode-views.js'
+import { SidebarRefineActivity, StatusBar } from './status-views.js'
+import { SuggestPopover } from './suggest-panel.js'
 import { FollowUpPanel } from './follow-up.js'
 import { hostModule } from './host-modules.js'
-import { NS, en, zh } from './locales.js'
+import { NS, en, zh, type TFn } from './locales.js'
 import { provideModeForm } from './mode.js'
 import { asFollowUp, providePublisher, type FollowUpInteraction, type FollowUpPublisher } from './refine.js'
 import { STYLE_ATTR, css } from './styles.js'

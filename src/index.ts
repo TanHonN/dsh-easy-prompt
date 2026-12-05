@@ -1,46 +1,20 @@
-/**
- * dsh-smarter-prompt — host half.
- *
- * One loopback route that rewrites a composer draft into a sharper, agent-ready
- * prompt, wrapped in two deterministic gates that no other prompt enhancer in the
- * ecosystem has:
- *
- * - **fidelity gate** — extracts the draft's hard facts (paths, identifiers,
- *   numbers, URLs, code, @references) and verifies each one literally survived the
- *   rewrite; a dropped fact triggers exactly one repair call, then a deterministic
- *   re-append, so nothing is ever silently lost.
- * - **length gate** — refuses to let a one-line request become a specification,
- *   matching WorkBuddy's own "less filler, fewer tokens" positioning.
- *
- * When the rewrite finds information missing, the user is asked short follow-up
- * questions in the plugin's own composer panel and the draft is rewritten once more
- * with the answers. While the questions are open, Stardea (星念) proposes ideas for
- * answering one of them, from web search, the conversation, and the model's own proposals.
- * At most three model calls per click (generation, answers, repair), plus one per lookup
- * round the model uses (a settings-page limit, default 3) and one per Stardea request.
- * All of them are turns of one conversation, so each call reuses the last one's prompt cache.
- *
- * The draft's attachments, and the images of the earlier turns carried as context, are
- * sent to the refinement model with the draft.
- *
- * @module dsh-smarter-prompt
- */
-
+/** DSH Host entry: wire services and per-instance state to the plugin's operations. */
 import z from '@deepseek-ai/schemastery'
 import { MODE_VALUES, maxRatioFor, readLiveSettings, resolveConfig, type LiveSettings, type Mode, type ResolvedConfig } from './config.js'
-import { improveDraft, modelFor, ERR, type ImproveDeps, type ImproveOutcome, type SessionsFace } from './orchestrate.js'
+import { improveDraft, modelFor, type ImproveDeps, type SessionsFace } from './orchestrate.js'
 import type { LlmFace, Route } from './llm-call.js'
 import { AnswerMemory } from './answer-memory.js'
 import { readAttachments, type AttachmentServices } from './attachments.js'
-import { FollowUpDesk, NO_RUN, type Exchange } from './follow-up.js'
+import { FollowUpDesk, type Exchange } from './follow-up.js'
 import { liveMessages } from './history.js'
 import { NextStepBook, type NextStepsOutcome } from './next-steps.js'
 import type { WebFace } from './lookups.js'
-import type { SeamAnswer } from './questions.js'
 import { messagesOfLog } from './session-lookup.js'
 import { isOneOf } from './settings-fields.js'
-import { asRecord, errorMessage, trimmedText } from './values.js'
+import { errorMessage } from './values.js'
 import { fileKnowledgeStore, loadKnowledge, type KnowledgeStore } from './workspace-knowledge.js'
+import { createHttpRoute } from './http-route.js'
+import { PLUGIN_ID } from './api-routes.js'
 
 /**
  * The slice of the Cordis host context this plugin touches.
@@ -58,85 +32,21 @@ export interface HostContext {
 }
 
 /** Cordis plugin name. */
-export const name = 'dsh-smarter-prompt'
+export const name = PLUGIN_ID
 
 /** Required services: the model registry and the HTTP carrier. */
 export const inject = ['llm', 'webServer']
 
 export { Config } from './config.js'
 
-/** Route namespace. */
-const API = '/dsh-smarter-prompt/api'
-
-/** Endpoints under {@link API}. */
-const ENDPOINT = Object.freeze({ config: '/config', improve: '/improve', stardea: '/stardea', answer: '/answer', cancel: '/cancel', suggest: '/suggest' })
-
-/** What a `/suggest` body may ask for: the suggestions made (made once if none), or more. */
-const SUGGEST_REQUESTS = ['get', 'more'] as const
-
-/** Whether a request URL addresses one endpoint (a trailing slash is accepted). */
-function isEndpoint(url: string, endpoint: string): boolean {
-  return url === API + endpoint || url === API + endpoint + '/'
-}
-
 /** Prefix of every host log line. */
 const LOG_PREFIX = '[dsh-smarter-prompt] '
-
-/** Request body cap without images; the composer limit is far lower, this only stops abuse. */
-const MAX_TEXT_BODY_BYTES = 512 * 1024
-
-/** Encoded size per raw byte in base64 (4 characters per 3 bytes). */
-const BASE64_EXPANSION = 4 / 3
-
-/**
- * Body cap for a request that may carry the draft's images as base64: the host's own
- * per-message image limit (what the composer can send at all), expanded by base64.
- */
-function maxBodyBytes(attachments: AttachmentStoreFace | undefined): number {
-  const images = attachments?.imageLimits?.maxMessageImageBytes
-  return typeof images === 'number' && Number.isFinite(images) && images > 0
-    ? MAX_TEXT_BODY_BYTES + Math.ceil(images * BASE64_EXPANSION)
-    : MAX_TEXT_BODY_BYTES
-}
 
 /** The slice of `ctx.attachments` (`@deepseek-ai/dsh-attachment`) this plugin uses. */
 interface AttachmentStoreFace {
   readonly imageLimits?: { readonly maxMessageImageBytes?: number }
   admitPromptContent?(content: readonly unknown[]): Promise<readonly unknown[]>
   readFileStream?(ref: unknown, signal?: AbortSignal): AsyncIterable<Uint8Array>
-}
-
-interface HttpRequest {
-  method?: string
-  url?: string
-  on(event: string, listener: (...args: unknown[]) => void): unknown
-}
-
-interface HttpResponse {
-  writeHead(status: number, headers?: Record<string, string>): unknown
-  end(body?: string): unknown
-  on(event: string, listener: (...args: unknown[]) => void): unknown
-  readonly writableEnded?: boolean
-}
-
-function sendJson(res: HttpResponse, status: number, payload: unknown): void {
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-  res.end(JSON.stringify(payload))
-}
-
-function readBody(req: HttpRequest, maxBytes: number): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let size = 0
-    const chunks: Buffer[] = []
-    req.on('data', (...args: unknown[]) => {
-      const chunk = args[0] as Buffer
-      size += chunk.length
-      if (size > maxBytes) { reject(new Error('body too large')); return }
-      chunks.push(chunk)
-    })
-    req.on('end', () => { resolve(Buffer.concat(chunks).toString('utf8')) })
-    req.on('error', (error: unknown) => { reject(error instanceof Error ? error : new Error(String(error))) })
-  })
 }
 
 /**
@@ -298,98 +208,18 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     }
   }
 
-  ctx.effect(() => (ctx as unknown as {
-    webServer: { register(route: { kind: string; path: string; handler: (req: HttpRequest, res: HttpResponse) => unknown }): () => void }
-  }).webServer.register({
-    kind: 'prefix',
-    path: API,
-    handler: async (req, res) => {
-      const url = typeof req.url === 'string' ? req.url : ''
-      if (req.method === 'GET' && isEndpoint(url, ENDPOINT.config)) {
-        sendJson(res, 200, {
-          ok: true,
-          defaultMode: readLiveSettings(rawConfig).mode,
-          modes: MODE_VALUES,
-          maxRatio: Object.fromEntries(MODE_VALUES.map((mode) => [mode, maxRatioFor(config, mode)])),
-          smartContext: config.smartContext,
-        })
-        return
-      }
-      const endpoint = POST_ENDPOINTS.find((candidate) => isEndpoint(url, candidate))
-      if (endpoint === undefined) {
-        sendJson(res, 404, { ok: false, code: ERR.UNKNOWN, message: 'unknown route: ' + url })
-        return
-      }
-      if (req.method !== 'POST') {
-        sendJson(res, 405, { ok: false, code: ERR.UNKNOWN, message: 'POST required' })
-        return
-      }
-
-      let body: unknown
-      try {
-        body = JSON.parse(await readBody(req, maxBodyBytes(service('attachments') as AttachmentStoreFace | undefined))) as unknown
-      } catch (error) {
-        sendJson(res, 400, { ok: false, code: ERR.BAD_BODY, message: error instanceof Error ? error.message : 'invalid JSON' })
-        return
-      }
-      const input = asRecord(body)
-
-      // Cancellation: a browser aborting the fetch must stop what it waits for.
-      const controller = new AbortController()
-      let clientGone = false
-      res.on('close', () => {
-        if (res.writableEnded !== true) { clientGone = true; controller.abort() }
-      })
-      const started = Date.now()
-      const reply = (payload: unknown): void => { if (!clientGone) sendJson(res, 200, payload) }
-
-      try {
-        switch (endpoint) {
-          case ENDPOINT.improve: {
-            const exchange = await startRefine(input, controller.signal)
-            // Questions nobody received can never be answered: end that refinement now.
-            if (clientGone && exchange.kind === 'ask') desk.cancel(exchange.runId)
-            reply(exchangePayload(exchange, started))
-            return
-          }
-          case ENDPOINT.stardea: {
-            const runId = trimmedText(input.runId)
-            const questionId = trimmedText(input.questionId)
-            if (runId === '' || questionId === '') { reply(badBody(BAD_BODY_MESSAGE.stardea)); return }
-            reply(await desk.stardea(runId, questionId, controller.signal))
-            return
-          }
-          case ENDPOINT.answer: {
-            const runId = trimmedText(input.runId)
-            if (runId === '' || !Array.isArray(input.answers)) { reply(badBody(BAD_BODY_MESSAGE.answer)); return }
-            // Entries are read field by field downstream; anything but an object is no answer.
-            const items = (input.answers as unknown[]).filter((item) => item !== null && typeof item === 'object')
-            const next = desk.answer(runId, { answers: items as SeamAnswer['answers'] }, controller.signal)
-            reply(next !== undefined ? exchangePayload(await next, started) : NO_RUN)
-            return
-          }
-          case ENDPOINT.suggest: {
-            const sessionId = trimmedText(input.sessionId)
-            if (sessionId === '' || !isOneOf(input.request, SUGGEST_REQUESTS)) { reply(badBody(BAD_BODY_MESSAGE.suggest)); return }
-            const outcome = await suggest(sessionId, input.request === 'more', controller.signal)
-            if (!outcome.ok && outcome.code !== ERR.ABORTED && config.logFailures) log?.warn?.(LOG_PREFIX + 'suggest ' + outcome.code + ': ' + outcome.message)
-            reply(outcome)
-            return
-          }
-          default: {
-            const runId = trimmedText(input.runId)
-            if (runId === '') { reply(badBody(BAD_BODY_MESSAGE.cancel)); return }
-            reply(desk.cancel(runId) ? { ok: true } : NO_RUN)
-          }
-        }
-      } catch (error) {
-        if (clientGone) return
-        const message = errorMessage(error)
-        if (config.logFailures) log?.warn?.(LOG_PREFIX + message)
-        sendJson(res, 200, { ok: false, code: ERR.UNKNOWN, message })
-      }
-    },
-  }), 'dsh-smarter-prompt: improve api')
+  ctx.effect(() => (ctx as HostContext & {
+    webServer: { register(route: ReturnType<typeof createHttpRoute>): () => void }
+  }).webServer.register(createHttpRoute({
+    publicConfig: () => ({
+      ok: true, defaultMode: readLiveSettings(rawConfig).mode, modes: MODE_VALUES,
+      maxRatio: Object.fromEntries(MODE_VALUES.map((mode) => [mode, maxRatioFor(config, mode)])),
+      smartContext: config.smartContext,
+    }),
+    maxImageBytes: () => (service('attachments') as AttachmentStoreFace | undefined)?.imageLimits?.maxMessageImageBytes,
+    startRefine, desk, suggest,
+    warn: (message) => { if (config.logFailures) log?.warn?.(LOG_PREFIX + message) },
+  })), 'dsh-smarter-prompt: improve api')
 
   /**
    * Start one refinement from an `/improve` body. A request that says its client can show
@@ -418,39 +248,9 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
       },
     ))
   }
-
-  /** The JSON reply for one exchange; every refusal is logged with how long the request took. */
-  function exchangePayload(exchange: Exchange, started: number): unknown {
-    if (exchange.kind === 'ask') return { ok: true, ask: { runId: exchange.runId, questions: exchange.questions.map(({ id, question }) => ({ id, question })) } }
-    logRefusal(exchange.outcome, started)
-    return exchange.outcome
-  }
-
-  // Every refusal is observable: handled failure payloads used to return silently,
-  // leaving nothing in the host log to diagnose with.
-  function logRefusal(outcome: ImproveOutcome, started: number): void {
-    if (outcome.ok === false && config.logFailures) {
-      log?.warn?.(LOG_PREFIX + outcome.code + ' (' + String(Date.now() - started) + 'ms): ' + outcome.message)
-    }
-  }
 }
-
-/** Endpoints that take a POST body. */
-const POST_ENDPOINTS = [ENDPOINT.improve, ENDPOINT.stardea, ENDPOINT.answer, ENDPOINT.cancel, ENDPOINT.suggest] as const
 
 /** The session event that ends an agent turn, the reason of one that finished normally, and a subagent session's origin. */
 const TURN_END = 'turn/end'
 const TURN_COMPLETED = 'completed'
 const SUBAGENT_ORIGIN = 'subagent'
-
-/** What a follow-up request body is missing. */
-const BAD_BODY_MESSAGE = Object.freeze({
-  stardea: 'runId and questionId are required',
-  answer: 'runId and an answers array are required',
-  cancel: 'runId is required',
-  suggest: 'sessionId and a request of "get" or "more" are required',
-})
-
-function badBody(message: string): { ok: false; code: string; message: string } {
-  return { ok: false, code: ERR.BAD_BODY, message }
-}

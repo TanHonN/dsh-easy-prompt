@@ -19,13 +19,11 @@ import {
   DEFAULT_STARDEA_IDEAS, DEFAULT_STARDEA_ROUNDS, DEFAULT_STARDEA_WEB_SEARCH, MAX_LOOKUP_ROUNDS, MAX_STARDEA_IDEAS, MAX_STARDEA_ROUNDS,
   MIN_LOOKUP_ROUNDS, MIN_MAX_QUESTIONS, MIN_STARDEA_IDEAS, MIN_STARDEA_ROUNDS, MODE_VALUES, MODEL_SOURCE_VALUES, REFINE_SHORTCUT_PATTERN, isOneOf, refineShortcutOf, type ConversationEffort, type Mode, type ModelSource as Source,
 } from '../settings-fields.js'
-import type { TFn } from './components.js'
+import type { TFn } from './locales.js'
 import { isShortcutComposition, refineShortcutFromKey } from './shortcut.js'
 
-/** Profile entry id of the host half (cordis.patch.yml) — the configForms key. */
-export const ENTRY_ID = 'dsh-smarter-prompt'
-/** Package name — the `plugins.bundle.config` key. */
-export const PACKAGE_NAME = 'dsh-smarter-prompt'
+/** Keys of the profile entry (configForms) and package (plugins.bundle.config). */
+export { PLUGIN_ID as ENTRY_ID, PLUGIN_ID as PACKAGE_NAME } from '../api-routes.js'
 
 /** Field names, as declared in the host Config. */
 export const FIELD = {

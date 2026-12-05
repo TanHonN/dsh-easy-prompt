@@ -6,8 +6,11 @@
  * @module dsh-smarter-prompt/client/locales
  */
 
+/** Localized copy lookup bound to the plugin namespace. */
+export type TFn = (key: string) => string
+
 /** Locale namespace. */
-export const NS = 'dsh-smarter-prompt'
+export { PLUGIN_ID as NS } from '../api-routes.js'
 
 export const zh: Record<string, string> = {
   buttonAria: '把草稿改写为更清晰、更贴 Agent 执行的提示词',

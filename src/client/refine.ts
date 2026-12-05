@@ -8,7 +8,7 @@
  */
 
 import { splitCommand } from '../command.js'
-import type { TFn } from './components.js'
+import type { TFn } from './locales.js'
 import { ENDPOINT, isAbort, postJson, type AnswerBody, type ApiResponse, type Endpoint } from './api.js'
 import { isOneOf, MODE_VALUES, type Mode } from '../settings-fields.js'
 import { clear, closeAsk, notify, storeFor, type AskNotice, type AskQuestion, type AskRun, type DraftBaseline, type Idea, type InputActionsFace } from './store.js'

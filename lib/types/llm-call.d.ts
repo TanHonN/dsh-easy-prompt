@@ -14,7 +14,9 @@
  * @module dsh-smarter-prompt/llm-call
  */
 import type { ResolvedConfig } from './config.js';
+import { type StreamBlock } from './model-messages.js';
 import type { ConversationEffort } from './settings-fields.js';
+export { assistantTextMessage, toolResultMessage, userMessage } from './model-messages.js';
 /**
  * The model-request shape this plugin builds, declared structurally.
  *
@@ -45,14 +47,6 @@ export interface ToolCall {
     readonly id: string;
     readonly name: string;
     readonly arguments: string;
-}
-/** One finished content block as an adapter reports it. */
-interface StreamBlock {
-    readonly type?: string;
-    readonly text?: string;
-    readonly id?: string;
-    readonly name?: string;
-    readonly arguments?: string;
 }
 /** Token accounting of one call, as `@deepseek-ai/dsh-llm` defines it (disjoint counts). */
 export interface TokenUsage {
@@ -179,32 +173,6 @@ export interface CallRequest {
 export declare class NoRouteError extends Error {
     constructor();
 }
-/**
- * Build one user message, shape-complete for the host's `Message` contract without
- * importing the constructor.
- *
- * @param text - the full user-message body.
- * @param extra - content blocks that follow the text (images, attached files).
- * @returns a frozen user message.
- */
-export declare function userMessage(text: string, extra?: readonly unknown[]): unknown;
-/**
- * Build an assistant message holding only text: a reply re-sent without its tool calls
- * or reasoning, to a route that takes no tools.
- *
- * @param route - the route that produced the reply.
- * @param text - the reply's visible text.
- * @returns a frozen assistant message.
- */
-export declare function assistantTextMessage(route: Route, text: string): unknown;
-/**
- * Build the tool-role message answering one tool call of the previous assistant reply.
- *
- * @param callId - id of the call it answers.
- * @param text - the tool output.
- * @returns a frozen tool-result message.
- */
-export declare function toolResultMessage(callId: string, text: string): unknown;
 /** A provider/model pair from any host source; anything else counts as absent. */
 type RouteLike = {
     provider?: unknown;
@@ -247,4 +215,3 @@ export declare function resolveRoute(sources: RouteSources): Route;
  * @returns the assembled reply or a typed failure, each with the call's token usage.
  */
 export declare function callModel(llm: LlmFace, request: CallRequest): Promise<CallResult>;
-export {};

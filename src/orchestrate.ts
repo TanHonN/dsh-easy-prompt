@@ -15,10 +15,9 @@
 import { extractAnchors } from './anchors.js'
 import { splitCommand } from './command.js'
 import { maxRatioFor, type Mode, type ResolvedConfig } from './config.js'
-import { checkFidelity, fidelityNote, reinjectionBlock, repairClause } from './fidelity.js'
 import { collectTurns, formatHistoryBlock, liveMessages, type HistoryTurn, type SessionsFace } from './history.js'
 import { NoRouteError, resolveRoute, type CallFailure, type LlmFace, type ReasoningReport, type Route, type RouteSources } from './llm-call.js'
-import { charLength, formatRatio, lengthRepairClause, lengthVerdict } from './length-gate.js'
+import { charLength, formatRatio } from './length-gate.js'
 import { Lookups, RoundBudget, WebLookup, type LookupSource, type WebFace } from './lookups.js'
 import { normalizeOutput } from './normalize.js'
 import {
@@ -30,6 +29,7 @@ import { FOLLOW_UP_POLICY, questionsForReply } from './follow-up-policy.js'
 import { answeredQuestions, formatAnswers, parseRewrite, questionId, type SeamAnswer } from './questions.js'
 import { contextTrigger } from './context-trigger.js'
 import { RefineChat, type UsageReport } from './refine-chat.js'
+import { assessRewrite } from './rewrite-quality.js'
 import { SessionLookup } from './session-lookup.js'
 import { DEFAULT_CONVERSATION_EFFORT, DEFAULT_STARDEA_IDEAS, type ConversationEffort } from './settings-fields.js'
 import { IdeaBook, parseIdeas, type Stardea, type StardeaOutcome } from './stardea.js'
@@ -234,9 +234,10 @@ export function modelFor(deps: Pick<ImproveDeps, 'llm' | 'dedicated' | 'conversa
   }
 }
 
-/** A follow-up or repair reply as composer text: any stray question block removed, wrappers stripped. */
-function cleanRewrite(text: string): string {
-  return normalizeOutput(parseRewrite(text, 0).text)
+/** A reply as composer text and the follow-up questions permitted for this turn. */
+function readRewrite(text: string, questionLimit: number): ReturnType<typeof parseRewrite> {
+  const parsed = parseRewrite(text, questionLimit)
+  return { ...parsed, text: normalizeOutput(parsed.text) }
 }
 
 /**
@@ -359,7 +360,6 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
 
   let anchors = cfg.fidelityGate ? extractAnchors(draft) : []
   const maxRatio = maxRatioFor(cfg, input.mode)
-  let enhanced = ''
   // Questions asked in this refinement; a recalled memo's are counted in `recalledAsked`.
   let askedCount = 0
 
@@ -377,9 +377,8 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
   }, rewriteBudget, rewriteTools, input.signal)
   if (!first.ok) return failureOf(first.failure, cfg)
   let reasoning = first.reasoning
-  let parsed = parseRewrite(first.text, ask !== undefined ? questionsForReply(policy, questionsLeft) : 0)
-  enhanced = normalizeOutput(parsed.text)
-  if (enhanced === '') return refuse(ERR.EMPTY_OUTPUT, MESSAGE.UNUSABLE_OUTPUT)
+  let parsed = readRewrite(first.text, ask !== undefined ? questionsForReply(policy, questionsLeft) : 0)
+  if (parsed.text === '') return refuse(ERR.EMPTY_OUTPUT, MESSAGE.UNUSABLE_OUTPUT)
 
   // ---- follow-up rounds, with Stardea ideas on request ----
   // Light runs one round; Standard and Detailed ask one question per round until nothing is
@@ -428,10 +427,8 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
     const turn = answered.length > 0 ? answersTurn(formatAnswers(answered)) : skippedTurn()
     const next = await chat.step({ text: turn + statusNote(state) }, rewriteBudget, rewriteTools, input.signal)
     if (!next.ok) return failureOf(next.failure, cfg)
-    parsed = parseRewrite(next.text, state.kind === 'open' ? questionsForReply(policy, questionsLeft) : 0)
-    const folded = normalizeOutput(parsed.text)
-    if (folded === '') return refuse(ERR.EMPTY_OUTPUT, MESSAGE.UNUSABLE_OUTPUT)
-    enhanced = folded
+    parsed = readRewrite(next.text, state.kind === 'open' ? questionsForReply(policy, questionsLeft) : 0)
+    if (parsed.text === '') return refuse(ERR.EMPTY_OUTPUT, MESSAGE.UNUSABLE_OUTPUT)
     reasoning = next.reasoning
   }
 
@@ -439,42 +436,24 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
   const lengthBase = memo !== undefined ? draft + '\n' + memo.answered.map((a) => a.answer).join('\n') : draft
   if (memo !== undefined && cfg.fidelityGate) anchors = extractAnchors(lengthBase)
 
-  // ---- gates ----
-  let fidelity = checkFidelity(anchors, enhanced)
-  const verdict = cfg.lengthGate ? lengthVerdict(lengthBase, enhanced, maxRatio) : { kind: 'ok' as const, ratio: 1 }
-
-  if ((fidelity.missing.length > 0 || verdict.kind === 'converge') && !input.signal.aborted) {
-    const clauses: string[] = []
-    if (verdict.kind === 'converge') clauses.push(lengthRepairClause(charLength(enhanced), verdict.charBudget))
-    if (fidelity.missing.length > 0) clauses.push(repairClause(fidelity.missing))
-
+  const quality = assessRewrite(parsed.text, anchors, lengthBase, maxRatio, cfg)
+  let repaired: string | undefined
+  if (quality.repairTurn !== undefined && !input.signal.aborted) {
     // The repair runs no lookups: it only reworks the rewrite already in the conversation.
-    const repair = await chat.step({ text: clauses.join('\n').trim() }, new RoundBudget(0), noTools, input.signal)
+    const repair = await chat.step({ text: quality.repairTurn }, new RoundBudget(0), noTools, input.signal)
     if (repair.ok) {
-      const repaired = cleanRewrite(repair.text)
-      if (repaired !== '') {
-        enhanced = repaired
+      const text = readRewrite(repair.text, 0).text
+      if (text !== '') {
+        repaired = text
         reasoning = repair.reasoning
-        fidelity = checkFidelity(anchors, enhanced)
       }
     }
   }
   if (input.signal.aborted) return aborted()
 
-  // ---- deterministic last resort: never silently lose a fact ----
-  let reinjected = 0
-  if (cfg.fidelityGate && fidelity.missing.length > 0) {
-    const block = reinjectionBlock(fidelity.missing)
-    if (block !== '') {
-      enhanced = enhanced + block
-      reinjected = fidelity.missing.length
-    }
-  }
-
-  // ---- final length judgement: a re-appended fact outranks the ceiling ----
-  const final = lengthVerdict(lengthBase, enhanced, maxRatio)
-  if (cfg.lengthGate && reinjected === 0 && final.kind === 'converge') {
-    return refuse(ERR.LENGTH_EXCEEDED, MESSAGE.lengthExceeded(charLength(enhanced), final.charBudget, formatRatio(final.ratio)))
+  const final = quality.finish(repaired)
+  if (!final.ok) {
+    return refuse(ERR.LENGTH_EXCEEDED, MESSAGE.lengthExceeded(final.actualChars, final.charBudget, formatRatio(final.ratio)))
   }
 
   // The answers did their job; a later click on the same draft asks afresh.
@@ -488,7 +467,7 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
   }
   return {
     ok: true,
-    text: split.prefix + enhanced,
+    text: split.prefix + final.text,
     meta: {
       mode: input.mode,
       // The agent's default selection may already carry the provider prefix
@@ -497,8 +476,8 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
       ratio: Math.round(final.ratio * 100) / 100,
       ratioLabel: formatRatio(final.ratio),
       elapsedMs: Date.now() - started,
-      anchors: { total: fidelity.total, kept: fidelity.kept, reinjected },
-      note: reinjected > 0 ? fidelityNote(fidelity.missing) : '',
+      anchors: final.anchors,
+      note: final.note,
       contextUsed: contextBlock !== '' ? contextReason : lookupsUsed > 0 ? 'lookup' : 'none',
       questions: { asked: recalledAsked + askedCount, answered: memo !== undefined ? memo.answered.length : 0 },
       lookups: lookupsUsed,

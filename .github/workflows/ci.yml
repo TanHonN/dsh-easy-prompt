@@ -57,6 +57,7 @@ jobs:
           test -f prompts/attachments.md
           test -f prompts/stardea.md
           test -f prompts/knowledge-update.md
+          pnpm exec tsc --noEmit --strict --skipLibCheck --module NodeNext --target ES2023 test/types/client-export.mts
           node --check lib/client.js
           node -e "import('./lib/index.js').then((m) => {
             if (m.name !== 'dsh-smarter-prompt') throw new Error('unexpected plugin name: ' + m.name)

@@ -1,6 +1,5 @@
 import type { UserConfig } from 'tsdown'
-
-const PLUGIN_ID = 'dsh-smarter-prompt'
+import { PLUGIN_ID } from './src/api-routes.ts'
 
 const CLIENT_EXTERNALS = [
   'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client',
@@ -15,7 +14,8 @@ const clientBundle: UserConfig = {
   outDir: 'lib',
   format: 'cjs',
   platform: 'browser',
-  dts: false,
+  tsconfig: 'tsconfig.client.json',
+  dts: true,
   sourcemap: true,
   clean: false,
   define: {
@@ -25,7 +25,13 @@ const clientBundle: UserConfig = {
     neverBundle: [...CLIENT_EXTERNALS],
     alwaysBundle: (id: string) => !CLIENT_EXTERNALS.includes(id),
   },
-  outputOptions: {
+  // Only JavaScript is executed by the DSH module loader. The type export is plain TypeScript.
+  outputOptions: (options, _format, { cjsDts }) => cjsDts ? {
+    ...options,
+    sourcemap: false,
+    entryFileNames: (chunk) => chunk.name.endsWith('.d') ? 'types/client/index.d.ts' : '[name].js',
+  } : {
+    ...options,
     entryFileNames: 'client.js',
     banner: 'window.__ModuleLoader__.load({ id: ' + JSON.stringify(PLUGIN_ID) + ', factory: (require) => {',
     footer: 'return module.exports; } });',

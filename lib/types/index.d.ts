@@ -1,31 +1,4 @@
 /**
- * dsh-smarter-prompt — host half.
- *
- * One loopback route that rewrites a composer draft into a sharper, agent-ready
- * prompt, wrapped in two deterministic gates that no other prompt enhancer in the
- * ecosystem has:
- *
- * - **fidelity gate** — extracts the draft's hard facts (paths, identifiers,
- *   numbers, URLs, code, @references) and verifies each one literally survived the
- *   rewrite; a dropped fact triggers exactly one repair call, then a deterministic
- *   re-append, so nothing is ever silently lost.
- * - **length gate** — refuses to let a one-line request become a specification,
- *   matching WorkBuddy's own "less filler, fewer tokens" positioning.
- *
- * When the rewrite finds information missing, the user is asked short follow-up
- * questions in the plugin's own composer panel and the draft is rewritten once more
- * with the answers. While the questions are open, Stardea (星念) proposes ideas for
- * answering one of them, from web search, the conversation, and the model's own proposals.
- * At most three model calls per click (generation, answers, repair), plus one per lookup
- * round the model uses (a settings-page limit, default 3) and one per Stardea request.
- * All of them are turns of one conversation, so each call reuses the last one's prompt cache.
- *
- * The draft's attachments, and the images of the earlier turns carried as context, are
- * sent to the refinement model with the draft.
- *
- * @module dsh-smarter-prompt
- */
-/**
  * The slice of the Cordis host context this plugin touches.
  *
  * Declared structurally rather than imported: the built plugin then type-checks
