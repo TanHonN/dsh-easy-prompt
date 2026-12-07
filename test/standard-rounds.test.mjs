@@ -1,9 +1,7 @@
 // Integration and system tests for "standard takes detailed mode's whole follow-up flow"
 // (requirements R1-R12), released in 1.1.0. Expected outcomes come from the requirements. The
 // "behaves exactly as before" requirements (R10 detailed, R11 light, R12 everything else) use
-// the build of the release before that change as the oracle (BEFORE_REF, read through
-// test/support/baseline.mjs); those cases are skipped when there is no git checkout with that
-// tag to read it from.
+// the pinned 1.0.1 build as the oracle (see test/support/baseline.mjs).
 //
 // Techniques:
 //  - BVA: maxQuestions 0 / 1 / 2 / 5; questions left 1 (the last card) and 0 (cap reached, or a
@@ -16,14 +14,14 @@
 //  - State transition: open -> answered -> open ... -> limit; open -> skipped;
 //    open -> cancelled; failed -> retried with the remembered answers.
 //  - Differential: standard vs detailed (one flow); detailed, light and standard vs 1.0.1.
-import test, { after } from 'node:test'
+import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { improveDraft } from '../lib/orchestrate.js'
 import { resolveConfig } from '../lib/config.js'
 import { buildSystemPrompt, modePrompt } from '../lib/prompts.js'
 import { AnswerMemory } from '../lib/answer-memory.js'
-import { gitShow, loadBaseline } from './support/baseline.mjs'
+import { loadBaseline, readBaselinePrompt } from './support/baseline.mjs'
 import {
   ANS, ASK_AGAIN, DRAFT, GUESS, LISTED, LIST_GUESSES, NO_MORE, ONE_PER_REPLY, PROHIBITION, Q, SKIPPED,
   answer, answerAll, asking, assertGuessTurn, assertOneQuestionPerCard, assertStripped, cancel, dismiss, endingNote,
@@ -46,17 +44,7 @@ const ROUND_MODES = ['standard', 'detailed']
 
 /** The working-tree build, shaped like the baseline build. */
 const CURRENT = { improveDraft, resolveConfig, buildSystemPrompt, modePrompt, AnswerMemory }
-/**
- * The release before this change: the "before" of R10-R12. Pinned to its tag, not HEAD: once the
- * change was committed, HEAD held the change itself, so SR2-19's "the old build sent no note"
- * failed and the other comparisons only compared the change with itself.
- */
-const BEFORE_REF = 'v1.0.1'
-const BASELINE = await loadBaseline(BEFORE_REF)
-after(() => BASELINE.dispose?.())
-const BEFORE = BASELINE.build
-/** Skip reason for the cases that need the 1.0.1 build. */
-const NEEDS_BEFORE = { skip: BASELINE.skip ?? false }
+const BEFORE = await loadBaseline()
 
 /** One standard refinement, 5 questions allowed (the default cap). */
 const run = makeRun({ mode: 'standard', maxQuestions: 5 })
@@ -495,7 +483,7 @@ const PROMPT_PARTITIONS = [
   ['not interactive, acceptance criteria', { acceptanceCriteria: true }, { sessionId: '' }],
 ]
 
-test('SR2-18 [Differential R12] the standard system prompt differs from 1.0.1 only in the standard template', NEEDS_BEFORE, async () => {
+test('SR2-18 [Differential R12] the standard system prompt differs from 1.0.1 only in the standard template', async () => {
   const MARK = '<standard template>'
   for (const [name, raw, over] of PROMPT_PARTITIONS) {
     const now = await sentSystem(CURRENT, 'standard', raw, over)
@@ -508,7 +496,7 @@ test('SR2-18 [Differential R12] the standard system prompt differs from 1.0.1 on
 /** A user turn without the follow-up note that may end it. */
 const stripNote = (text) => text.replace(/\s*<follow_up_status>[\s\S]*?<\/follow_up_status>\s*$/, '')
 
-test('SR2-19 [Differential R3 R12] standard user turns are 1.0.1\'s turns plus the note; requests, cards and results are otherwise unchanged', NEEDS_BEFORE, async () => {
+test('SR2-19 [Differential R3 R12] standard user turns are 1.0.1\'s turns plus the note; requests, cards and results are otherwise unchanged', async () => {
   // Scenarios whose flow standard shared with 1.0.1: at most one question, no skip.
   const shared = ['no question', 'one question, answered', 'maxQuestions 0', 'no session', 'no askUser', 'an answered hard fact dropped, then repaired', 'over the length ceiling', 'acceptance criteria on']
   for (const scenario of SCENARIOS.filter((s) => shared.includes(s.name))) {
@@ -528,11 +516,11 @@ test('SR2-19 [Differential R3 R12] standard user turns are 1.0.1\'s turns plus t
 
 // ================================================================ 10. detailed unchanged (R10)
 
-test('SR2-20 [R10] prompts/detailed.md is unchanged from 1.0.1', NEEDS_BEFORE, () => {
-  assert.equal(readFileSync(new URL('../prompts/detailed.md', import.meta.url), 'utf8'), gitShow('prompts/detailed.md', BEFORE_REF))
+test('SR2-20 [R10] prompts/detailed.md is unchanged from 1.0.1', () => {
+  assert.equal(readFileSync(new URL('../prompts/detailed.md', import.meta.url), 'utf8'), readBaselinePrompt('detailed'))
 })
 
-test('SR2-21 [R10] the detailed system prompt is identical to 1.0.1\'s in every partition', NEEDS_BEFORE, async () => {
+test('SR2-21 [R10] the detailed system prompt is identical to 1.0.1\'s in every partition', async () => {
   assert.equal(CURRENT.modePrompt('detailed'), BEFORE.modePrompt('detailed'))
   for (const [name, raw, over] of PROMPT_PARTITIONS) {
     assert.equal(await sentSystem(CURRENT, 'detailed', raw, over), await sentSystem(BEFORE, 'detailed', raw, over), name)
@@ -540,7 +528,7 @@ test('SR2-21 [R10] the detailed system prompt is identical to 1.0.1\'s in every 
   }
 })
 
-test('SR2-22 [Differential R10] detailed sends exactly the requests 1.0.1 sent, shows the same cards and ends the same, in every scenario', NEEDS_BEFORE, async () => {
+test('SR2-22 [Differential R10] detailed sends exactly the requests 1.0.1 sent, shows the same cards and ends the same, in every scenario', async () => {
   for (const scenario of SCENARIOS) {
     assert.deepEqual(await play(CURRENT, 'detailed', scenario), await play(BEFORE, 'detailed', scenario), scenario.name)
   }
@@ -548,18 +536,18 @@ test('SR2-22 [Differential R10] detailed sends exactly the requests 1.0.1 sent, 
 
 // ================================================================ 11. light unchanged (R11)
 
-test('SR2-23 [R11] prompts/light.md is unchanged from 1.0.1', NEEDS_BEFORE, () => {
-  assert.equal(readFileSync(new URL('../prompts/light.md', import.meta.url), 'utf8'), gitShow('prompts/light.md', BEFORE_REF))
+test('SR2-23 [R11] prompts/light.md is unchanged from 1.0.1', () => {
+  assert.equal(readFileSync(new URL('../prompts/light.md', import.meta.url), 'utf8'), readBaselinePrompt('light'))
 })
 
-test('SR2-24 [R11] the light system prompt is identical to 1.0.1\'s in every partition', NEEDS_BEFORE, async () => {
+test('SR2-24 [R11] the light system prompt is identical to 1.0.1\'s in every partition', async () => {
   assert.equal(CURRENT.modePrompt('light'), BEFORE.modePrompt('light'))
   for (const [name, raw, over] of PROMPT_PARTITIONS) {
     assert.equal(await sentSystem(CURRENT, 'light', raw, over), await sentSystem(BEFORE, 'light', raw, over), name)
   }
 })
 
-test('SR2-25 [Differential R11] light sends exactly the requests 1.0.1 sent, shows the same cards and ends the same, in every scenario', NEEDS_BEFORE, async () => {
+test('SR2-25 [Differential R11] light sends exactly the requests 1.0.1 sent, shows the same cards and ends the same, in every scenario', async () => {
   for (const scenario of SCENARIOS) {
     assert.deepEqual(await play(CURRENT, 'light', scenario), await play(BEFORE, 'light', scenario), scenario.name)
   }
