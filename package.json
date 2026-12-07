@@ -61,8 +61,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.mjs",
     "prepublishOnly": "npm run build && npm run build:client && npm test",
-    "typecheck:client": "tsc -p tsconfig.client.json --noEmit",
-    "harness:button": "node scripts/button-harness.mjs"
+    "typecheck:client": "tsc -p tsconfig.client.json --noEmit"
   },
   "dsh": {
     "bundle": {
