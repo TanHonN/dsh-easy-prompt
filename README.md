@@ -45,15 +45,12 @@ dsh plugin --profile web add /absolute/path/to/dsh-smarter-prompt-1.4.1.tgz
     maxTokens: 32000
     timeoutMs: 180000
     contextTurns: 3        # 0 表示改写时不附带近期对话
-    knowledgeChars: 4000   # 0 表示不读取工作区笔记
     conversationReasoningEffort: follow
 ```
 
-`contextTurns: 0` 不影响会话检索或工作区笔记；下一步建议仍可参考最近一轮对话。旧字段 `reasoningEffort` 仍用于走会话模型的下一步建议。
+`contextTurns: 0` 不影响会话检索。下一步建议仍可参考最近一轮对话。旧字段 `reasoningEffort` 仍用于走会话模型的下一步建议。
 
 **自定义提示词**：将同名 Markdown 文件放在 `$DSH_HOME/dsh-smarter-prompt/prompts/`（未设置 `DSH_HOME` 时使用 `~/.dsh`）。覆盖文件为空或无法读取时，使用[内置提示词](prompts/)。
-
-**工作区笔记**：插件在会话创建时的工作目录查找 `SMARTER-PROMPT.md`，不随之后的 `cd` 改变。改写和下一步建议都可将笔记作为模型上下文，最多读取 `knowledgeChars` 个 Unicode 字符。文件不存在也可照常使用；插件不会创建、更新、迁移或删除它。
 
 ## 本地 API
 
@@ -74,7 +71,7 @@ dsh plugin --profile web add /absolute/path/to/dsh-smarter-prompt-1.4.1.tgz
 
 1. 备份目标配置的 `cordis.patch.yml`，保留旧插件，先安装 `dsh-smarter-prompt`。
 2. 只把想继承的 `config` 字段复制到 `id: dsh-smarter-prompt` 的覆盖条目；不要复制旧包的 `name` 或另行插入已存在的条目。原版没有新版的会话推理强度与快捷键设置，未指定的字段使用新版默认值。
-3. 按需复制自定义指令到新目录。工作区笔记无需迁移；新版不会读取或改动旧版的 `SMART-PROMPT.md`。调用方也需切换到新的 API 前缀。
+3. 按需复制自定义指令到新目录。原有工作区笔记请自行保留，旧配置中的 `knowledgeChars` 可以移除。调用方也需切换到新的 API 前缀。
 4. 在插件页停用旧插件，再验证新版的设置和按钮。同一配置可以安装两者；若同时启用，会出现两组输入框控件，默认快捷键也可能同时触发。建议同一配置只启用其中一个，或分别在不同配置中试用。
 
 ## 从源码构建

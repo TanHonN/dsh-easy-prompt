@@ -34,7 +34,6 @@ import { SessionLookup } from './session-lookup.js'
 import { DEFAULT_CONVERSATION_EFFORT, DEFAULT_STARDEA_IDEAS, type ConversationEffort } from './settings-fields.js'
 import { IdeaBook, parseIdeas, type Stardea, type StardeaOutcome } from './stardea.js'
 import type { AnswerMemory } from './answer-memory.js'
-import { knowledgeBlock, loadKnowledge, type KnowledgeStore } from './workspace-knowledge.js'
 
 /** Stable error codes the client maps to localized copy. */
 export const ERR = {
@@ -132,8 +131,6 @@ export interface ImproveDeps {
   readonly readAttachments?: ((sessionId: string, wire: readonly unknown[], signal: AbortSignal) => Promise<readonly unknown[]>) | undefined
   /** Loads a session's messages for lookups; undefined when the host cannot. */
   readonly sessionMessages?: ((sessionId: string) => Promise<unknown>) | undefined
-  /** Read-only workspace knowledge for a session; undefined when it has no workspace. */
-  readonly knowledge?: ((sessionId: string) => KnowledgeStore | undefined) | undefined
 }
 
 /** One request. */
@@ -284,10 +281,6 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
   const { llm, route } = target
   const started = Date.now()
 
-  // ---- workspace knowledge: read first, like workspace instructions ----
-  const store = cfg.knowledgeChars > 0 && input.sessionId !== '' ? deps.knowledge?.(input.sessionId) : undefined
-  const knowledge = store !== undefined ? await loadKnowledge(store, cfg.knowledgeChars) : ''
-
   // ---- context: the last turn always; more turns only when the draft cannot stand alone ----
   const trigger = cfg.smartContext && cfg.contextTurns > 0
     ? contextTrigger(draft)
@@ -365,9 +358,8 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
 
   // ---- first rewrite: may list missing information; a recalled memo answers it at once ----
   const first = await chat.step({
-    // The knowledge opens the conversation, ahead of the task, like workspace instructions do.
-    text: [knowledgeBlock(knowledge), buildUserMessage(draft, contextBlock, '', memo !== undefined ? formatAnswers(memo.answered) : '')]
-      .filter((part) => part !== '').join('\n\n') + statusNote(askState(memo !== undefined ? 'limit' : 'unavailable')),
+    text: buildUserMessage(draft, contextBlock, '', memo !== undefined ? formatAnswers(memo.answered) : '')
+      + statusNote(askState(memo !== undefined ? 'limit' : 'unavailable')),
     content: attachmentContent,
   }, rewriteBudget, rewriteTools, input.signal)
   if (!first.ok) return failureOf(first.failure, cfg)

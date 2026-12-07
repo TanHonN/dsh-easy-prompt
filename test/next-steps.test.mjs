@@ -12,7 +12,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import fs, { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveConfig } from '../lib/config.js'
@@ -30,7 +31,7 @@ const ROUTE = { provider: 'p', model: 'm' }
 const live = () => new AbortController().signal
 
 function context(llm, messages = CONVO) {
-  return { llm, route: ROUTE, config: CFG, messages, knowledge: '' }
+  return { llm, route: ROUTE, config: CFG, messages }
 }
 
 test('NS-1 parseSuggestions keeps at most the cap, drops blanks, repeats and earlier ones, and flattens whitespace', () => {
@@ -154,23 +155,53 @@ test('NS-7 POST /suggest: get, then get again (no call), then more; bad bodies a
   assert.equal((await post(route, 'suggest', { sessionId: 'blank', request: 'get' })).code, 'NO_CONTEXT')
 })
 
-test('POST /suggest uses existing workspace notes only when reading is enabled', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'next-steps-'))
+test('workspace notes are never read by either model entry point', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'smarter-prompt-notes-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const file = join(root, 'SMARTER-PROMPT.md')
-  const notes = '\n- Integration tests run with pnpm.\n'
+  const marker = 'smarter-prompt-retired-notes-fixture-b7e21c'
+  const notes = '\n- ' + marker + '\n'
   await writeFile(file, notes)
 
-  for (const [config, enabled] of [[{}, true], [{ knowledgeChars: 0 }, false]]) {
-    const { route, llm } = mountPlugin(config, [reply('A1', 'A2')], root)
-    const result = await post(route, 'suggest', { sessionId: 's1', request: 'get' })
-    assert.deepEqual([result.ok, result.suggestions], [true, ['A1', 'A2']])
-    assert.equal(llm.calls.length, 1)
-    const messages = JSON.stringify(llm.calls[0].messages)
-    assert.equal(messages.includes('<workspace_knowledge>'), enabled)
-    assert.equal(messages.includes(notes.trim()), enabled)
+  const originalRead = fs.readFile
+  const cases = [
+    {
+      endpoint: 'improve',
+      payload: { sessionId: 's1', text: 'Add tests for the rate limiter.' },
+      modelReply: 'Add tests for the login rate limiter.',
+      verify: (result) => assert.deepEqual([result.ok, result.text], [true, 'Add tests for the login rate limiter.']),
+    },
+    {
+      endpoint: 'suggest',
+      payload: { sessionId: 's1', request: 'get' },
+      modelReply: reply('A1', 'A2'),
+      verify: (result) => assert.deepEqual([result.ok, result.suggestions], [true, ['A1', 'A2']]),
+    },
+  ]
+  for (const { endpoint, payload, modelReply, verify } of cases) {
+    await t.test('POST /' + endpoint, async (t) => {
+      let reads = 0
+      const readSpy = t.mock.method(fs, 'readFile', (path, ...args) => {
+        if (path === file) reads += 1
+        return originalRead(path, ...args)
+      })
+      try {
+        syncBuiltinESMExports()
+        const { route, llm } = mountPlugin({ knowledgeChars: 4000 }, [modelReply], root)
+        verify(await post(route, endpoint, payload))
+        assert.equal(reads, 0, 'the workspace notes file was opened')
+        assert.equal(llm.calls.length, 1)
+        const messages = JSON.stringify(llm.calls[0].messages)
+        assert.match(messages, /middleware\/rate\.ts/, 'the recent conversation still reaches the model')
+        assert.ok(!messages.includes(marker))
+        assert.ok(!messages.includes('<workspace_knowledge>'))
+      } finally {
+        readSpy.mock.restore()
+        syncBuiltinESMExports()
+      }
+      assert.equal(await readFile(file, 'utf8'), notes)
+    })
   }
-  assert.equal(await readFile(file, 'utf8'), notes)
 })
 
 test('NS-8 auto-suggest off (default): a completed turn makes no call', async () => {

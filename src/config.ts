@@ -69,8 +69,6 @@ const DEFAULTS = Object.freeze({
   smartContext: true,
   fidelityGate: true,
   lengthGate: true,
-  // Characters of existing SMARTER-PROMPT.md to use as context; 0 disables reading it.
-  knowledgeChars: 4000,
   // Legacy effort for conversation-model calls outside the refinement flow.
   reasoningEffort: 'low',
   logFailures: true,
@@ -91,8 +89,6 @@ export interface ResolvedConfig {
   readonly smartContext: boolean
   readonly fidelityGate: boolean
   readonly lengthGate: boolean
-  /** Character limit for read-only workspace knowledge; 0 disables reading it. */
-  readonly knowledgeChars: number
   readonly provider: string
   readonly model: string
   readonly reasoningEffort: string
@@ -116,7 +112,6 @@ export const Config = z.object({
   smartContext: z.boolean().default(DEFAULTS.smartContext),
   fidelityGate: z.boolean().default(DEFAULTS.fidelityGate),
   lengthGate: z.boolean().default(DEFAULTS.lengthGate),
-  knowledgeChars: z.number().default(DEFAULTS.knowledgeChars),
   provider: z.string().default('').volatile(),
   model: z.string().default('').volatile(),
   dedicatedReasoningEffort: z.string().default('').volatile(),
@@ -215,7 +210,6 @@ export function resolveConfig(raw: unknown): ResolvedConfig {
     smartContext: flag(c.smartContext, DEFAULTS.smartContext),
     fidelityGate: flag(c.fidelityGate, DEFAULTS.fidelityGate),
     lengthGate: flag(c.lengthGate, DEFAULTS.lengthGate),
-    knowledgeChars: nonNegative(c.knowledgeChars, DEFAULTS.knowledgeChars),
     provider: settings.provider,
     model: settings.model,
     reasoningEffort: effort !== '' ? effort : DEFAULTS.reasoningEffort,

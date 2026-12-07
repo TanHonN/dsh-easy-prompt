@@ -20,7 +20,6 @@ import { type UsageReport } from './refine-chat.js';
 import { type ConversationEffort } from './settings-fields.js';
 import { type Stardea } from './stardea.js';
 import type { AnswerMemory } from './answer-memory.js';
-import { type KnowledgeStore } from './workspace-knowledge.js';
 /** Stable error codes the client maps to localized copy. */
 export declare const ERR: {
     readonly EMPTY: "EMPTY";
@@ -128,8 +127,6 @@ export interface ImproveDeps {
     readonly readAttachments?: ((sessionId: string, wire: readonly unknown[], signal: AbortSignal) => Promise<readonly unknown[]>) | undefined;
     /** Loads a session's messages for lookups; undefined when the host cannot. */
     readonly sessionMessages?: ((sessionId: string) => Promise<unknown>) | undefined;
-    /** Read-only workspace knowledge for a session; undefined when it has no workspace. */
-    readonly knowledge?: ((sessionId: string) => KnowledgeStore | undefined) | undefined;
 }
 /** One request. */
 export interface ImproveInput {

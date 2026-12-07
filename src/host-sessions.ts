@@ -2,7 +2,6 @@
 import { liveMessages, type SessionsFace } from './history.js'
 import type { ImproveDeps } from './orchestrate.js'
 import { messagesOfLog } from './session-lookup.js'
-import { fileKnowledgeStore, type KnowledgeStore } from './workspace-knowledge.js'
 
 type ConversationModel = NonNullable<ImproveDeps['conversationModel']>
 
@@ -38,16 +37,5 @@ export function hostSessions(service: (name: string) => unknown) {
     return liveMessages(sessions(), sessionId)
   }
 
-  function knowledge(sessionId: string): KnowledgeStore | undefined {
-    const registry = service('sessions') as { get?: (id: string) => { header?: { cwd?: unknown } } | undefined } | undefined
-    try {
-      // The creation directory is stable even when an agent changes directory.
-      const root = registry?.get?.(sessionId)?.header?.cwd
-      return typeof root === 'string' && root !== '' ? fileKnowledgeStore(root) : undefined
-    } catch {
-      return undefined
-    }
-  }
-
-  return { sessions, conversationModel, sessionMessages, knowledge }
+  return { sessions, conversationModel, sessionMessages }
 }

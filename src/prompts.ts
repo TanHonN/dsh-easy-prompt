@@ -311,7 +311,7 @@ export function referenceBlock(tag: string, description: string, pronoun: 'it' |
 /** Neutralize a literal frame tag so user text cannot break out of its frame. */
 export function escapeClosingTag(text: string): string {
   // `attached_file` carries attributes, so a tag may run on to its `>`.
-  return text.replace(/<\/?(raw_prompt|conversation_context|user_answers|session_lookup|attached_file|stardea_request|workspace_knowledge|follow_up_status|recent_conversation|already_suggested)\b[^>]*>/gi, '<\\/$1>')
+  return text.replace(/<\/?(raw_prompt|conversation_context|user_answers|session_lookup|attached_file|stardea_request|follow_up_status|recent_conversation|already_suggested)\b[^>]*>/gi, '<\\/$1>')
 }
 
 /**

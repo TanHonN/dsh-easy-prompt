@@ -267,7 +267,7 @@ test('RR-10 [EP] an error thrown while processing answers 200 UNKNOWN with its m
 const DEFAULTS = {
   defaultMode: 'standard', lightMaxRatio: 2, standardMaxRatio: 0, acceptanceCriteria: false, temperature: 0.3,
   maxTokens: 32000, timeoutMs: 180000, maxInputChars: 20000, contextTurns: 3, contextChars: 6000, smartContext: true,
-  fidelityGate: true, lengthGate: true, knowledgeChars: 4000, provider: '', model: '', reasoningEffort: 'low', logFailures: true,
+  fidelityGate: true, lengthGate: true, provider: '', model: '', reasoningEffort: 'low', logFailures: true,
 }
 
 test('RR-11 [EP] resolveConfig defaults for undefined, null and non-object input', () => {
@@ -276,6 +276,15 @@ test('RR-11 [EP] resolveConfig defaults for undefined, null and non-object input
 
 test('RR-12 [EP] the Config schema defaults equal resolveConfig defaults', () => {
   assert.deepEqual(resolveConfig(Config({})), resolveConfig(undefined))
+})
+
+test('the removed knowledgeChars is ignored when old configurations load', () => {
+  assert.equal(Object.hasOwn(Config.dict, 'knowledgeChars'), false)
+  const supported = { defaultMode: 'light', contextTurns: 1 }
+  const expected = resolveConfig(Config({ ...supported }))
+  for (const knowledgeChars of [4000, 0, 'obsolete']) {
+    assert.deepEqual(resolveConfig(Config({ ...supported, knowledgeChars })), expected)
+  }
 })
 
 test('RR-13 [BVA] 0 is rejected for positive-only fields and kept for non-negative ones', () => {

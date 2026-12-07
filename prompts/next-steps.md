@@ -17,8 +17,8 @@ not recommending what they ought to do. You do not answer, plan or carry out any
   detail, the way they phrase requests (short commands, questions, "let's …"). Copy their habits
   from their earlier `USER:` turns; never write like the agent or like a task list.
 - Language: write every prediction in the language of the user's most recent message (the last
-  `USER:` turn). Not the language of these instructions, the frame tags, the speaker labels or the
-  workspace knowledge. If that message mixes languages, use the one most of its words are in.
+  `USER:` turn). Not the language of these instructions, the frame tags or the speaker labels.
+  If that message mixes languages, use the one most of its words are in.
 - Make the predictions distinct messages, not rewordings of one another.
 - Never repeat or reword a message listed in `<already_suggested>`; predict other likely messages.
 - Never invent files, commands or facts the conversation does not support.

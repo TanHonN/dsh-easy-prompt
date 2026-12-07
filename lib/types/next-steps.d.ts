@@ -3,8 +3,8 @@
  * from the latest turns of the conversation and written in the user's voice. Offered while the
  * composer is empty, in every mode.
  *
- * One model call per request, with no tools: the latest turns and the workspace knowledge are the
- * whole context. Suggestions belong to one point of the conversation (its {@link conversationKey}):
+ * One model call per generation, with the latest turns as context and no tools. Suggestions
+ * belong to one point of the conversation (its {@link conversationKey}):
  * asking again for the same point returns the ones already made, asking for more avoids all of
  * them, and a new agent reply starts afresh. {@link NextStepBook} keeps them per session, so the
  * automatic run after an agent reply and the user's click share one result.
@@ -34,8 +34,6 @@ export interface NextStepContext {
     readonly config: ResolvedConfig;
     /** The session's messages (derived), oldest first. */
     readonly messages: unknown;
-    /** The workspace knowledge text, '' for none. */
-    readonly knowledge: string;
 }
 /**
  * Identity of the conversation's latest point: how many messages the user and the agent have

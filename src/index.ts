@@ -12,7 +12,6 @@ import { NextStepBook, type NextStepsOutcome } from './next-steps.js'
 import type { WebFace } from './lookups.js'
 import { isOneOf } from './settings-fields.js'
 import { errorMessage } from './values.js'
-import { loadKnowledge } from './workspace-knowledge.js'
 import { createHttpRoute } from './http-route.js'
 import { PLUGIN_ID } from './api-routes.js'
 
@@ -61,7 +60,7 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   // ctx.get() is the non-throwing accessor for a service outside the declared inject
   // list; reading ctx.<service> directly throws for an uninjected one.
   const service = (serviceName: string): unknown => ctx.get(serviceName)
-  const { sessions, conversationModel, sessionMessages, knowledge } = hostSessions(service)
+  const { sessions, conversationModel, sessionMessages } = hostSessions(service)
 
   // Last route observed on the live waterfall: the fallback when neither the config
   // nor the default-model selection names one. Waterfall listeners MUST delegate.
@@ -117,12 +116,10 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     const settings = readLiveSettings(rawConfig)
     const target = modelFor(deps(settings), sessionId)
     if (!target.ok) return target
-    const store = config.knowledgeChars > 0 ? knowledge(sessionId) : undefined
-    const notes = store !== undefined ? await loadKnowledge(store, config.knowledgeChars) : ''
     let messages: unknown = []
     // Same source as the refinement's context: a broken session store reads as no conversation.
     try { messages = liveMessages(sessions(), sessionId) } catch { messages = [] }
-    return nextSteps.request(sessionId, { llm: target.llm, route: target.route, config, messages, knowledge: notes }, more, signal)
+    return nextSteps.request(sessionId, { llm: target.llm, route: target.route, config, messages }, more, signal)
   }
 
   // Auto-suggest (settings page): generate after every completed agent reply, whether or not the
@@ -161,7 +158,6 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
         ? (sessionId: string, wire: readonly unknown[], signal: AbortSignal) => readAttachments(attachments, sessionId, wire, signal)
         : undefined,
       sessionMessages,
-      knowledge,
     }
   }
 

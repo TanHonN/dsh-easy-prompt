@@ -51,8 +51,6 @@ export interface ResolvedConfig {
     readonly smartContext: boolean;
     readonly fidelityGate: boolean;
     readonly lengthGate: boolean;
-    /** Character limit for read-only workspace knowledge; 0 disables reading it. */
-    readonly knowledgeChars: number;
     readonly provider: string;
     readonly model: string;
     readonly reasoningEffort: string;
@@ -75,7 +73,6 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     smartContext: z<boolean, boolean, "defined">;
     fidelityGate: z<boolean, boolean, "defined">;
     lengthGate: z<boolean, boolean, "defined">;
-    knowledgeChars: z<number, number, "defined">;
     provider: z<string, string, "volatile-defined">;
     model: z<string, string, "volatile-defined">;
     dedicatedReasoningEffort: z<string, string, "volatile-defined">;
@@ -106,7 +103,6 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     smartContext: z<boolean, boolean, "defined">;
     fidelityGate: z<boolean, boolean, "defined">;
     lengthGate: z<boolean, boolean, "defined">;
-    knowledgeChars: z<number, number, "defined">;
     provider: z<string, string, "volatile-defined">;
     model: z<string, string, "volatile-defined">;
     dedicatedReasoningEffort: z<string, string, "volatile-defined">;

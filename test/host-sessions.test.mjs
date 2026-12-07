@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import test from 'node:test'
 import { hostSessions } from '../lib/host-sessions.js'
-import { KNOWLEDGE_FILE } from '../lib/workspace-knowledge.js'
 
 test('the session model reader sees late services, prefers a pending pick and falls back to the last used model', () => {
   const services = new Map()
@@ -45,19 +41,4 @@ test('lookups prefer the full log, fall back to live messages on query failure, 
   assert.strictEqual(await reader.sessionMessages('s'), live)
   services.clear()
   assert.deepEqual(await reader.sessionMessages('s'), [])
-})
-
-test('workspace knowledge follows the session header and never exposes a write operation', async (t) => {
-  const workspace = await mkdtemp(join(tmpdir(), 'smarter-prompt-sessions-'))
-  t.after(() => rm(workspace, { recursive: true, force: true }))
-  await writeFile(join(workspace, KNOWLEDGE_FILE), 'from creation directory')
-  const session = { header: { cwd: workspace }, cwd: join(workspace, 'other-directory') }
-  const sessions = { get: (id) => id === 's' ? session : undefined }
-  const reader = hostSessions((name) => name === 'sessions' ? sessions : undefined)
-  const notes = reader.knowledge('s')
-  assert.equal(await notes.read(), 'from creation directory')
-  assert.equal(notes.write, undefined)
-  assert.equal(reader.knowledge('missing'), undefined)
-  session.header.cwd = ''
-  assert.equal(reader.knowledge('s'), undefined)
 })

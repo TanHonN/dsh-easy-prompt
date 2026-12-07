@@ -3,8 +3,8 @@
  * from the latest turns of the conversation and written in the user's voice. Offered while the
  * composer is empty, in every mode.
  *
- * One model call per request, with no tools: the latest turns and the workspace knowledge are the
- * whole context. Suggestions belong to one point of the conversation (its {@link conversationKey}):
+ * One model call per generation, with the latest turns as context and no tools. Suggestions
+ * belong to one point of the conversation (its {@link conversationKey}):
  * asking again for the same point returns the ones already made, asking for more avoids all of
  * them, and a new agent reply starts afresh. {@link NextStepBook} keeps them per session, so the
  * automatic run after an agent reply and the user's click share one result.
@@ -18,7 +18,6 @@ import { collectTurns, formatTurns, speakerOf, textOf, type HistoryTurn, type Tu
 import { callModel, userMessage, type LlmFace, type Route } from './llm-call.js'
 import { ERR, failureOf, refuse, type ImproveErr } from './orchestrate.js'
 import { escapeClosingTag, nextStepsPrompt, referenceBlock } from './prompts.js'
-import { knowledgeBlock } from './workspace-knowledge.js'
 
 /** Suggestions per request (user decision: two, one row of the popover's cards). */
 export const SUGGESTION_COUNT = 2
@@ -71,8 +70,6 @@ export interface NextStepContext {
   readonly config: ResolvedConfig
   /** The session's messages (derived), oldest first. */
   readonly messages: unknown
-  /** The workspace knowledge text, '' for none. */
-  readonly knowledge: string
 }
 
 /**
@@ -123,7 +120,7 @@ function sameKey(text: string): string {
 /**
  * Ask the model for new suggestions.
  *
- * @param context - model, route, conversation and knowledge.
+ * @param context - model, route, configuration and conversation.
  * @param turns - the turns the model reads.
  * @param avoid - suggestions already made for this point.
  * @param signal - cancels the call.
@@ -131,7 +128,6 @@ function sameKey(text: string): string {
  */
 async function generate(context: NextStepContext, turns: readonly HistoryTurn[], avoid: readonly string[], signal: AbortSignal): Promise<string[] | ImproveErr> {
   const parts = [
-    knowledgeBlock(context.knowledge),
     referenceBlock(FRAME.conversation.tag, FRAME.conversation.description, 'it', escapeClosingTag(formatTurns(turns, SPEAKER))),
     avoid.length > 0 ? '<' + FRAME.avoid + '>\n' + avoid.map((text) => '- ' + escapeClosingTag(text)).join('\n') + '\n</' + FRAME.avoid + '>' : '',
     FRAME.ask(SUGGESTION_COUNT),
