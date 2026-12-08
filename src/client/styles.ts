@@ -9,23 +9,24 @@
  * tokens (border, label, hover background — the same ones the composer toolbar uses)
  * so it follows the page in both themes. The Revert | Retry capsule shares the plate.
  *
- * `.dsmp-root` — the capsule (border + radius)
- *   `.dsmp-btn`     — the improve action; the active mode's glyph in `currentColor`
- *   `.dsmp-revert` / `.dsmp-divider` / `.dsmp-retry` / `.dsmp-iterate` — the refined state's three segments
+ * `.dsep-root` — the capsule (border + radius)
+ *   `.dsep-btn`     — the improve action; the active mode's glyph in `currentColor`
+ *   `.dsep-send`    — improve then submit; separated from the star by an inset rule
+ *   `.dsep-revert` / `.dsep-divider` / `.dsep-retry` / `.dsep-iterate` — the refined state's three segments
  *
- * `.dsmp-slide` — the mode bar a press on the star opens, floating in the page body above the star
- *   `.dsmp-slide-thumb` — the plate under the selected segment; `.dsmp-slide-seg` — one mode
+ * `.dsep-slide` — the mode bar a press on the star opens, floating in the page body above the star
+ *   `.dsep-slide-thumb` — the plate under the selected segment; `.dsep-slide-seg` — one mode
  *
- * `.dsmp-onboard` — the first-use window, floating above the composer by the star like the
+ * `.dsep-onboard` — the first-use window, floating above the composer by the star like the
  * status bubble (same surface, border and shadow tokens)
  *
- * `.dsmp-ask` — the follow-up panel in the composer seat, framed like the host's own
+ * `.dsep-ask` — the follow-up panel in the composer seat, framed like the host's own
  * question card (same seat padding, card radius, surface and elevation tokens)
- *   `.dsmp-ask-original` — the draft being refined, read-only and scrollable
- *   `.dsmp-ask-q` — one question: `.dsmp-stardea` (pop/burst on click), `.dsmp-idea` checkboxes,
- *   `.dsmp-ask-error` (last Stardea note), `.dsmp-ask-own` (own words)
+ *   `.dsep-ask-original` — the draft being refined, read-only and scrollable
+ *   `.dsep-ask-q` — one question: `.dsep-stardea` (pop/burst on click), `.dsep-idea` checkboxes,
+ *   `.dsep-ask-error` (last Stardea note), `.dsep-ask-own` (own words)
  *
- * @module dsh-smarter-prompt/client/styles
+ * @module dsh-easy-prompt/client/styles
  */
 
 import { SLIDE, SLIDE_BAR_WIDTH_PX } from './mode.js'
@@ -132,272 +133,283 @@ const STARDEA_POP = '420ms cubic-bezier(.2,.8,.2,1) both'
 
 export const css = [
   /* ---------- the capsule ---------- */
-  '.dsmp-root{position:relative;display:inline-flex;align-items:stretch;height:30px;box-sizing:border-box;',
+  '.dsep-root{position:relative;display:inline-flex;align-items:stretch;height:30px;box-sizing:border-box;',
   'border:1px solid var(--dsw-alias-border-l2);border-radius:999px;overflow:hidden;user-select:none;',
   'vertical-align:middle;flex:none;background:transparent;color:var(--dsw-alias-label-secondary);transition:border-color .15s}',
   // A draft the star can act on (refine): a blue rim, so it reads as active in that role too.
-  '.dsmp-root[data-armed="true"]{border-color:' + ARMED_RIM + '}',
+  '.dsep-root[data-armed="true"]{border-color:' + ARMED_RIM + '}',
 
   /* ---------- the improve action ---------- */
-  '.dsmp-btn,.dsmp-revert,.dsmp-retry,.dsmp-iterate,.dsmp-apply{display:inline-flex;align-items:center;justify-content:center;gap:5px;',
+  '.dsep-btn,.dsep-send,.dsep-revert,.dsep-retry,.dsep-iterate,.dsep-apply{display:inline-flex;align-items:center;justify-content:center;gap:5px;',
   'height:100%;box-sizing:border-box;border:0;outline:none;background:transparent;color:inherit;cursor:pointer;',
   'font:inherit;font-size:12px;line-height:1;white-space:nowrap;transition:background-color .15s,color .15s}',
-  '.dsmp-btn{padding:0 12px}',
-  '.dsmp-revert,.dsmp-retry,.dsmp-iterate,.dsmp-apply{padding:0 10px}',
-  '.dsmp-btn:hover:not(:disabled),.dsmp-revert:hover,.dsmp-retry:hover,.dsmp-iterate:hover,.dsmp-apply:hover:not(:disabled){background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
-  '.dsmp-btn:focus-visible,.dsmp-revert:focus-visible,.dsmp-retry:focus-visible,.dsmp-iterate:focus-visible,.dsmp-apply:focus-visible{box-shadow:' + FOCUS_RING + '}',
-  '.dsmp-btn:disabled,.dsmp-apply:disabled{cursor:default;color:var(--dsw-alias-label-tertiary)}',
-  '.dsmp-icon{width:14px;height:14px;flex:none;display:block}',
-  '.dsmp-capsule-icon{display:block;flex:none}',
+  '.dsep-btn,.dsep-send{flex:none;padding:0}',
+  '.dsep-btn{padding:0 12px}',
+  '.dsep-root[data-split="true"] .dsep-btn{width:30px;padding:0}',
+  '.dsep-send{position:relative;width:24px;color:var(--dsw-alias-label-secondary)}',
+  '.dsep-send::before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:1px;',
+  'background:var(--dsw-alias-border-l2);pointer-events:none}',
+  '.dsep-send-icon{display:block;flex:none}',
+  '.dsep-revert,.dsep-retry,.dsep-iterate,.dsep-apply{padding:0 10px}',
+  '.dsep-btn:hover:not(:disabled),.dsep-send:hover:not(:disabled),.dsep-revert:hover,.dsep-retry:hover,.dsep-iterate:hover,.dsep-apply:hover:not(:disabled){background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
+  '.dsep-btn:focus-visible,.dsep-send:focus-visible,.dsep-revert:focus-visible,.dsep-retry:focus-visible,.dsep-iterate:focus-visible,.dsep-apply:focus-visible{box-shadow:' + FOCUS_RING + '}',
+  '.dsep-btn:disabled,.dsep-send:disabled,.dsep-apply:disabled{cursor:default;color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-icon{width:14px;height:14px;flex:none;display:block}',
+  '.dsep-capsule-icon{display:block;flex:none}',
 
   /* ---------- empty composer: Stardea rays around the mode glyph; an X while the suggestions are open ---------- */
   // The ray layer is always mounted, so appearing and closing into an X are transitions. It is hidden
   // unless the composer is empty (data-suggest), so a draft shows the star exactly as before.
-  '.dsmp-btn{position:relative}',
-  '.dsmp-rays{position:absolute;left:50%;top:50%;width:' + SUGGEST_RAYS_BOX + ';height:' + SUGGEST_RAYS_BOX + ';',
+  '.dsep-btn{position:relative}',
+  '.dsep-rays{position:absolute;left:50%;top:50%;width:' + SUGGEST_RAYS_BOX + ';height:' + SUGGEST_RAYS_BOX + ';',
   'transform:translate(-50%,-50%);overflow:visible;pointer-events:none;opacity:0;transition:opacity ' + SUGGEST_RAYS_MORPH + '}',
-  '.dsmp-ray{stroke-dasharray:' + String(SUGGEST_RAYS.rayLength) + ' ' + String(SUGGEST_RAYS.gap) + ';stroke-dashoffset:' + String(-SUGGEST_RAYS.rayStart) + ';',
+  '.dsep-ray{stroke-dasharray:' + String(SUGGEST_RAYS.rayLength) + ' ' + String(SUGGEST_RAYS.gap) + ';stroke-dashoffset:' + String(-SUGGEST_RAYS.rayStart) + ';',
   'transition:stroke-dasharray ' + SUGGEST_RAYS_MORPH + ',stroke-dashoffset ' + SUGGEST_RAYS_MORPH + '}',
-  '.dsmp-root[data-suggest] .dsmp-rays{opacity:1}',
-  '.dsmp-icon{transition:opacity ' + SUGGEST_RAYS_MORPH + ',transform ' + SUGGEST_RAYS_MORPH + '}',
+  '.dsep-root[data-suggest] .dsep-rays{opacity:1}',
+  '.dsep-icon{transition:opacity ' + SUGGEST_RAYS_MORPH + ',transform ' + SUGGEST_RAYS_MORPH + '}',
   // Open: the mode glyph fades out and the rays slide in and lengthen into the arms of an X.
-  '.dsmp-root[data-suggest="open"] .dsmp-icon{opacity:0;transform:scale(.6)}',
-  '.dsmp-root[data-suggest="open"] .dsmp-ray{stroke-dasharray:' + String(SUGGEST_RAYS.crossLength) + ' ' + String(SUGGEST_RAYS.gap) + ';stroke-dashoffset:0}',
+  '.dsep-root[data-suggest="open"] .dsep-icon{opacity:0;transform:scale(.6)}',
+  '.dsep-root[data-suggest="open"] .dsep-ray{stroke-dasharray:' + String(SUGGEST_RAYS.crossLength) + ' ' + String(SUGGEST_RAYS.gap) + ';stroke-dashoffset:0}',
 
   // The star takes horizontal touch slides (the mode bar) and leaves vertical ones to the page.
   // Only the star carries data-mode; the Revert | Retry capsule does not switch modes.
   // A long press must not start a text selection or the touch callout either.
-  '.dsmp-root[data-mode]{touch-action:pan-y;-webkit-touch-callout:none}',
+  '.dsep-root[data-mode]{touch-action:pan-y;-webkit-touch-callout:none}',
 
   /* ---------- the mode bar (page body, fixed above the star) ---------- */
   // mode.ts sets left/bottom (kept inside the window) and the transform origin (the press point).
   // It takes no pointer input: the star holds the pointer while it is open.
-  '.dsmp-slide{position:fixed;z-index:' + SLIDE_Z_INDEX + ';display:flex;box-sizing:border-box;width:' + String(SLIDE_BAR_WIDTH_PX) + 'px;',
+  '.dsep-slide{position:fixed;z-index:' + SLIDE_Z_INDEX + ';display:flex;box-sizing:border-box;width:' + String(SLIDE_BAR_WIDTH_PX) + 'px;',
   'height:' + String(SLIDE.heightPx) + 'px;padding:' + String(SLIDE_PAD_PX) + 'px;border:' + String(SLIDE.borderPx) + 'px solid var(--dsw-alias-border-l2);border-radius:999px;',
   'background:var(--dsw-alias-bg-elevated,var(--dsw-alias-bg-base));box-shadow:' + BUBBLE_SHADOW + ';color:var(--dsw-alias-label-secondary);',
-  'font-size:12px;line-height:1;pointer-events:none;user-select:none;animation:dsmp-slide-in ' + SLIDE_OPEN + '}',
+  'font-size:12px;line-height:1;pointer-events:none;user-select:none;animation:dsep-slide-in ' + SLIDE_OPEN + '}',
   // Offsets of an absolute child start inside the border, so the padding alone lines the thumb up
   // with the segments.
-  '.dsmp-slide-thumb{position:absolute;top:' + String(SLIDE_PAD_PX) + 'px;bottom:' + String(SLIDE_PAD_PX) + 'px;left:' + String(SLIDE_PAD_PX) + 'px;',
+  '.dsep-slide-thumb{position:absolute;top:' + String(SLIDE_PAD_PX) + 'px;bottom:' + String(SLIDE_PAD_PX) + 'px;left:' + String(SLIDE_PAD_PX) + 'px;',
   'width:' + String(SLIDE.segmentPx) + 'px;border-radius:999px;background:' + HOVER_BG + ';transition:transform ' + SLIDE_THUMB_MOVE + '}',
-  '.dsmp-slide-seg{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;',
+  '.dsep-slide-seg{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;',
   'width:' + String(SLIDE.segmentPx) + 'px;white-space:nowrap;transition:color .12s}',
-  '.dsmp-slide-seg[data-selected="true"]{color:var(--dsw-alias-label-primary);font-weight:500}',
-  '.dsmp-slide-icon{width:14px;height:14px;flex:none;display:block}',
+  '.dsep-slide-seg[data-selected="true"]{color:var(--dsw-alias-label-primary);font-weight:500}',
+  '.dsep-slide-icon{width:14px;height:14px;flex:none;display:block}',
 
   /* ---------- busy: the click cancels; the glyph runs its mode's animation, so the wait is visible ---------- */
-  '.dsmp-root[data-busy="true"] .dsmp-btn{cursor:progress;color:var(--dsw-alias-state-business-primary)}',
+  '.dsep-root[data-busy="true"] .dsep-btn{cursor:progress;color:var(--dsw-alias-state-business-primary)}',
+  '.dsep-root[data-busy="true"] .dsep-send{cursor:progress;color:var(--dsw-alias-label-secondary)}',
+  '.dsep-root[data-send-busy="true"] .dsep-send{color:var(--dsw-alias-state-business-primary)}',
   // Standard: the sparkle spins, as before.
-  '.dsmp-root[data-busy="true"] .dsmp-icon[data-mode="standard"]{animation:dsmp-icon-spin .8s linear infinite}',
+  '.dsep-root[data-busy="true"] .dsep-icon[data-mode="standard"]{animation:dsep-icon-spin .8s linear infinite}',
   // Detailed: the pen writes its line over and over. The ink is drawn on (a dash of the whole,
   // normalised length sliding into view) while the pen travels along it in step, then the line
   // fades and the pen goes back to the line's start. Same duration for both, so they stay in step.
-  '.dsmp-root[data-busy="true"] .dsmp-glyph-ink{stroke-dasharray:1;animation:dsmp-ink-draw ' + PEN_WRITE + '}',
-  '.dsmp-root[data-busy="true"] .dsmp-glyph-pen{animation:dsmp-pen-write ' + PEN_WRITE + '}',
+  '.dsep-root[data-busy="true"] .dsep-glyph-ink{stroke-dasharray:1;animation:dsep-ink-draw ' + PEN_WRITE + '}',
+  '.dsep-root[data-busy="true"] .dsep-glyph-pen{animation:dsep-pen-write ' + PEN_WRITE + '}',
   // Light: the bolt strikes — a quick double flash with a jolt in size, then a dim pause.
-  '.dsmp-root[data-busy="true"] .dsmp-icon[data-mode="light"]{animation:dsmp-bolt-strike ' + BOLT_STRIKE + '}',
+  '.dsep-root[data-busy="true"] .dsep-icon[data-mode="light"]{animation:dsep-bolt-strike ' + BOLT_STRIKE + '}',
 
   /* ---------- sidebar row: fixed icon size for running, waiting and unread ---------- */
-  '.dsmp-sidebar-activity{display:inline-flex;flex:none;color:var(--dsw-alias-label-secondary,currentColor)}',
-  '.dsmp-sidebar-activity>svg{display:block;width:12px;height:12px}',
-  '.dsmp-sidebar-sparkle{animation:dsmp-icon-spin .8s linear infinite}',
-  '.dsmp-sidebar-activity[data-activity="waiting"]{color:var(--dsw-alias-state-warn-primary)}',
-  '.dsmp-sidebar-activity[data-activity="unread"]{color:var(--dsw-alias-state-success-primary)}',
+  '.dsep-sidebar-activity{display:inline-flex;flex:none;color:var(--dsw-alias-label-secondary,currentColor)}',
+  '.dsep-sidebar-activity>svg{display:block;width:12px;height:12px}',
+  '.dsep-sidebar-sparkle{animation:dsep-icon-spin .8s linear infinite}',
+  '.dsep-sidebar-activity[data-activity="waiting"]{color:var(--dsw-alias-state-warn-primary)}',
+  '.dsep-sidebar-activity[data-activity="unread"]{color:var(--dsw-alias-state-success-primary)}',
 
   /* ---------- refined: the Revert | Retry | Iterate segments ---------- */
-  '.dsmp-divider{width:1px;align-self:stretch;margin:7px 0;background:var(--dsw-alias-border-l2);pointer-events:none}',
+  '.dsep-divider{width:1px;align-self:stretch;margin:7px 0;background:var(--dsw-alias-border-l2);pointer-events:none}',
 
   /* ---------- status bar ---------- */
   // Rendered in the host's `conversation.input.overlay` anchor: a zero-height box pinned to
   // the composer card's top edge. Positioned absolutely above it, the bubble paints over the
   // transcript inside the sticky composer layer and never changes any element's size.
-  '.dsmp-bar{position:absolute;left:0;right:0;bottom:var(--dsh-composer-stack-gap,6px);width:fit-content;margin:0 auto;display:flex;align-items:center;gap:8px;',
+  '.dsep-bar{position:absolute;left:0;right:0;bottom:var(--dsh-composer-stack-gap,6px);width:fit-content;margin:0 auto;display:flex;align-items:center;gap:8px;',
   'max-width:100%;box-sizing:border-box;padding:5px 10px;',
   'border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-elevated,var(--dsw-alias-bg-base));',
   'font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);box-shadow:' + BUBBLE_SHADOW + '}',
   // Enter slides up and fades in; leave slides down and fades out. Only transform/opacity
   // animate, so the overlay still never changes any element's layout.
-  '.dsmp-bar[data-state="entering"]{animation:dsmp-bar-in 200ms cubic-bezier(.2,.8,.2,1) both}',
-  '.dsmp-bar[data-state="leaving"]{animation:dsmp-bar-out 160ms ease-in both;pointer-events:none}',
-  '.dsmp-bar[data-kind="error"]{border-color:' + ERROR_BORDER + ';color:var(--dsw-alias-label-primary)}',
-  '.dsmp-bar-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-  '.dsmp-sep{opacity:.4}',
+  '.dsep-bar[data-state="entering"]{animation:dsep-bar-in 200ms cubic-bezier(.2,.8,.2,1) both}',
+  '.dsep-bar[data-state="leaving"]{animation:dsep-bar-out 160ms ease-in both;pointer-events:none}',
+  '.dsep-bar[data-kind="error"]{border-color:' + ERROR_BORDER + ';color:var(--dsw-alias-label-primary)}',
+  '.dsep-bar-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.dsep-sep{opacity:.4}',
   // Retry on the failure bubble: a compact pill in the same tokens as the composer capsule.
-  '.dsmp-bar-retry{display:inline-flex;align-items:center;gap:4px;flex:none;height:22px;padding:0 8px;box-sizing:border-box;',
+  '.dsep-bar-retry{display:inline-flex;align-items:center;gap:4px;flex:none;height:22px;padding:0 8px;box-sizing:border-box;',
   'border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary);',
   'font:inherit;font-size:12px;line-height:1;white-space:nowrap;cursor:pointer;outline:none;transition:background-color .15s,color .15s}',
-  '.dsmp-bar-retry:hover{background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
-  '.dsmp-bar-retry:focus-visible{box-shadow:' + FOCUS_RING + '}',
+  '.dsep-bar-retry:hover{background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
+  '.dsep-bar-retry:focus-visible{box-shadow:' + FOCUS_RING + '}',
 
   /* ---------- settings section (Plugins page), host tokens only ---------- */
-  '.dsmp-set-row{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:12px 0}',
-  '.dsmp-set-row+.dsmp-set-row{border-top:.5px solid var(--dsw-alias-border-l2)}',
-  '.dsmp-set-text{flex:1;min-width:0}',
-  '.dsmp-set-label{font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary)}',
-  '.dsmp-set-hint{margin:2px 0 0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}',
-  '.dsmp-set-control{flex:none}',
-  '.dsmp-set-dedicated{display:grid;gap:10px;padding:0 0 12px}',
-  '.dsmp-set-field{display:grid;gap:4px}',
-  '.dsmp-set-select,.dsmp-set-number{height:32px;padding:0 8px;font:inherit;font-size:13px;color:var(--dsw-alias-label-primary);',
+  '.dsep-set-row{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:12px 0}',
+  '.dsep-set-row+.dsep-set-row{border-top:.5px solid var(--dsw-alias-border-l2)}',
+  '.dsep-set-text{flex:1;min-width:0}',
+  '.dsep-set-label{font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary)}',
+  '.dsep-set-hint{margin:2px 0 0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-set-control{flex:none}',
+  '.dsep-set-dedicated{display:grid;gap:10px;padding:0 0 12px}',
+  '.dsep-set-field{display:grid;gap:4px}',
+  '.dsep-set-select,.dsep-set-number{height:32px;padding:0 8px;font:inherit;font-size:13px;color:var(--dsw-alias-label-primary);',
   'background:var(--dsw-alias-bg-base);border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md)}',
-  '.dsmp-set-number{width:72px}',
-  '.dsmp-set-number[aria-invalid="true"]{border-color:var(--dsw-alias-state-error-primary)}',
-  '.dsmp-set-error{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-state-error-primary)}',
-  '.dsmp-set-link{padding:0;border:0;background:0 0;font:inherit;color:var(--dsw-alias-state-business-primary);cursor:pointer}',
-  '.dsmp-set-tip{margin-top:4px}',
-  '.dsmp-set-shortcut{text-align:end;font-size:12px;max-width:220px}',
-  '.dsmp-set-shortcut-controls{display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap}',
-  '.dsmp-set-shortcut-button{min-height:28px;padding:4px 8px;font:inherit;color:var(--dsw-alias-label-primary);cursor:pointer;',
+  '.dsep-set-number{width:72px}',
+  '.dsep-set-number[aria-invalid="true"]{border-color:var(--dsw-alias-state-error-primary)}',
+  '.dsep-set-error{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-state-error-primary)}',
+  '.dsep-set-link{padding:0;border:0;background:0 0;font:inherit;color:var(--dsw-alias-state-business-primary);cursor:pointer}',
+  '.dsep-set-tip{margin-top:4px}',
+  '.dsep-set-shortcuts{display:grid;gap:8px}',
+  '.dsep-set-shortcut{text-align:end;font-size:12px;max-width:220px}',
+  '.dsep-set-shortcut-label{font-weight:600;margin-bottom:4px}',
+  '.dsep-set-shortcut[aria-disabled="true"]{color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-set-shortcut-controls{display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap}',
+  '.dsep-set-shortcut-button{min-height:28px;padding:4px 8px;font:inherit;color:var(--dsw-alias-label-primary);cursor:pointer;',
   'background:var(--dsw-alias-bg-base);border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md)}',
-  '.dsmp-set-shortcut-button:hover:not(:disabled){background:' + HOVER_BG + '}',
-  '.dsmp-set-shortcut-button:focus-visible{outline:none;box-shadow:' + FOCUS_RING + '}',
-  '.dsmp-set-shortcut-button:disabled{cursor:default;color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-set-shortcut-button:hover:not(:disabled){background:' + HOVER_BG + '}',
+  '.dsep-set-shortcut-button:focus-visible{outline:none;box-shadow:' + FOCUS_RING + '}',
+  '.dsep-set-shortcut-button:disabled{cursor:default;color:var(--dsw-alias-label-tertiary)}',
 
   /* ---------- first-use window (composer overlay, by the star) ---------- */
   // Same anchor as the status bubble, pinned to the right edge where the star sits. It floats over
   // the transcript, so the composer stays free to type in while it shows.
-  '.dsmp-onboard{position:absolute;right:' + ONBOARD_INSET + ';bottom:var(--dsh-composer-stack-gap,6px);z-index:1;width:' + ONBOARD_WIDTH + ';',
+  '.dsep-onboard{position:absolute;right:' + ONBOARD_INSET + ';bottom:var(--dsh-composer-stack-gap,6px);z-index:1;width:' + ONBOARD_WIDTH + ';',
   'max-width:calc(100% - 2 * ' + ONBOARD_INSET + ');box-sizing:border-box;padding:12px 14px;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;',
   'background:var(--dsw-alias-bg-elevated,var(--dsw-alias-bg-base));box-shadow:' + BUBBLE_SHADOW + ';',
-  'color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;animation:dsmp-bar-in 200ms cubic-bezier(.2,.8,.2,1) both}',
-  '.dsmp-onboard *{box-sizing:border-box}',
-  '.dsmp-onboard-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}',
-  '.dsmp-onboard-title{margin:0;font-size:13px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary)}',
-  '.dsmp-onboard-close{flex:none;display:grid;place-items:center;width:20px;height:20px;padding:0;border:0;border-radius:999px;outline:none;',
+  'color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;animation:dsep-bar-in 200ms cubic-bezier(.2,.8,.2,1) both}',
+  '.dsep-onboard *{box-sizing:border-box}',
+  '.dsep-onboard-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}',
+  '.dsep-onboard-title{margin:0;font-size:13px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary)}',
+  '.dsep-onboard-close{flex:none;display:grid;place-items:center;width:20px;height:20px;padding:0;border:0;border-radius:999px;outline:none;',
   'background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}',
-  '.dsmp-onboard-close:hover{background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
-  '.dsmp-onboard-close-icon{display:block}',
-  '.dsmp-onboard-text{margin:6px 0 0}',
-  '.dsmp-onboard-note{color:var(--dsw-alias-label-tertiary)}',
-  '.dsmp-onboard-modes{margin:6px 0 0;padding:0;list-style:none;display:grid;gap:2px}',
+  '.dsep-onboard-close:hover{background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
+  '.dsep-onboard-close-icon{display:block}',
+  '.dsep-onboard-text{margin:6px 0 0}',
+  '.dsep-onboard-note{color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-onboard-modes{margin:6px 0 0;padding:0;list-style:none;display:grid;gap:2px}',
   // The active mode's row is highlighted, so a slide tried while the window is open shows here too.
-  '.dsmp-onboard-mode{display:flex;align-items:flex-start;gap:8px;padding:4px 6px;border-radius:var(--dsw-radius-md,6px)}',
-  '.dsmp-onboard-mode[data-active="true"]{background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
-  '.dsmp-onboard-icon{flex:none;display:block;width:16px;height:16px;margin-top:1px;color:var(--dsw-alias-label-primary)}',
-  '.dsmp-onboard-desc{flex:1;min-width:0}',
-  '.dsmp-onboard-tag{display:inline-block;margin-left:6px;padding:0 6px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;',
+  '.dsep-onboard-mode{display:flex;align-items:flex-start;gap:8px;padding:4px 6px;border-radius:var(--dsw-radius-md,6px)}',
+  '.dsep-onboard-mode[data-active="true"]{background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
+  '.dsep-onboard-icon{flex:none;display:block;width:16px;height:16px;margin-top:1px;color:var(--dsw-alias-label-primary)}',
+  '.dsep-onboard-desc{flex:1;min-width:0}',
+  '.dsep-onboard-tag{display:inline-block;margin-left:6px;padding:0 6px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;',
   'font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}',
-  '.dsmp-onboard-foot{display:flex;justify-content:flex-end;margin-top:10px}',
-  '.dsmp-onboard-ok{height:26px;padding:0 12px;border:0;border-radius:999px;outline:none;background:' + PRIMARY_FILL + ';color:' + PRIMARY_LABEL + ';',
+  '.dsep-onboard-foot{display:flex;justify-content:flex-end;margin-top:10px}',
+  '.dsep-onboard-ok{height:26px;padding:0 12px;border:0;border-radius:999px;outline:none;background:' + PRIMARY_FILL + ';color:' + PRIMARY_LABEL + ';',
   'font:inherit;font-size:12px;font-weight:500;line-height:1;cursor:pointer}',
-  '.dsmp-onboard-ok:hover{background:var(--dsw-alias-button-primary-hover,' + PRIMARY_FILL + ')}',
-  '.dsmp-onboard-close:focus-visible,.dsmp-onboard-ok:focus-visible{box-shadow:' + FOCUS_RING + '}',
+  '.dsep-onboard-ok:hover{background:var(--dsw-alias-button-primary-hover,' + PRIMARY_FILL + ')}',
+  '.dsep-onboard-close:focus-visible,.dsep-onboard-ok:focus-visible{box-shadow:' + FOCUS_RING + '}',
 
   /* ---------- next-step suggestions (composer dock, above the card) ---------- */
   // In the composer's own flow, like the host's message queue (conversation.input.dock): the same
   // width and inset as that queue panel, and tucked under the card's top edge, so it reads as part of
   // the composer. It takes layout space, so it pushes the transcript up instead of covering it.
   // Two suggestion cards per row, each click on the star adding a row below; long lists scroll inside.
-  '.dsmp-suggest{position:relative;flex:none;box-sizing:border-box;align-self:center;',
+  '.dsep-suggest{position:relative;flex:none;box-sizing:border-box;align-self:center;',
   'width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 2 * ' + SUGGEST_DOCK_INSET + ');',
   'max-width:calc(var(--dsh-composer-card-max-width,100%) - 2 * ' + SUGGEST_DOCK_INSET + ');',
   'margin:0 auto calc(0px - var(--dsh-composer-stack-gap,6px) - ' + SUGGEST_TUCK + ');',
   'max-height:' + SUGGEST_MAX_HEIGHT + ';display:flex;flex-direction:column;padding:10px 10px calc(10px + ' + SUGGEST_TUCK + ');',
   'border:.5px solid var(--dsw-alias-border-l1,var(--dsw-alias-border-l2));border-bottom:none;border-radius:' + SUGGEST_RADIUS + ' ' + SUGGEST_RADIUS + ' 0 0;',
   'background:var(--dsw-specific-menu,var(--dsw-alias-bg-elevated,var(--dsw-alias-bg-base)));',
-  'color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;animation:dsmp-bar-in 200ms cubic-bezier(.2,.8,.2,1) both}',
-  '.dsmp-suggest *{box-sizing:border-box}',
-  '.dsmp-suggest-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 2px 8px 4px}',
-  '.dsmp-suggest-title{margin:0;font-size:12px;font-weight:500;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
-  '.dsmp-suggest-list{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:0;list-style:none;',
+  'color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;animation:dsep-bar-in 200ms cubic-bezier(.2,.8,.2,1) both}',
+  '.dsep-suggest *{box-sizing:border-box}',
+  '.dsep-suggest-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 2px 8px 4px}',
+  '.dsep-suggest-title{margin:0;font-size:12px;font-weight:500;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-suggest-list{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:0;list-style:none;',
   'display:grid;grid-template-columns:repeat(' + String(SUGGEST_COLUMNS) + ',minmax(0,1fr));gap:8px}',
   // One column when the composer is narrower than two readable cards.
-  '@container (max-width:' + SUGGEST_ONE_COLUMN_BELOW + '){.dsmp-suggest-list{grid-template-columns:minmax(0,1fr)}}',
-  '.dsmp-suggest{container-type:inline-size}',
-  '.dsmp-suggest-item{display:flex;align-items:flex-start;width:100%;height:100%;min-height:' + SUGGEST_CARD_MIN_HEIGHT + ';padding:10px 12px;',
+  '@container (max-width:' + SUGGEST_ONE_COLUMN_BELOW + '){.dsep-suggest-list{grid-template-columns:minmax(0,1fr)}}',
+  '.dsep-suggest{container-type:inline-size}',
+  '.dsep-suggest-item{display:flex;align-items:flex-start;width:100%;height:100%;min-height:' + SUGGEST_CARD_MIN_HEIGHT + ';padding:10px 12px;',
   'border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,12px);outline:none;background:var(--dsw-alias-bg-base);',
   'color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;text-align:left;overflow-wrap:anywhere;cursor:pointer;',
   'transition:background-color .12s,border-color .12s}',
-  '.dsmp-suggest-item:hover{background:' + HOVER_BG + ';border-color:var(--dsw-alias-border-l4,var(--dsw-alias-border-l2))}',
-  '.dsmp-suggest-item:focus-visible{box-shadow:' + FOCUS_RING + '}',
+  '.dsep-suggest-item:hover{background:' + HOVER_BG + ';border-color:var(--dsw-alias-border-l4,var(--dsw-alias-border-l2))}',
+  '.dsep-suggest-item:focus-visible{box-shadow:' + FOCUS_RING + '}',
   // The note on the left, the Stardea "more" button on the right (the follow-up panel's Stardea style).
-  '.dsmp-suggest-foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 0 4px}',
-  '.dsmp-suggest-note{margin:0;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
-  '.dsmp-suggest-note[data-kind="error"]{color:var(--dsw-alias-state-error-primary)}',
+  '.dsep-suggest-foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 0 4px}',
+  '.dsep-suggest-note{margin:0;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-suggest-note[data-kind="error"]{color:var(--dsw-alias-state-error-primary)}',
   // Placeholder cards while a row is on the way.
-  '.dsmp-suggest-item[data-loading="true"]{cursor:progress;background:' + HOVER_BG + ';border-style:dashed;animation:dsmp-suggest-pulse 1.2s ease-in-out infinite}',
-  '@keyframes dsmp-suggest-pulse{0%,100%{opacity:.55}50%{opacity:1}}',
+  '.dsep-suggest-item[data-loading="true"]{cursor:progress;background:' + HOVER_BG + ';border-style:dashed;animation:dsep-suggest-pulse 1.2s ease-in-out infinite}',
+  '@keyframes dsep-suggest-pulse{0%,100%{opacity:.55}50%{opacity:1}}',
 
   /* ---------- follow-up panel (composer seat) ---------- */
   // Same seat frame as the host's question card, so swapping the composer for the panel
   // does not shift the column.
-  '.dsmp-ask{display:flex;justify-content:center;padding:6px calc(var(--dsh-composer-side-clearance,16px) + 16px) 10px}',
-  '.dsmp-ask-card{width:100%;max-width:var(--dsh-chat-content-width,100%);max-height:' + PANEL_MAX_HEIGHT + ';display:flex;flex-direction:column;',
+  '.dsep-ask{display:flex;justify-content:center;padding:6px calc(var(--dsh-composer-side-clearance,16px) + 16px) 10px}',
+  '.dsep-ask-card{width:100%;max-width:var(--dsh-chat-content-width,100%);max-height:' + PANEL_MAX_HEIGHT + ';display:flex;flex-direction:column;',
   'box-sizing:border-box;overflow:hidden;outline:none;border-radius:' + PANEL_RADIUS + ';background:' + PANEL_BG + ';box-shadow:' + PANEL_SHADOW + ';',
   'color:var(--dsw-alias-label-primary);font-size:14px;line-height:22px}',
-  '.dsmp-ask-card *{box-sizing:border-box}',
-  '.dsmp-ask-head{flex:none;display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:16px 16px 8px 20px}',
-  '.dsmp-ask-title{margin:0;font-size:15px;font-weight:500;line-height:22px}',
-  '.dsmp-ask-close{flex:none;display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:999px;outline:none;',
+  '.dsep-ask-card *{box-sizing:border-box}',
+  '.dsep-ask-head{flex:none;display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:16px 16px 8px 20px}',
+  '.dsep-ask-title{margin:0;font-size:15px;font-weight:500;line-height:22px}',
+  '.dsep-ask-close{flex:none;display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:999px;outline:none;',
   'background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}',
-  '.dsmp-ask-close:hover{background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
-  '.dsmp-ask-close-icon{display:block}',
-  '.dsmp-ask-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;padding:0 20px 4px}',
-  '.dsmp-ask-label{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
-  '.dsmp-ask-original{flex:none;max-height:' + ORIGINAL_MAX_HEIGHT + ';overflow-y:auto;margin-top:-8px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere;',
+  '.dsep-ask-close:hover{background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
+  '.dsep-ask-close-icon{display:block}',
+  '.dsep-ask-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;padding:0 20px 4px}',
+  '.dsep-ask-label{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-ask-original{flex:none;max-height:' + ORIGINAL_MAX_HEIGHT + ';overflow-y:auto;margin-top:-8px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere;',
   'font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-base);',
   'border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);outline:none}',
-  '.dsmp-ask-q{flex:none;display:flex;flex-direction:column;gap:6px;padding-top:12px;border-top:.5px solid var(--dsw-alias-border-l2)}',
-  '.dsmp-ask-q-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}',
-  '.dsmp-ask-q-text{margin:0;flex:1;min-width:0;font-weight:500;overflow-wrap:anywhere}',
-  '.dsmp-ideas{display:flex;flex-direction:column;gap:1px}',
-  '.dsmp-idea{display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border-radius:var(--dsw-radius-md);cursor:pointer;transition:background-color .12s}',
-  '.dsmp-idea:hover{background:' + HOVER_BG + '}',
-  '.dsmp-idea-check{flex:none;width:14px;height:14px;margin:4px 0 0;accent-color:var(--dsw-alias-state-business-primary);cursor:pointer}',
-  '.dsmp-idea-text{flex:1;min-width:0;overflow-wrap:anywhere}',
-  '.dsmp-idea-source{flex:none;padding:0 6px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;',
+  '.dsep-ask-q{flex:none;display:flex;flex-direction:column;gap:6px;padding-top:12px;border-top:.5px solid var(--dsw-alias-border-l2)}',
+  '.dsep-ask-q-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}',
+  '.dsep-ask-q-text{margin:0;flex:1;min-width:0;font-weight:500;overflow-wrap:anywhere}',
+  '.dsep-ideas{display:flex;flex-direction:column;gap:1px}',
+  '.dsep-idea{display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border-radius:var(--dsw-radius-md);cursor:pointer;transition:background-color .12s}',
+  '.dsep-idea:hover{background:' + HOVER_BG + '}',
+  '.dsep-idea-check{flex:none;width:14px;height:14px;margin:4px 0 0;accent-color:var(--dsw-alias-state-business-primary);cursor:pointer}',
+  '.dsep-idea-text{flex:1;min-width:0;overflow-wrap:anywhere}',
+  '.dsep-idea-source{flex:none;padding:0 6px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;',
   'font-size:11px;line-height:18px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}',
-  '.dsmp-ask-error{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
-  '.dsmp-ask-error[data-kind="error"]{color:var(--dsw-alias-state-error-primary)}',
-  '.dsmp-ask-own{display:block;width:100%;min-height:44px;resize:vertical;padding:8px 12px;font:inherit;font-size:14px;line-height:22px;',
+  '.dsep-ask-error{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-ask-error[data-kind="error"]{color:var(--dsw-alias-state-error-primary)}',
+  '.dsep-ask-own{display:block;width:100%;min-height:44px;resize:vertical;padding:8px 12px;font:inherit;font-size:14px;line-height:22px;',
   'color:var(--dsw-alias-label-primary);caret-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-bg-base);',
   'border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);outline:none}',
-  '.dsmp-ask-own::placeholder{color:var(--dsw-alias-label-tertiary)}',
-  '.dsmp-ask-own:focus{border-color:var(--dsw-alias-state-business-primary)}',
-  '.dsmp-ask-foot{flex:none;display:flex;justify-content:flex-end;gap:8px;padding:10px 16px 14px}',
-  '.dsmp-ask-btn{height:30px;padding:0 14px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;outline:none;',
+  '.dsep-ask-own::placeholder{color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-ask-own:focus{border-color:var(--dsw-alias-state-business-primary)}',
+  '.dsep-ask-foot{flex:none;display:flex;justify-content:flex-end;gap:8px;padding:10px 16px 14px}',
+  '.dsep-ask-btn{height:30px;padding:0 14px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;outline:none;',
   'background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:1;cursor:pointer;transition:background-color .15s,color .15s}',
-  '.dsmp-ask-skip:hover{background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
-  '.dsmp-ask-submit{border-color:transparent;background:' + PRIMARY_FILL + ';color:' + PRIMARY_LABEL + ';font-weight:500}',
-  '.dsmp-ask-submit:hover{background:var(--dsw-alias-button-primary-hover,' + PRIMARY_FILL + ')}',
-  '.dsmp-ask-close:focus-visible,.dsmp-ask-btn:focus-visible,.dsmp-stardea:focus-visible{box-shadow:' + FOCUS_RING + '}',
-  '.dsmp-ask-original:focus-visible,.dsmp-idea-check:focus-visible,.dsmp-ask-card:focus-visible{outline:' + FOCUS_OUTLINE + ';outline-offset:2px}',
-  '.dsmp-ask-card:focus-visible{outline-offset:-2px}',
+  '.dsep-ask-skip:hover{background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
+  '.dsep-ask-submit{border-color:transparent;background:' + PRIMARY_FILL + ';color:' + PRIMARY_LABEL + ';font-weight:500}',
+  '.dsep-ask-submit:hover{background:var(--dsw-alias-button-primary-hover,' + PRIMARY_FILL + ')}',
+  '.dsep-ask-close:focus-visible,.dsep-ask-btn:focus-visible,.dsep-stardea:focus-visible{box-shadow:' + FOCUS_RING + '}',
+  '.dsep-ask-original:focus-visible,.dsep-idea-check:focus-visible,.dsep-ask-card:focus-visible{outline:' + FOCUS_OUTLINE + ';outline-offset:2px}',
+  '.dsep-ask-card:focus-visible{outline-offset:-2px}',
 
   /* ---------- the Stardea button: a star with burst rays that pops on every click ---------- */
-  '.dsmp-stardea{flex:none;display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px 0 8px;box-sizing:border-box;',
+  '.dsep-stardea{flex:none;display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px 0 8px;box-sizing:border-box;',
   'border:1px solid var(--dsw-alias-border-l2);border-radius:999px;outline:none;background:transparent;',
   'color:var(--dsw-alias-state-business-primary);font:inherit;font-size:12px;line-height:1;white-space:nowrap;cursor:pointer;transition:background-color .15s}',
-  '.dsmp-stardea:hover:not(:disabled){background:' + HOVER_BG + '}',
-  '.dsmp-stardea:disabled{cursor:progress}',
-  '.dsmp-stardea-glyph{width:16px;height:16px;flex:none;display:block;overflow:visible}',
+  '.dsep-stardea:hover:not(:disabled){background:' + HOVER_BG + '}',
+  '.dsep-stardea:disabled{cursor:progress}',
+  '.dsep-stardea-glyph{width:16px;height:16px;flex:none;display:block;overflow:visible}',
   // SVG transforms resolve against the 16x16 view box by default, so (8, 8) is the glyph's centre.
-  '.dsmp-stardea-star,.dsmp-stardea-rays{transform-origin:8px 8px}',
-  '.dsmp-stardea-glyph[data-pop="true"] .dsmp-stardea-star{animation:dsmp-stardea-pop ' + STARDEA_POP + '}',
-  '.dsmp-stardea-glyph[data-pop="true"] .dsmp-stardea-rays{animation:dsmp-stardea-burst ' + STARDEA_POP + '}',
+  '.dsep-stardea-star,.dsep-stardea-rays{transform-origin:8px 8px}',
+  '.dsep-stardea-glyph[data-pop="true"] .dsep-stardea-star{animation:dsep-stardea-pop ' + STARDEA_POP + '}',
+  '.dsep-stardea-glyph[data-pop="true"] .dsep-stardea-rays{animation:dsep-stardea-burst ' + STARDEA_POP + '}',
   // While its ideas are on the way the glyph turns like the composer star does while busy.
-  '.dsmp-stardea[data-busy="true"] .dsmp-stardea-glyph{animation:dsmp-icon-spin .8s linear infinite}',
+  '.dsep-stardea[data-busy="true"] .dsep-stardea-glyph{animation:dsep-icon-spin .8s linear infinite}',
 
   /* ---------- keyframes ---------- */
-  '@keyframes dsmp-icon-spin{to{transform:rotate(360deg)}}',
+  '@keyframes dsep-icon-spin{to{transform:rotate(360deg)}}',
   // The pen's point (8, 12) starts on the ink line's start (3.5, 12.6) and follows its wave to the
   // line's end (7.7, 12.2), next to where the pen rests (16x16 glyph units).
-  '@keyframes dsmp-pen-write{0%{transform:translate(-4.5px,.6px)}18%{transform:translate(-3.5px,0)}36%{transform:translate(-2.3px,.6px)}',
+  '@keyframes dsep-pen-write{0%{transform:translate(-4.5px,.6px)}18%{transform:translate(-3.5px,0)}36%{transform:translate(-2.3px,.6px)}',
   '54%{transform:translate(-1.2px,.1px)}72%,86%{transform:translate(0,0)}100%{transform:translate(-4.5px,.6px)}}',
-  '@keyframes dsmp-ink-draw{0%{stroke-dashoffset:1;opacity:1}72%{stroke-dashoffset:0;opacity:1}86%{stroke-dashoffset:0;opacity:1}100%{stroke-dashoffset:0;opacity:0}}',
+  '@keyframes dsep-ink-draw{0%{stroke-dashoffset:1;opacity:1}72%{stroke-dashoffset:0;opacity:1}86%{stroke-dashoffset:0;opacity:1}100%{stroke-dashoffset:0;opacity:0}}',
   // No glow: the capsule stays free of glow effects (see the header); the flash is opacity and size.
-  '@keyframes dsmp-bolt-strike{0%{opacity:.35;transform:scale(.9)}6%{opacity:1;transform:scale(1.18)}',
+  '@keyframes dsep-bolt-strike{0%{opacity:.35;transform:scale(.9)}6%{opacity:1;transform:scale(1.18)}',
   '12%{opacity:.3;transform:scale(1)}18%{opacity:1;transform:scale(1.1)}40%{opacity:1;transform:scale(1)}100%{opacity:.35;transform:scale(.9)}}',
-  '@keyframes dsmp-slide-in{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}',
-  '@keyframes dsmp-bar-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}',
-  '@keyframes dsmp-bar-out{from{opacity:1;transform:none}to{opacity:0;transform:translateY(6px)}}',
-  '@keyframes dsmp-stardea-pop{0%{transform:scale(.6)}45%{transform:scale(1.3)}100%{transform:scale(1)}}',
-  '@keyframes dsmp-stardea-burst{0%{opacity:0;transform:scale(.4)}45%{opacity:1;transform:scale(1.35)}100%{opacity:1;transform:scale(1)}}',
+  '@keyframes dsep-slide-in{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}',
+  '@keyframes dsep-bar-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}',
+  '@keyframes dsep-bar-out{from{opacity:1;transform:none}to{opacity:0;transform:translateY(6px)}}',
+  '@keyframes dsep-stardea-pop{0%{transform:scale(.6)}45%{transform:scale(1.3)}100%{transform:scale(1)}}',
+  '@keyframes dsep-stardea-burst{0%{opacity:0;transform:scale(.4)}45%{opacity:1;transform:scale(1.35)}100%{opacity:1;transform:scale(1)}}',
 
   /* ---------- motion preferences ---------- */
   '@media (prefers-reduced-motion: reduce){',
-  '.dsmp-icon,.dsmp-slide,.dsmp-slide-thumb,.dsmp-slide-seg,.dsmp-btn,.dsmp-revert,.dsmp-retry,.dsmp-iterate,.dsmp-apply,.dsmp-bar,.dsmp-bar-retry,.dsmp-idea,.dsmp-ask-btn,.dsmp-stardea,.dsmp-onboard,',
-  '.dsmp-root,.dsmp-rays,.dsmp-ray,.dsmp-suggest,.dsmp-suggest-item,.dsmp-suggest-item[data-loading="true"],',
-  '.dsmp-sidebar-sparkle,.dsmp-stardea-glyph,.dsmp-stardea-star,.dsmp-stardea-rays,.dsmp-glyph-pen,.dsmp-glyph-ink{animation:none!important;transition-duration:.01ms!important}',
+  '.dsep-icon,.dsep-slide,.dsep-slide-thumb,.dsep-slide-seg,.dsep-btn,.dsep-send,.dsep-revert,.dsep-retry,.dsep-iterate,.dsep-apply,.dsep-bar,.dsep-bar-retry,.dsep-idea,.dsep-ask-btn,.dsep-stardea,.dsep-onboard,',
+  '.dsep-root,.dsep-rays,.dsep-ray,.dsep-suggest,.dsep-suggest-item,.dsep-suggest-item[data-loading="true"],',
+  '.dsep-sidebar-sparkle,.dsep-stardea-glyph,.dsep-stardea-star,.dsep-stardea-rays,.dsep-glyph-pen,.dsep-glyph-ink{animation:none!important;transition-duration:.01ms!important}',
   '}',
 ].join('\n')

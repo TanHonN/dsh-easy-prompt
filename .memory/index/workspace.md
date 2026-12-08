@@ -1,6 +1,6 @@
 # Workspace index
 
-The workspace root is the Git checkout for `dsh-smarter-prompt`.
+The workspace root is the Git checkout for `dsh-easy-prompt`.
 
 | Path | Purpose |
 | --- | --- |

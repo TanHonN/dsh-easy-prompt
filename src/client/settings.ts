@@ -10,20 +10,24 @@
  * bundle, and described structurally here, so a primitives version skew degrades to "no
  * settings section" instead of breaking the composer button.
  *
- * @module dsh-smarter-prompt/client/settings
+ * @module dsh-easy-prompt/client/settings
  */
 
 import React from 'react'
 import {
-  CONVERSATION_EFFORT_VALUES, DEFAULT_AUTO_SUGGEST, DEFAULT_CONVERSATION_EFFORT, DEFAULT_LOOKUP_ROUNDS, DEFAULT_MAX_QUESTIONS, DEFAULT_MODE, DEFAULT_MODEL_SOURCE, DEFAULT_REFINE_SHORTCUT,
+  BOTH_SHIFT_SHORTCUT, CONVERSATION_EFFORT_VALUES, DEFAULT_AUTO_SUGGEST, DEFAULT_CONVERSATION_EFFORT, DEFAULT_LOOKUP_ROUNDS, DEFAULT_MAX_QUESTIONS, DEFAULT_MODE, DEFAULT_MODEL_SOURCE, DEFAULT_REFINE_AND_SEND,
   DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, DEFAULT_STARDEA_IDEAS, DEFAULT_STARDEA_ROUNDS, DEFAULT_STARDEA_WEB_SEARCH, MAX_LOOKUP_ROUNDS, MAX_STARDEA_IDEAS, MAX_STARDEA_ROUNDS,
-  MIN_LOOKUP_ROUNDS, MIN_MAX_QUESTIONS, MIN_STARDEA_IDEAS, MIN_STARDEA_ROUNDS, MODE_VALUES, MODEL_SOURCE_VALUES, REFINE_SHORTCUT_PATTERN, SHOW_SIDEBAR_REFINE_STATUS_FIELD, isOneOf, refineShortcutOf, type ConversationEffort, type Mode, type ModelSource as Source,
+  MIN_LOOKUP_ROUNDS, MIN_MAX_QUESTIONS, MIN_STARDEA_IDEAS, MIN_STARDEA_ROUNDS, MODE_VALUES, MODEL_SOURCE_VALUES, REFINE_SHORTCUT_PATTERN, SHORTCUT_DEFAULTS, SHOW_SIDEBAR_REFINE_STATUS_FIELD, isOneOf, shortcutOf, type ConversationEffort, type Mode, type ModelSource as Source, type ShortcutField,
 } from '../settings-fields.js'
 import type { TFn } from './locales.js'
 import { isShortcutComposition, refineShortcutFromKey } from './shortcut.js'
 
 /** Keys of the profile entry (configForms) and package (plugins.bundle.config). */
 export { PLUGIN_ID as ENTRY_ID, PLUGIN_ID as PACKAGE_NAME } from '../api-routes.js'
+
+// The DSH slot renderer turns this source name into a selector hook prop.
+export const SETTINGS_STATE_SOURCE = 'settingsState'
+const SETTINGS_STATE_HOOK: `use${Capitalize<typeof SETTINGS_STATE_SOURCE>}` = 'useSettingsState'
 
 /** Field names, as declared in the host Config. */
 export const FIELD = {
@@ -39,7 +43,7 @@ export const FIELD = {
   stardeaRounds: 'stardeaRounds',
   stardeaWeb: 'stardeaWebSearch',
   autoSuggest: 'autoSuggest',
-  refineShortcut: 'refineShortcut',
+  refineAndSend: 'refineAndSend',
   /** The first-use window was shown or dismissed (see onboarding.ts); no settings-page row. */
   onboardingSeen: 'onboardingSeen',
 } as const
@@ -62,6 +66,19 @@ const NUMBER_FIELDS = {
   stardeaIdeas: { field: FIELD.stardeaIdeas, min: MIN_STARDEA_IDEAS, max: MAX_STARDEA_IDEAS, fallback: DEFAULT_STARDEA_IDEAS, label: 'settingsStardeaIdeas', hint: 'settingsStardeaIdeasHint' },
   stardeaRounds: { field: FIELD.stardeaRounds, min: MIN_STARDEA_ROUNDS, max: MAX_STARDEA_ROUNDS, fallback: DEFAULT_STARDEA_ROUNDS, label: 'settingsStardeaRounds', hint: 'settingsStardeaRoundsHint' },
 } as const satisfies Record<string, NumberSpec>
+
+const SHORTCUT_ROWS = [
+  { field: 'refineShortcut', label: 'settingsShortcutRefine' },
+  { field: 'refineAndSendShortcut', label: 'buttonSend', requiresSend: true },
+  { field: 'revertShortcut', label: 'revert' },
+  { field: 'retryShortcut', label: 'retry' },
+  { field: 'iterateShortcut', label: 'iterate' },
+] as const satisfies readonly { field: ShortcutField; label: string; requiresSend?: boolean }[]
+
+function shortcutConflict(shortcuts: Readonly<Record<ShortcutField, string>>): boolean {
+  const bound = SHORTCUT_ROWS.map(({ field }) => shortcuts[field]).filter(Boolean)
+  return new Set(bound).size !== bound.length
+}
 
 type NumberKey = keyof typeof NUMBER_FIELDS
 /** The number fields in display order. */
@@ -142,7 +159,7 @@ export interface Primitives {
 }
 
 /** What the section renders. */
-export interface SettingsState extends Shell {
+export interface SettingsState extends Shell, Record<ShortcutField, string> {
   mode: Mode
   source: Source
   provider: string
@@ -162,7 +179,7 @@ export interface SettingsState extends Shell {
   /** Whether next-step suggestions run on their own after each agent reply, as staged. */
   autoSuggest: boolean
   showSidebarRefineStatus: boolean
-  refineShortcut: string
+  refineAndSend: boolean
   catalog: { status: 'idle' | 'loading' | 'ready' | 'error'; groups: readonly CatalogGroup[] }
 }
 
@@ -204,12 +221,13 @@ export function settingsSection(
     settingsFlagField(FIELD.stardeaWeb),
     settingsFlagField(FIELD.autoSuggest),
     settingsFlagField(SHOW_SIDEBAR_REFINE_STATUS_FIELD),
-    {
-      field: FIELD.refineShortcut,
-      format: refineShortcutOf,
-      // Persist an empty value explicitly. Clearing the override would re-enable both Shifts.
+    settingsFlagField(FIELD.refineAndSend),
+    ...SHORTCUT_ROWS.map(({ field }) => ({
+      field,
+      format: (value: unknown) => shortcutOf(field, value),
+      // Preserve an explicit unbind even if the field has a nonempty default.
       parse: (text: string) => REFINE_SHORTCUT_PATTERN.test(text) ? { kind: 'set', value: text } : undefined,
-    },
+    })),
   ])
   let catalog: SettingsState['catalog'] = { status: 'idle', groups: [] }
   const catalogListeners = new Set<() => void>()
@@ -218,6 +236,7 @@ export function settingsSection(
     const provider = form.field(FIELD.provider).text
     const model = form.field(FIELD.model).text
     const numbers = Object.fromEntries(NUMBER_KEYS.map((key) => [key, form.field(NUMBER_FIELDS[key].field).text])) as Record<NumberKey, string>
+    const shortcuts = Object.fromEntries(SHORTCUT_ROWS.map(({ field }) => [field, shortcutOf(field, form.field(field).text)])) as Record<ShortcutField, string>
     const shell = form.shell()
     return {
       ...shell,
@@ -225,7 +244,7 @@ export function settingsSection(
       // model, so it blocks the save instead. The host schema rejects a number outside
       // its bounds or a fraction, so those block the save here too.
       invalid: shell.invalid || (source === 'dedicated' && (provider === '' || model === ''))
-        || NUMBER_KEYS.some((key) => !validNumber(numbers[key], NUMBER_FIELDS[key])),
+        || NUMBER_KEYS.some((key) => !validNumber(numbers[key], NUMBER_FIELDS[key])) || shortcutConflict(shortcuts),
       mode: pick<Mode>(form.field(FIELD.mode).text, MODE_VALUES, DEFAULT_MODE),
       source,
       provider,
@@ -236,7 +255,8 @@ export function settingsSection(
       stardeaWebSearch: flagOf(form.field(FIELD.stardeaWeb).text, DEFAULT_STARDEA_WEB_SEARCH),
       autoSuggest: flagOf(form.field(FIELD.autoSuggest).text, DEFAULT_AUTO_SUGGEST),
       showSidebarRefineStatus: flagOf(form.field(SHOW_SIDEBAR_REFINE_STATUS_FIELD).text, DEFAULT_SHOW_SIDEBAR_REFINE_STATUS),
-      refineShortcut: refineShortcutOf(form.field(FIELD.refineShortcut).text),
+      refineAndSend: flagOf(form.field(FIELD.refineAndSend).text, DEFAULT_REFINE_AND_SEND),
+      ...shortcuts,
     }
   })
   // The model catalog is fetched state, not form state: merge it in with a cached
@@ -272,7 +292,7 @@ export function settingsSection(
   }
   const base = form.actions()
   const actions: SettingsActions = {
-    save: base.save,
+    save: () => { if (!shortcutConflict(stable.getSnapshot())) base.save() },
     discard: base.discard,
     setMode: (mode) => { base.edit(FIELD.mode, mode) },
     setSource: (source) => {
@@ -295,7 +315,8 @@ export function settingsSection(
     setStardeaWebSearch: (on) => { base.edit(FIELD.stardeaWeb, on ? FLAG_TEXT.on : FLAG_TEXT.off) },
     setAutoSuggest: (on) => { base.edit(FIELD.autoSuggest, on ? FLAG_TEXT.on : FLAG_TEXT.off) },
     setShowSidebarRefineStatus: (on) => { base.edit(SHOW_SIDEBAR_REFINE_STATUS_FIELD, on ? FLAG_TEXT.on : FLAG_TEXT.off) },
-    setRefineShortcut: (shortcut) => { base.edit(FIELD.refineShortcut, refineShortcutOf(shortcut)) },
+    setRefineAndSend: (on) => { base.edit(FIELD.refineAndSend, on ? FLAG_TEXT.on : FLAG_TEXT.off) },
+    setShortcut: (field, shortcut) => { base.edit(field, shortcutOf(field, shortcut)) },
     refreshCatalog,
   }
   if (stable.getSnapshot().source === 'dedicated') refreshCatalog()
@@ -325,7 +346,8 @@ export interface SettingsActions {
   setStardeaWebSearch(on: boolean): void
   setAutoSuggest(on: boolean): void
   setShowSidebarRefineStatus(on: boolean): void
-  setRefineShortcut(shortcut: string): void
+  setRefineAndSend(on: boolean): void
+  setShortcut(field: ShortcutField, shortcut: string): void
   refreshCatalog(): void
 }
 
@@ -333,17 +355,17 @@ export interface SettingsActions {
 export type SettingsProps = SettingsActions & {
   view: 'summary' | 'page'
   t: TFn
-  useSmartPromptSettings: (selector: (state: SettingsState) => SettingsState) => SettingsState
+  [SETTINGS_STATE_HOOK]: (selector: (state: SettingsState) => SettingsState) => SettingsState
 }
 
 /** Record on the focused button. A selection is staged through the same Save/Discard form. */
-function ShortcutRecorder({ value, edit, disabled, t }: {
-  value: string; edit(shortcut: string): void; disabled: boolean; t: TFn
+function ShortcutRecorder({ label, value, fallback, edit, disabled, t }: {
+  label: string; value: string; fallback: string; edit(shortcut: string): void; disabled: boolean; t: TFn
 }): React.ReactElement {
   const [status, setStatus] = React.useState<'idle' | 'recording' | 'invalid'>('idle')
   const recordButton = React.useRef<HTMLButtonElement>(null)
   const recording = status !== 'idle' && !disabled
-  const isDefault = value === DEFAULT_REFINE_SHORTCUT
+  const canRestore = fallback !== '' && value !== fallback
   const recordLabel = t(recording ? 'settingsShortcutCancel' : 'settingsShortcutRecord')
   const stop = (): void => setStatus('idle')
   const changeAndFocus = (next: string): void => {
@@ -363,23 +385,24 @@ function ShortcutRecorder({ value, edit, disabled, t }: {
     edit(next)
     stop()
   }
-  return React.createElement('div', { className: 'dsmp-set-shortcut' },
-    React.createElement('div', { className: 'dsmp-set-shortcut-controls' },
-      React.createElement('span', null, isDefault ? t('settingsShortcutBothShift') : value || t('settingsShortcutUnset')),
+  return React.createElement('div', { className: 'dsep-set-shortcut', role: 'group', 'aria-label': label, 'aria-disabled': disabled },
+    React.createElement('div', { className: 'dsep-set-shortcut-label', 'aria-hidden': true }, label),
+    React.createElement('div', { className: 'dsep-set-shortcut-controls' },
+      React.createElement('span', null, value === BOTH_SHIFT_SHORTCUT ? t('settingsShortcutBothShift') : value || t('settingsShortcutUnset')),
       React.createElement('button', {
-        ref: recordButton, type: 'button', className: 'dsmp-set-shortcut-button', disabled,
-        'aria-label': t('settingsShortcut') + ' · ' + recordLabel,
+        ref: recordButton, type: 'button', className: 'dsep-set-shortcut-button', disabled,
+        'aria-label': label + ' · ' + recordLabel,
         onClick: () => setStatus(recording ? 'idle' : 'recording'), onKeyDown, onBlur: stop,
       }, recordLabel),
       value !== '' ? React.createElement('button', {
-        type: 'button', className: 'dsmp-set-shortcut-button', disabled,
+        type: 'button', className: 'dsep-set-shortcut-button', disabled,
         onClick: () => changeAndFocus(''),
       }, t('settingsShortcutClear')) : null,
-      !isDefault ? React.createElement('button', {
-        type: 'button', className: 'dsmp-set-shortcut-button', disabled,
-        onClick: () => changeAndFocus(DEFAULT_REFINE_SHORTCUT),
+      canRestore ? React.createElement('button', {
+        type: 'button', className: 'dsep-set-shortcut-button', disabled,
+        onClick: () => changeAndFocus(fallback),
       }, t('settingsShortcutRestore')) : null),
-    React.createElement('div', { className: 'dsmp-set-hint', role: 'status' }, recording
+    React.createElement('div', { className: 'dsep-set-hint', role: 'status' }, recording
       ? t(status === 'invalid' ? 'settingsShortcutInvalid' : 'settingsShortcutWaiting') : null))
 }
 
@@ -391,9 +414,9 @@ function ShortcutRecorder({ value, edit, disabled, t }: {
  */
 export function SettingsSection(primitives: Primitives): (props: SettingsProps) => React.ReactElement | null {
   const { SettingsForm, SegmentedControl, Switch } = primitives
-  return function SmartPromptSettings(props: SettingsProps): React.ReactElement | null {
+  return function PromptSettings(props: SettingsProps): React.ReactElement | null {
     const { t } = props
-    const state = props.useSmartPromptSettings((s) => s)
+    const state = props[SETTINGS_STATE_HOOK]((s) => s)
     const baseId = React.useId()
     if (props.view === 'summary') return null
     const disabled = !state.writable || state.saving
@@ -405,12 +428,12 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
 
     // `tip`: an optional second line under the hint, for a usage tip rather than a description.
     const row = (label: string, hint: string | undefined, control: React.ReactNode, tip?: string): React.ReactElement =>
-      React.createElement('div', { className: 'dsmp-set-row' },
-        React.createElement('div', { className: 'dsmp-set-text' },
-          React.createElement('div', { className: 'dsmp-set-label' }, label),
-          hint !== undefined ? React.createElement('div', { className: 'dsmp-set-hint' }, hint) : null,
-          tip !== undefined ? React.createElement('div', { className: 'dsmp-set-hint dsmp-set-tip' }, tip) : null),
-        React.createElement('div', { className: 'dsmp-set-control' }, control))
+      React.createElement('div', { className: 'dsep-set-row' },
+        React.createElement('div', { className: 'dsep-set-text' },
+          React.createElement('div', { className: 'dsep-set-label' }, label),
+          hint !== undefined ? React.createElement('div', { className: 'dsep-set-hint' }, hint) : null,
+          tip !== undefined ? React.createElement('div', { className: 'dsep-set-hint dsep-set-tip' }, tip) : null),
+        React.createElement('div', { className: 'dsep-set-control' }, control))
 
     // One whole-number row; every number field shares the same input and validation.
     const numberRow = (key: NumberKey, onEdit: (text: string) => void): React.ReactElement => {
@@ -418,7 +441,7 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
       const value = state[key]
       return row(t(spec.label), t(spec.hint),
         React.createElement('input', {
-          className: 'dsmp-set-number',
+          className: 'dsep-set-number',
           type: 'number',
           min: spec.min,
           max: Number.isFinite(spec.max) ? spec.max : undefined,
@@ -466,15 +489,15 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
         onChange: (next) => { props.setSource(next as Source) },
       })),
     state.source === 'dedicated'
-      ? React.createElement('div', { className: 'dsmp-set-dedicated' },
+      ? React.createElement('div', { className: 'dsep-set-dedicated' },
         state.catalog.status === 'error'
-          ? React.createElement('p', { className: 'dsmp-set-error', role: 'alert' }, t('settingsCatalogError'), ' ',
-            React.createElement('button', { type: 'button', className: 'dsmp-set-link', onClick: props.refreshCatalog }, t('settingsRetry')))
+          ? React.createElement('p', { className: 'dsep-set-error', role: 'alert' }, t('settingsCatalogError'), ' ',
+            React.createElement('button', { type: 'button', className: 'dsep-set-link', onClick: props.refreshCatalog }, t('settingsRetry')))
           : null,
-        React.createElement('label', { className: 'dsmp-set-field' },
-          React.createElement('span', { className: 'dsmp-set-label' }, t('settingsPickModel')),
+        React.createElement('label', { className: 'dsep-set-field' },
+          React.createElement('span', { className: 'dsep-set-label' }, t('settingsPickModel')),
           React.createElement('select', {
-            className: 'dsmp-set-select',
+            className: 'dsep-set-select',
             value: routeValue,
             disabled: disabled || state.catalog.status === 'loading',
             onChange: (event: React.ChangeEvent<HTMLSelectElement>) => {
@@ -494,10 +517,10 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
             ...group.models.map((model) => React.createElement('option', { key: model.id, value: group.id + ROUTE_SEP + model.id }, model.name)))),
           )),
         efforts.length > 0
-          ? React.createElement('label', { className: 'dsmp-set-field' },
-            React.createElement('span', { className: 'dsmp-set-label' }, t('settingsEffort')),
+          ? React.createElement('label', { className: 'dsep-set-field' },
+            React.createElement('span', { className: 'dsep-set-label' }, t('settingsEffort')),
             React.createElement('select', {
-              className: 'dsmp-set-select',
+              className: 'dsep-set-select',
               value: state.effort,
               disabled,
               onChange: (event: React.ChangeEvent<HTMLSelectElement>) => { props.setEffort(event.target.value) },
@@ -506,11 +529,11 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
             ...efforts.map((effort) => React.createElement('option', { key: effort.id, value: effort.id }, effort.name))))
           : null,
         state.provider === '' || state.model === ''
-          ? React.createElement('p', { className: 'dsmp-set-error' }, t('settingsPickModelRequired'))
+          ? React.createElement('p', { className: 'dsep-set-error' }, t('settingsPickModelRequired'))
           : null)
       : row(t('settingsConversationEffort'), t('settingsConversationEffortHint'),
         React.createElement('select', {
-          className: 'dsmp-set-select',
+          className: 'dsep-set-select',
           'aria-label': t('settingsConversationEffort'),
           value: state.conversationEffort,
           disabled,
@@ -541,8 +564,25 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
         disabled,
         onChange: (next) => { props.setShowSidebarRefineStatus(next) },
       })),
+    row(t('settingsRefineAndSend'), t('settingsRefineAndSendHint'),
+      React.createElement(Switch, {
+        checked: state.refineAndSend,
+        label: t('settingsRefineAndSend'),
+        disabled,
+        onChange: props.setRefineAndSend,
+      })),
     row(t('settingsShortcut'), t('settingsShortcutHint'),
-      React.createElement(ShortcutRecorder, { value: state.refineShortcut, edit: props.setRefineShortcut, disabled, t })),
+      React.createElement('div', { className: 'dsep-set-shortcuts' },
+        SHORTCUT_ROWS.map((spec) => React.createElement(ShortcutRecorder, {
+          key: spec.field,
+          label: t(spec.label),
+          value: state[spec.field],
+          fallback: SHORTCUT_DEFAULTS[spec.field],
+          edit: (shortcut) => { props.setShortcut(spec.field, shortcut) },
+          disabled: disabled || ('requiresSend' in spec && spec.requiresSend && !state.refineAndSend),
+          t,
+        })),
+        shortcutConflict(state) ? React.createElement('p', { className: 'dsep-set-error', role: 'alert' }, t('settingsShortcutConflict')) : null)),
     )
   }
 }

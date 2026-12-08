@@ -4,7 +4,7 @@
  * Host errors carry stable codes; the codes are translated here so the message
  * matches the interface language rather than the host's.
  *
- * @module dsh-smarter-prompt/client/locales
+ * @module dsh-easy-prompt/client/locales
  */
 /** Localized copy lookup bound to the plugin namespace. */
 type TFn = (key: string) => string;

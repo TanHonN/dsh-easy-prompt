@@ -23,10 +23,10 @@ import TestRenderer from 'react-test-renderer'
 const require = createRequire(import.meta.url)
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-const NS = 'dsh-smarter-prompt'
-const API = '/dsh-smarter-prompt/api'
-const FOLLOW_UP_ID = 'dsh-smarter-prompt-follow-up'
-const FOLLOW_UP_KIND = 'dsh-smarter-prompt-follow-up'
+const NS = 'dsh-easy-prompt'
+const API = '/dsh-easy-prompt/api'
+const FOLLOW_UP_ID = 'dsh-easy-prompt-follow-up'
+const FOLLOW_UP_KIND = 'dsh-easy-prompt-follow-up'
 const COMPOSER_SEAT = 'conversation.composer'
 const RUN = 'run-7'
 const T = { timeout: 15000 }
@@ -143,8 +143,8 @@ async function boot({ ui = 'full', inject = 'sync' } = {}) {
     }
   }
   await TestRenderer.act(async () => { module.apply(ctx) })
-  env.button = env.registered.find((r) => r.options.id === 'dsh-smarter-prompt-button')
-  env.bar = env.registered.find((r) => r.options.id === 'dsh-smarter-prompt-bar')
+  env.button = env.registered.find((r) => r.options.id === 'dsh-easy-prompt-button')
+  env.bar = env.registered.find((r) => r.options.id === 'dsh-easy-prompt-bar')
   env.sidebar = env.registered.find((r) => r.options.name === 'sidebar.session.row.trailing')
   env.followUp = () => env.registered.filter((r) => r.options.id === FOLLOW_UP_ID)
   assert.ok(env.button !== undefined && env.bar !== undefined, 'the composer button and the status bar are registered')
@@ -215,10 +215,10 @@ async function mountComposer(env, sessionId = 's1') {
   live.button = await create(env.button.component, props())
   live.bar = await create(env.bar.component, { sessionId, t })
   live.rerender = () => act(() => { live.button.update(React.createElement(env.button.component, props())) })
-  live.star = () => byClass(live.button.root, 'dsmp-btn')[0]
+  live.star = () => byClass(live.button.root, 'dsep-btn')[0]
   live.click = async () => { await act(() => { live.star().props.onClick(clickEvent()) }); await flush() }
   live.busy = () => live.button.root.findAll((n) => typeof n.type === 'string' && n.props['data-busy'] === 'true').length > 0
-  live.bubbles = () => byClass(live.bar.root, 'dsmp-bar').filter((b) => b.props['data-state'] !== 'leaving')
+  live.bubbles = () => byClass(live.bar.root, 'dsep-bar').filter((b) => b.props['data-state'] !== 'leaving')
   live.barText = () => textOf(live.bar.root)
   return live
 }
@@ -231,15 +231,15 @@ async function openPanel(env, live) {
   const [entry] = env.followUp()
   const renderer = await create(entry.component, { matched: record.interaction, sessionId: 's1', t })
   const p = { record, renderer }
-  p.root = () => byClass(renderer.root, 'dsmp-ask')
-  p.questions = () => byClass(renderer.root, 'dsmp-ask-q')
-  p.stardea = (i) => byClass(p.questions()[i], 'dsmp-stardea')[0]
-  // Assumption: class dsmp-idea sits on the <label> (or a wrapper) that holds the checkbox.
-  p.ideas = (i) => byClass(p.questions()[i], 'dsmp-idea')
+  p.root = () => byClass(renderer.root, 'dsep-ask')
+  p.questions = () => byClass(renderer.root, 'dsep-ask-q')
+  p.stardea = (i) => byClass(p.questions()[i], 'dsep-stardea')[0]
+  // Assumption: class dsep-idea sits on the <label> (or a wrapper) that holds the checkbox.
+  p.ideas = (i) => byClass(p.questions()[i], 'dsep-idea')
   p.ideaTexts = (i) => p.ideas(i).map(textOf)
   p.checkbox = (i, j) => p.ideas(i)[j].findAll((n) => n.type === 'input' && n.props.type === 'checkbox')[0]
   p.words = (i) => p.questions()[i].findAll((n) => n.type === 'textarea')[0]
-  p.errors = (i) => byClass(p.questions()[i], 'dsmp-ask-error')
+  p.errors = (i) => byClass(p.questions()[i], 'dsep-ask-error')
   p.button = (label) => renderer.root.findAll((n) => n.type === 'button' && textOf(n).includes(label))[0]
   p.close = () => renderer.root.findAll((n) => typeof n.type === 'string' && n.props['aria-label'] === 'askCancel')[0]
   p.press = async (node) => { await act(() => { node.props.onClick(clickEvent()) }); await flush() }
@@ -393,11 +393,11 @@ test('SC-07 [EP layout] the panel shows its title, the original draft read-only,
   try {
     const live = await mountComposer(env)
     const p = await openPanel(env, live)
-    assert.equal(p.root().length, 1, 'root element .dsmp-ask')
+    assert.equal(p.root().length, 1, 'root element .dsep-ask')
     const all = textOf(p.renderer.root)
     assert.ok(all.includes('askTitle'), 'title')
     assert.ok(all.includes('askOriginal'), 'original-draft label')
-    const original = byClass(p.renderer.root, 'dsmp-ask-original')
+    const original = byClass(p.renderer.root, 'dsep-ask-original')
     assert.equal(original.length, 1)
     const shown = original[0].type === 'textarea' || original[0].type === 'input' ? String(original[0].props.value ?? original[0].props.defaultValue) : textOf(original[0])
     assert.ok(shown.includes(ORIGINAL), 'the original draft stays visible: ' + shown)
@@ -408,7 +408,7 @@ test('SC-07 [EP layout] the panel shows its title, the original draft read-only,
     assert.ok(textOf(questions[0]).includes(Q1))
     assert.ok(textOf(questions[1]).includes(Q2))
     for (const i of [0, 1]) {
-      const star = byClass(questions[i], 'dsmp-stardea')
+      const star = byClass(questions[i], 'dsep-stardea')
       assert.equal(star.length, 1, 'one Stardea button per question')
       assert.equal(star[0].props['aria-label'], 'stardeaAria')
       assert.ok(textOf(star[0]).includes('stardea'), 'visible label')
@@ -491,7 +491,7 @@ test('SC-10 [EP failure] a failed or rejected Stardea request shows an inline er
     await p.press(p.stardea(0))
     assert.equal(p.errors(0).length, 0)
     await p.press(p.stardea(0))
-    assert.ok(p.errors(0).length >= 1, 'ok:false -> inline .dsmp-ask-error')
+    assert.ok(p.errors(0).length >= 1, 'ok:false -> inline .dsep-ask-error')
     assert.equal(p.ideas(0).length, 4, 'existing ideas are kept')
     assert.notEqual(p.stardea(0).props['data-busy'], 'true', 'no longer busy')
     assert.equal(p.errors(1).length, 0, 'the other question shows no error')
@@ -517,7 +517,7 @@ for (const action of ['askSubmit', 'askSkip', 'askCancel']) {
       const p = await openPanel(env, live)
       const waiting = row.toJSON()
       assert.equal(waiting.props['data-activity'], 'waiting')
-      assert.equal(waiting.children[0].props.className, 'dsmp-sidebar-waiting')
+      assert.equal(waiting.children[0].props.className, 'dsep-sidebar-waiting')
       assert.equal(waiting.children[0].props['data-mode'], 'standard', 'waiting uses the standard four-point star')
       assert.equal(waiting.props['aria-label'], 'sidebarRefineWaiting')
       assert.equal(other.toJSON(), null, 'no other session is waiting')
@@ -536,7 +536,7 @@ for (const action of ['askSubmit', 'askSkip', 'askCancel']) {
       const running = row.toJSON()
       assert.equal(running.props['data-activity'], 'running')
       assert.equal(running.props['aria-label'], 'sidebarRefineRunning')
-      assert.equal(running.children[0].props.className, 'dsmp-sidebar-sparkle')
+      assert.equal(running.children[0].props.className, 'dsep-sidebar-sparkle')
       assert.deepEqual(running.children[0].children, waiting.children[0].children, 'running and waiting use the same glyph')
       const [request] = net.to('answer')
       if (action === 'askSubmit') {

@@ -36,8 +36,8 @@ const require = createRequire(import.meta.url)
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const T = { timeout: 20000 }
-const NS = 'dsh-smarter-prompt'
-const BUTTON_ID = 'dsh-smarter-prompt-button'
+const NS = 'dsh-easy-prompt'
+const BUTTON_ID = 'dsh-easy-prompt-button'
 const SLOT = { overlay: 'conversation.input.overlay', composer: 'conversation.composer', settings: 'plugins.bundle.config' }
 const CONFIG_FORMS = 'configForms'
 const REMOTE_SESSION = 'remote.session'
@@ -64,7 +64,7 @@ const KEY = { drag: 'onboardingDrag', dismiss: 'onboardingDismiss', close: 'onbo
 const DRAFT = '把那个接口加上限流'
 const REFINED = '为登录接口增加按 IP 的限流，每分钟 60 次。'
 const META = { mode: 'standard', model: 'p/m', ratio: 1.4, ratioLabel: '1.4x', elapsedMs: 2100, anchors: { total: 0, kept: 0, reinjected: 0 }, note: '', contextUsed: 'none' }
-const IMPROVE_URL = '/dsh-smarter-prompt/api/improve'
+const IMPROVE_URL = '/dsh-easy-prompt/api/improve'
 const ORIGIN = { x: 200, y: 300 }
 const MOUSE_CLICK = 1
 const KEYBOARD_CLICK = 0
@@ -339,9 +339,9 @@ async function mountStar(env, sessionId = 's1') {
   const live = { draft: DRAFT }
   const actions = { setDraft: (text) => { live.draft = text } }
   live.renderer = await create(entry.component, seatProps(env, entry, sessionId, live, actions))
-  live.root = () => byClass(live.renderer.root, 'dsmp-root')[0]
-  live.star = () => byClass(live.renderer.root, 'dsmp-btn')[0]
-  live.icon = () => byClass(live.star(), 'dsmp-icon')[0]
+  live.root = () => byClass(live.renderer.root, 'dsep-root')[0]
+  live.star = () => byClass(live.renderer.root, 'dsep-btn')[0]
+  live.icon = () => byClass(live.star(), 'dsep-icon')[0]
   live.unmount = () => act(() => { live.renderer.unmount() })
   return live
 }
@@ -353,7 +353,7 @@ async function mountOverlays(env, sessionId = 's1') {
   for (const entry of env.registered.filter((r) => r.options.name === SLOT.overlay)) {
     renderers.push(await create(entry.component, seatProps(env, entry, sessionId, live, { setDraft() {} })))
   }
-  return { renderers, dialogs: () => renderers.flatMap((r) => byClass(r.root, 'dsmp-onboard')) }
+  return { renderers, dialogs: () => renderers.flatMap((r) => byClass(r.root, 'dsep-onboard')) }
 }
 
 /** Mount the plugin settings section with a reactive settings hook, as the host does. */
@@ -361,9 +361,9 @@ async function mountSection(env) {
   const entry = env.registered.find((r) => r.options.name === SLOT.settings)
   assert.ok(entry !== undefined, 'the settings section is registered while configForms serves the entry')
   const face = entry.options.inject()
-  const store = face.hooks.smarterPromptSettings
-  const useSmartPromptSettings = (selector) => selector(React.useSyncExternalStore(store.subscribe, store.getSnapshot))
-  const props = { ...face, view: 'page', t: env.t, useSmartPromptSettings }
+  const store = face.hooks.settingsState
+  const useSettingsState = (selector) => selector(React.useSyncExternalStore(store.subscribe, store.getSnapshot))
+  const props = { ...face, view: 'page', t: env.t, useSettingsState }
   delete props.hooks
   const renderer = await create(entry.component, props)
   const control = (value) => renderer.root.findAll((n) => n.type === env.primitives.SegmentedControl && n.props.options.some((o) => o.value === value))[0]
@@ -379,7 +379,7 @@ function pointer(x, y, { button = 0, pointerId = 1 } = {}) {
 
 function handler(live, name) {
   const fn = live.root().props[name]
-  assert.equal(typeof fn, 'function', '.dsmp-root carries ' + name)
+  assert.equal(typeof fn, 'function', '.dsep-root carries ' + name)
   return fn
 }
 
@@ -427,7 +427,7 @@ function stubFetch({ hold = false } = {}) {
 function assertShows(live, mode, message) {
   assert.ok(live.star() !== undefined, message + ': the star is rendered')
   assert.equal(live.star().props['data-mode'], mode, message + ': button data-mode')
-  assert.ok(live.icon() !== undefined, message + ': the star has its dsmp-icon svg')
+  assert.ok(live.icon() !== undefined, message + ': the star has its dsep-icon svg')
   assert.equal(live.icon().type, 'svg', message + ': the icon is an svg')
   assert.equal(live.icon().props['data-mode'], mode, message + ': svg data-mode')
 }
@@ -1119,7 +1119,7 @@ test('MS-49c [State saved] a profile with onboardingSeen: true never renders the
 
 test('MS-49d [State migration] a browser that recorded it in localStorage before keeps it closed and copies the record to the profile', T, async () => {
   const storage = memoryStorage()
-  storage.setItem('dsh-smarter-prompt.onboarding-shown', '1')
+  storage.setItem('dsh-easy-prompt.onboarding-shown', '1')
   const form = fakeForm()
   const env = await boot({ form, storage })
   await mountStar(env)

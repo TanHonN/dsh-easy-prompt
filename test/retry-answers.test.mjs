@@ -387,8 +387,8 @@ async function bootClient() {
     get() { return undefined },
   }
   await TestRenderer.act(async () => { module.apply(ctx) })
-  const button = registered.find((r) => r.options.id === 'dsh-smarter-prompt-button').component
-  const bar = registered.find((r) => r.options.id === 'dsh-smarter-prompt-bar').component
+  const button = registered.find((r) => r.options.id === 'dsh-easy-prompt-button').component
+  const bar = registered.find((r) => r.options.id === 'dsh-easy-prompt-bar').component
   return { button, bar, clock, dicts }
 }
 
@@ -412,9 +412,9 @@ async function mountComposer(env) {
   live.button = await mountEl(env.button, props())
   live.bar = await mountEl(env.bar, { sessionId: 's1' })
   live.rerender = async () => { await TestRenderer.act(async () => { live.button.update(React.createElement(env.button, props())) }) }
-  live.bubble = () => live.bar.root.findAll((n) => n.props.className === 'dsmp-bar')
-  live.retry = () => live.bar.root.findAll((n) => n.props.className === 'dsmp-bar-retry' && typeof n.type === 'string')
-  live.clickImprove = async () => { await TestRenderer.act(async () => { await live.button.root.findAllByProps({ className: 'dsmp-btn' })[0].props.onClick() }) }
+  live.bubble = () => live.bar.root.findAll((n) => n.props.className === 'dsep-bar')
+  live.retry = () => live.bar.root.findAll((n) => n.props.className === 'dsep-bar-retry' && typeof n.type === 'string')
+  live.clickImprove = async () => { await TestRenderer.act(async () => { await live.button.root.findAllByProps({ className: 'dsep-btn' })[0].props.onClick() }) }
   live.flush = async () => { await TestRenderer.act(async () => { for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r)) }) }
   return live
 }
@@ -449,7 +449,7 @@ test('RB-01 [EP error/done] a failed request shows an error bubble with a Retry 
     assert.equal(bubble[0].props['data-kind'], 'error')
     assert.match(JSON.stringify(live.bar.toJSON()), /gateway exploded/, 'the error text is shown')
     const retry = live.retry()
-    assert.equal(retry.length, 1, 'exactly one .dsmp-bar-retry')
+    assert.equal(retry.length, 1, 'exactly one .dsep-bar-retry')
     assert.match(JSON.stringify(live.bar.toJSON()), /"retry"/, 'labelled via the "retry" locale key (t echoes keys)')
     const en = Object.values(env.dicts)[0]?.en
     assert.equal(en?.retry, 'Retry')
@@ -482,7 +482,7 @@ test('RB-03 [State error->busy->pending->done] Retry re-sends the original draft
     await TestRenderer.act(async () => { live.retry()[0].props.onClick(clickEvent()) })
     await live.flush()
     assert.equal(net.sent.length, 2, 'Retry issues a second request')
-    assert.equal(net.sent[1].url, '/dsh-smarter-prompt/api/improve')
+    assert.equal(net.sent[1].url, '/dsh-easy-prompt/api/improve')
     assert.equal(net.sent[1].method, 'POST')
     assert.equal(net.sent[1].body.text, ORIGINAL, 'the draft as it was when the failed request started')
     assert.equal(net.sent[1].body.sessionId, 's1')
@@ -497,7 +497,7 @@ test('RB-03 [State error->busy->pending->done] Retry re-sends the original draft
     assert.equal(live.draft, ORIGINAL + ' 另外加日志', 'Retry preserves the edited draft')
     assert.deepEqual(live.written, [], 'no automatic write on conflict')
     assert.equal(live.bubble()[0].props['data-kind'], 'pending')
-    const apply = live.button.root.findByProps({ className: 'dsmp-apply' })
+    const apply = live.button.root.findByProps({ className: 'dsep-apply' })
     await TestRenderer.act(async () => { apply.props.onClick(clickEvent()) })
     assert.deepEqual(live.written, [REWRITTEN], 'setDraft receives the rewrite only after Apply')
     const bubble = live.bubble()

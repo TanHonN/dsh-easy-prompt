@@ -1,16 +1,16 @@
 /**
- * The focused composer's star shortcut. Its default is the left + right Shift chord, which
- * observes Shift events without consuming them. A recorded combination replaces that chord.
+ * Keyboard bindings for the focused composer. The legacy left + right Shift chord observes
+ * the two physical Shift keys without consuming their events.
  *
  * The editor carries `data-composer-input` and
  * the star is mounted inside that editor's `data-composer-card`; comparing the two cards keeps
  * a resident or hidden composer from refining another session's draft.
  *
- * @module dsh-smarter-prompt/client/shortcut
+ * @module dsh-easy-prompt/client/shortcut
  */
 
 import React from 'react'
-import { DEFAULT_REFINE_SHORTCUT } from '../settings-fields.js'
+import { BOTH_SHIFT_SHORTCUT } from '../settings-fields.js'
 
 /** `KeyboardEvent.code` of the two physical Shift keys. */
 const LEFT_SHIFT = 'ShiftLeft'
@@ -64,16 +64,16 @@ export function refineShortcutFromKey(event: KeyboardEvent): string | undefined 
     .filter(Boolean).join('+')
 }
 
-/** Install at most one binding for an enabled star. */
-export function useRefineShortcut(run: () => void, shortcut: string, enabled: boolean, star: React.RefObject<Element>): void {
+/** Install a binding for one visible, enabled composer action. */
+export function useComposerShortcut(run: () => void, shortcut: string, enabled: boolean, rootRef: React.RefObject<Element>): void {
   const latest = React.useRef(run)
   React.useEffect(() => { latest.current = run }, [run])
 
   React.useEffect(() => {
     if (!enabled || shortcut === '' || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
-    if (shortcut === DEFAULT_REFINE_SHORTCUT) return listenForBothShifts(star, () => latest.current())
+    if (shortcut === BOTH_SHIFT_SHORTCUT) return listenForBothShifts(rootRef, () => latest.current())
     const onKeyDown = (event: KeyboardEvent): void => {
-      const root = star.current
+      const root = rootRef.current
       if (event.defaultPrevented || root === null || root.isConnected === false || refineShortcutFromKey(event) !== shortcut) return
       const target = asElement(event.target)
       if (target === null || target.closest('[inert]') !== null) return
@@ -85,7 +85,7 @@ export function useRefineShortcut(run: () => void, shortcut: string, enabled: bo
     }
     window.addEventListener('keydown', onKeyDown)
     return () => { window.removeEventListener('keydown', onKeyDown) }
-  }, [shortcut, enabled, star])
+  }, [shortcut, enabled, rootRef])
 }
 
 /**

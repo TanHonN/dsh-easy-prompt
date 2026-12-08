@@ -3,8 +3,8 @@
 //
 // Requirements under test (user decisions):
 //  - Empty composer: the mode glyph wears the four Stardea rays; with the panel open the glyph fades
-//    and the rays close into an X. A draft shows the star exactly as before. Disabled until the
-//    agent has replied, and while it replies.
+//    and the rays close into an X. A draft shows the ordinary refine action. Before a finished
+//    reply, the empty star explains why it has no suggestions yet.
 //  - Star click (panel closed): open; fetch only when nothing was made ("get" — the host returns the
 //    made ones without a model call). Star click with the panel open: close it (suggestions kept).
 //  - Only the panel's Stardea button asks for more ("more"), appended as a new row.
@@ -67,7 +67,7 @@ async function boot(form) {
   }
   await act(async () => { module.apply(ctx) })
   const byId = (id) => registered.find((r) => r.options.id === id).component
-  return { button: byId('dsh-smarter-prompt-button'), popover: byId('dsh-smarter-prompt-suggest') }
+  return { button: byId('dsh-easy-prompt-button'), popover: byId('dsh-easy-prompt-suggest') }
 }
 
 /** A composer whose draft and agent activity the test changes. */
@@ -121,14 +121,14 @@ async function mountBoth(env, c) {
     button.update(React.createElement(env.button, c.props()))
     popover.update(React.createElement(env.popover, { sessionId: c.props().sessionId, t: (k) => k }))
   })
-  const root = () => button.root.findAllByProps({ className: 'dsmp-root' })[0]
-  const star = () => button.root.findAllByProps({ className: 'dsmp-btn' })[0]
+  const root = () => button.root.findAllByProps({ className: 'dsep-root' })[0]
+  const star = () => button.root.findAllByProps({ className: 'dsep-btn' })[0]
   const click = () => act(async () => { star().props.onClick({ detail: 0 }) })
-  const items = () => popover.root.findAll((n) => n.type === 'button' && n.props.className === 'dsmp-suggest-item')
-  const more = () => popover.root.findAll((n) => n.type === 'button' && n.props.className === 'dsmp-stardea dsmp-suggest-more')[0]
+  const items = () => popover.root.findAll((n) => n.type === 'button' && n.props.className === 'dsep-suggest-item')
+  const more = () => popover.root.findAll((n) => n.type === 'button' && n.props.className === 'dsep-stardea dsep-suggest-more')[0]
   const clickMore = () => act(async () => { more().props.onClick() })
   const placeholders = () => popover.root.findAll((n) => n.props['data-loading'] === 'true')
-  const open = () => popover.root.findAllByProps({ className: 'dsmp-suggest' }).length === 1
+  const open = () => popover.root.findAllByProps({ className: 'dsep-suggest' }).length === 1
   return { button, popover, rerender, root, star, click, items, placeholders, open, more, clickMore }
 }
 
@@ -139,8 +139,8 @@ test('NC-1 the star: rays on an empty composer, an X while the panel is open, un
     const c = composer('nc1')
     const ui = await mountBoth(env, c)
     const glyphs = () => ui.star().children.map((n) => n.props.className)
-    assert.deepEqual(glyphs(), ['dsmp-icon', 'dsmp-rays'], 'the mode glyph with the ray layer')
-    assert.equal(ui.button.root.findAll((n) => n.props.className === 'dsmp-ray').length, 4, 'four rays, one per corner')
+    assert.deepEqual(glyphs(), ['dsep-icon', 'dsep-rays'], 'the mode glyph with the ray layer')
+    assert.equal(ui.button.root.findAll((n) => n.props.className === 'dsep-ray').length, 4, 'four rays, one per corner')
     assert.equal(ui.root().props['data-suggest'], 'ready', 'rays shown')
     assert.equal(ui.star().props['aria-label'], 'suggestAria')
     await ui.click()
@@ -161,22 +161,41 @@ test('NC-1 the star: rays on an empty composer, an X while the panel is open, un
   } finally { host.restore() }
 })
 
-test('NC-2 disabled before the first reply and while the agent replies', async () => {
+test('NC-2 an empty star explains why suggestions are unavailable without requesting them', async () => {
   const env = await boot()
-  const blank = await mountBoth(env, composer('nc2a', { running: false, blank: true }))
-  assert.equal(blank.star().props.disabled, true)
-  assert.equal(blank.star().props.title, 'suggestWaitTitle')
-  assert.equal(blank.root().props['data-suggest'], undefined, 'no rays on a disabled star (user decision)')
-  const running = await mountBoth(env, composer('nc2b', { running: true, blank: false }))
-  assert.equal(running.star().props.disabled, true)
-  assert.equal(running.root().props['data-suggest'], undefined, 'no rays while the agent replies')
-  // Just sent: the composer is empty and the message accepted, but `running` has not arrived yet.
-  const sending = await mountBoth(env, composer('nc2c', { running: false, blank: false, pendingSubmissions: [{ placement: 'transcript' }] }))
-  assert.equal(sending.star().props.disabled, true, 'inactive straight after a send, before the turn starts')
-  assert.equal(sending.root().props['data-suggest'], undefined, 'no rays flash between send and reply')
-  // A message queued behind a finished reply does not hold the star back.
-  const queued = await mountBoth(env, composer('nc2d', { running: false, blank: false, pendingSubmissions: [{ placement: 'queued' }] }))
-  assert.equal(queued.star().props.disabled, false)
+  const net = stubFetch([{ ok: true, key: 'k1', suggestions: A }])
+  try {
+    const sessions = [
+      { running: false, blank: true },
+      { running: true, blank: false },
+      { running: false, blank: false, pendingSubmissions: [{ placement: 'transcript' }] },
+    ]
+    for (const [index, session] of sessions.entries()) {
+      const c = composer(`nc2-${index}`, session)
+      const ui = await mountBoth(env, c)
+      assert.equal(ui.star().props.disabled, false)
+      assert.equal(ui.star().props.title, 'suggestWaitTitle')
+      assert.equal(ui.root().props['data-suggest'], undefined, 'no rays before a reply is ready')
+      assert.equal(ui.button.root.findByProps({ className: 'dsep-send' }).props.disabled, true)
+      await ui.click()
+      assert.equal(ui.open(), true)
+      assert.equal(ui.popover.root.findByProps({ className: 'dsep-suggest-note' }).children[0], 'suggestWaitTitle')
+      assert.equal(ui.items().length, 0)
+      assert.equal(ui.more(), undefined)
+      await ui.click()
+      assert.equal(ui.open(), false)
+      await ui.click()
+      c.state.session = { running: false, blank: false }
+      await ui.rerender()
+      assert.equal(ui.open(), false, 'dismisses the explanation once the answer is ready')
+    }
+    assert.equal(net.calls.length, 0)
+    const queued = await mountBoth(env, composer('nc2-queued', { running: false, blank: false, pendingSubmissions: [{ placement: 'queued' }] }))
+    await queued.click()
+    await flush()
+    assert.equal(net.calls.length, 1, 'a queued message does not block suggestions from a finished reply')
+    assert.deepEqual(queued.items().map((item) => item.children[0]), A)
+  } finally { net.restore() }
 })
 
 test('NC-3 star opens and fetches; the panel Stardea button appends a row; a pick fills the composer and closes it', async () => {
@@ -232,7 +251,7 @@ test('NC-4 the star closes an open panel without asking for more; the next click
     await flush()
 
     // The close button on the panel does the same as the star.
-    await act(async () => { ui.popover.root.findAllByProps({ className: 'dsmp-onboard-close' })[0].props.onClick() })
+    await act(async () => { ui.popover.root.findAllByProps({ className: 'dsep-onboard-close' })[0].props.onClick() })
     assert.equal(ui.open(), false)
     await ui.click()
     host.calls[2].reply({ ok: true, key: 'k1', suggestions: A })
@@ -307,7 +326,7 @@ test('NC-7 auto-suggest on: shown on their own for an empty composer, not after 
     await flush()
     assert.equal(host.calls.length, 1)
     assert.ok(ui.open(), 'opened without a click')
-    await act(async () => { ui.popover.root.findAllByProps({ className: 'dsmp-onboard-close' })[0].props.onClick() })
+    await act(async () => { ui.popover.root.findAllByProps({ className: 'dsep-onboard-close' })[0].props.onClick() })
     c.state.session = { running: true, blank: false }
     await ui.rerender()
     c.state.session = { running: false, blank: false }
@@ -345,7 +364,7 @@ test('NC-9 a failure shows its note and keeps earlier suggestions', async () => 
 test('NC-10 the panel is part of the composer flow: it takes layout space instead of floating over the messages', async () => {
   const fs = await import('node:fs')
   const css = fs.readFileSync(new URL('../src/client/styles.ts', import.meta.url), 'utf8')
-  const rule = css.slice(css.indexOf("'.dsmp-suggest{"), css.indexOf("'.dsmp-suggest *{"))
+  const rule = css.slice(css.indexOf("'.dsep-suggest{"), css.indexOf("'.dsep-suggest *{"))
   assert.match(rule, /position:relative/, 'in flow, so the composer grows and the transcript is pushed up')
   assert.doesNotMatch(rule, /position:absolute|position:fixed/, 'never floats over the messages')
   assert.doesNotMatch(rule, /box-shadow/, 'no floating shadow: it reads as part of the composer')

@@ -1,6 +1,6 @@
 /** Wire paths shared by the Host and the browser, without runtime-specific dependencies. */
-export declare const PLUGIN_ID = "dsh-smarter-prompt";
-export declare const API_PREFIX = "/dsh-smarter-prompt/api";
+export declare const PLUGIN_ID = "dsh-easy-prompt";
+export declare const API_PREFIX = "/dsh-easy-prompt/api";
 export declare const POST: Readonly<{
     improve: "improve";
     stardea: "stardea";

@@ -5,7 +5,7 @@
  * schema and resolver (config.ts) and the browser settings section (client/settings.ts),
  * which validates before Save and must agree with what the schema accepts.
  *
- * @module dsh-smarter-prompt/settings-fields
+ * @module dsh-easy-prompt/settings-fields
  */
 /**
  * Settings-page mode choices, in display order. `detailed` is `standard` with a different
@@ -63,11 +63,20 @@ export declare const DEFAULT_AUTO_SUGGEST = false;
 /** Keep sidebar rewrite indicators visible unless explicitly turned off. */
 export declare const DEFAULT_SHOW_SIDEBAR_REFINE_STATUS = true;
 export declare const SHOW_SIDEBAR_REFINE_STATUS_FIELD = "showSidebarRefineStatus";
-/** The fixed chord from v1.4.1 becomes the initial binding. */
-export declare const DEFAULT_REFINE_SHORTCUT = "ShiftLeft+ShiftRight";
+/** Recognize the old physical chord when it is explicitly saved. */
+export declare const BOTH_SHIFT_SHORTCUT = "ShiftLeft+ShiftRight";
+export declare const DEFAULT_REFINE_AND_SEND = true;
+export declare const SHORTCUT_DEFAULTS: {
+    readonly refineShortcut: "Ctrl+P";
+    readonly refineAndSendShortcut: "Ctrl+Shift+P";
+    readonly revertShortcut: "";
+    readonly retryShortcut: "";
+    readonly iterateShortcut: "";
+};
+export type ShortcutField = keyof typeof SHORTCUT_DEFAULTS;
 /** Empty disables the binding; letter or digit combos require Ctrl, Alt or Meta. */
 export declare const REFINE_SHORTCUT_PATTERN: RegExp;
-export declare function refineShortcutOf(value: unknown): string;
+export declare function shortcutOf(field: ShortcutField, value: unknown): string;
 /**
  * Whether a value is one of a closed set of choices.
  *

@@ -39,22 +39,22 @@ export function SlideBar(props: { view: SlideBarView; t: TFn }): React.ReactElem
   if (createPortal === null || typeof document === 'undefined' || document.body === null || document.body === undefined) return null
   const index = MODE_ORDER.indexOf(view.selected)
   return createPortal(React.createElement('div', {
-    className: 'dsmp-slide',
+    className: 'dsep-slide',
     role: 'listbox',
     'aria-label': t('settingsMode'),
     style: { left: view.left, bottom: view.bottom, transformOrigin: String(view.originX) + 'px 100%' },
   },
-  React.createElement('span', { className: 'dsmp-slide-thumb', 'aria-hidden': 'true', style: { transform: 'translateX(' + String(index * SLIDE.segmentPx) + 'px)' } }),
+  React.createElement('span', { className: 'dsep-slide-thumb', 'aria-hidden': 'true', style: { transform: 'translateX(' + String(index * SLIDE.segmentPx) + 'px)' } }),
   ...MODE_ORDER.map((mode) => React.createElement('span', {
     key: mode,
-    className: 'dsmp-slide-seg',
+    className: 'dsep-slide-seg',
     role: 'option',
     'data-mode': mode,
     'data-selected': mode === view.selected ? 'true' : 'false',
     'aria-selected': mode === view.selected,
   },
-  ModeIcon('dsmp-slide-icon', mode),
-  React.createElement('span', { className: 'dsmp-slide-label' }, t(SLIDE_LABEL[mode])),
+  ModeIcon('dsep-slide-icon', mode),
+  React.createElement('span', { className: 'dsep-slide-label' }, t(SLIDE_LABEL[mode])),
   )),
   ), document.body)
 }
@@ -71,20 +71,20 @@ export function OnboardingWindow(props: { t: TFn }): React.ReactElement | null {
   const { mode } = useModeState()
   const titleId = React.useId()
   if (!open) return null
-  return React.createElement('div', { className: 'dsmp-onboard', role: 'dialog', 'aria-labelledby': titleId, onClick: keepInOverlay },
-    React.createElement('div', { className: 'dsmp-onboard-head' },
-      React.createElement('p', { id: titleId, className: 'dsmp-onboard-title' }, t('onboardingTitle')),
-      React.createElement('button', { type: 'button', className: 'dsmp-onboard-close', 'aria-label': t('onboardingClose'), title: t('onboardingClose'), onMouseDown: keepComposerFocus, onClick: dismissOnboarding },
-        StrokeIcon('dsmp-onboard-close-icon', 'close'))),
-    React.createElement('p', { className: 'dsmp-onboard-text' }, t('onboardingDrag')),
-    React.createElement('ul', { className: 'dsmp-onboard-modes' },
-      ...MODE_ORDER.map((value) => React.createElement('li', { key: value, className: 'dsmp-onboard-mode', 'data-mode': value, 'data-active': value === mode ? 'true' : 'false' },
-        ModeIcon('dsmp-onboard-icon', value),
-        React.createElement('span', { className: 'dsmp-onboard-desc' },
+  return React.createElement('div', { className: 'dsep-onboard', role: 'dialog', 'aria-labelledby': titleId, onClick: keepInOverlay },
+    React.createElement('div', { className: 'dsep-onboard-head' },
+      React.createElement('p', { id: titleId, className: 'dsep-onboard-title' }, t('onboardingTitle')),
+      React.createElement('button', { type: 'button', className: 'dsep-onboard-close', 'aria-label': t('onboardingClose'), title: t('onboardingClose'), onMouseDown: keepComposerFocus, onClick: dismissOnboarding },
+        StrokeIcon('dsep-onboard-close-icon', 'close'))),
+    React.createElement('p', { className: 'dsep-onboard-text' }, t('onboardingDrag')),
+    React.createElement('ul', { className: 'dsep-onboard-modes' },
+      ...MODE_ORDER.map((value) => React.createElement('li', { key: value, className: 'dsep-onboard-mode', 'data-mode': value, 'data-active': value === mode ? 'true' : 'false' },
+        ModeIcon('dsep-onboard-icon', value),
+        React.createElement('span', { className: 'dsep-onboard-desc' },
           t(MODE_COPY[value].hint),
-          value === DEFAULT_MODE ? React.createElement('span', { className: 'dsmp-onboard-tag' }, t('onboardingDefault')) : null)))),
-    React.createElement('p', { className: 'dsmp-onboard-text dsmp-onboard-note' }, t('onboardingSettings')),
-    React.createElement('div', { className: 'dsmp-onboard-foot' },
-      React.createElement('button', { type: 'button', className: 'dsmp-onboard-ok', onMouseDown: keepComposerFocus, onClick: dismissOnboarding }, t('onboardingDismiss'))),
+          value === DEFAULT_MODE ? React.createElement('span', { className: 'dsep-onboard-tag' }, t('onboardingDefault')) : null)))),
+    React.createElement('p', { className: 'dsep-onboard-text dsep-onboard-note' }, t('onboardingSettings')),
+    React.createElement('div', { className: 'dsep-onboard-foot' },
+      React.createElement('button', { type: 'button', className: 'dsep-onboard-ok', onMouseDown: keepComposerFocus, onClick: dismissOnboarding }, t('onboardingDismiss'))),
   )
 }

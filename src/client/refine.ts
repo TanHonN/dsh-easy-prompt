@@ -4,17 +4,17 @@
  * The composer button, the status bubble and the panel all drive refines through these
  * functions, so each step has one implementation.
  *
- * @module dsh-smarter-prompt/client/refine
+ * @module dsh-easy-prompt/client/refine
  */
 
 import { splitCommand } from '../command.js'
 import type { TFn } from './locales.js'
 import { ENDPOINT, isAbort, postJson, type AnswerBody, type ApiResponse, type Endpoint } from './api.js'
 import { isOneOf, MODE_VALUES, type Mode } from '../settings-fields.js'
-import { clear, closeAsk, notify, recordRefineSuccess, storeFor, type AskNotice, type AskQuestion, type AskRun, type DraftBaseline, type Idea, type InputActionsFace } from './store.js'
+import { clear, closeAsk, notify, recordRefineSuccess, storeFor, type AskNotice, type AskQuestion, type AskRun, type DraftBaseline, type Idea, type InputActionsFace, type SendIntent } from './store.js'
 
 /** `kind` of the pending interaction the follow-up panel is published as. */
-export const FOLLOW_UP_KIND = 'dsh-smarter-prompt-follow-up'
+export const FOLLOW_UP_KIND = 'dsh-easy-prompt-follow-up'
 
 /** The pending interaction that puts the follow-up panel into a session's composer seat. */
 export interface FollowUpInteraction {
@@ -77,6 +77,7 @@ function fail(sessionId: string, message: string): void {
   closeAsk(sessionId)
   const latest = storeFor(sessionId)
   latest.phase = 'error'
+  latest.sendIntent = null
   latest.error = message
   latest.controller = null
   notify(sessionId)
@@ -142,7 +143,7 @@ function openAsk(sessionId: string, reply: { runId: string; questions: { id: str
     // The panel cannot be handed to another UI, so a host teardown that takes it away cancels the refine.
     run.unpublish = publish({ kind: FOLLOW_UP_KIND, key: run.runId, sessionId }, () => (storeFor(sessionId).ask === run ? cancelAsk(sessionId, t) : Promise.resolve()))
   } catch (error) {
-    console.error('[dsh-smarter-prompt] follow-up panel could not be shown', error)
+    console.error('[dsh-easy-prompt] follow-up panel could not be shown', error)
     void cancelAsk(sessionId, t)
     return
   }
@@ -194,21 +195,25 @@ export function draftMatches(baseline: DraftBaseline | null, text: string, revis
 }
 
 /** Apply through the committed composer only. A click explicitly permits replacing an edited draft. */
-export function applyRefine(sessionId: string, text: string, revision: number | undefined, actions: InputActionsFace, explicit = false): void {
+export function applyRefine(sessionId: string, text: string, revision: number | undefined, actions: InputActionsFace, explicit = false): boolean {
   const state = storeFor(sessionId)
-  if (state.phase !== 'pending' || state.actions !== actions) return
+  if (state.phase !== 'pending' || state.actions !== actions) return false
   const liveRevision = actions.captureInsertion?.().draftRev
-  if (revision !== undefined && liveRevision !== undefined && revision !== liveRevision) return
+  if (revision !== undefined && liveRevision !== undefined && revision !== liveRevision) return false
   const unchanged = draftMatches(state.baseline, text, revision, state.attachmentIds, actions)
-  if (!unchanged && !explicit) return
+  if (!unchanged && !explicit) return false
   state.phase = 'done'
   state.baseline = null
+  state.sendIntent = null
   actions.setDraft(state.enhanced)
   notify(sessionId)
+  return true
 }
 
 /** How a refine relates to the ones before it. */
 export interface RefineOptions {
+  /** A one-shot send authorization from the plane, never inherited by Retry or Iterate. */
+  sendIntent?: SendIntent
   /** The mode to ask for; omitted or null leaves it to the settings page. */
   mode?: Mode | null
   /**
@@ -242,6 +247,7 @@ export function runImprove(sessionId: string, text: string, baseline: DraftBasel
   current.error = null
   current.backup = text
   current.baseline = baseline
+  current.sendIntent = options.sendIntent ?? null
   current.mode = mode
   if (options.keepTrail !== true) current.trail = []
   current.meta = null
@@ -263,6 +269,7 @@ export function runImprove(sessionId: string, text: string, baseline: DraftBasel
       if (current.controller === controller) fail(sessionId, controller.signal.aborted ? t('err_ABORTED') : t('err_ATTACHMENTS'))
       return
     }
+    if (current.controller !== controller || controller.signal.aborted) return
     // Without a mode the host reads it from the plugin settings page.
     await send(sessionId, controller, ENDPOINT.improve, {
       sessionId,
@@ -376,7 +383,10 @@ export function revertRefine(sessionId: string, actions: InputActionsFace | null
 export function cancelRefine(sessionId: string, t: TFn): void {
   const current = storeFor(sessionId)
   if (current.ask !== null) void cancelAsk(sessionId, t)
-  else if (current.controller !== null) current.controller.abort()
+  else if (current.controller !== null) {
+    current.controller.abort()
+    fail(sessionId, t('err_ABORTED'))
+  }
 }
 
 /** Every question's answer: its ticked idea texts (in list order) and own words; blank questions are left out. */

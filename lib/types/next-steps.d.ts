@@ -9,7 +9,7 @@
  * them, and a new agent reply starts afresh. {@link NextStepBook} keeps them per session, so the
  * automatic run after an agent reply and the user's click share one result.
  *
- * @module dsh-smarter-prompt/next-steps
+ * @module dsh-easy-prompt/next-steps
  */
 import type { ResolvedConfig } from './config.js';
 import { type LlmFace, type Route } from './llm-call.js';

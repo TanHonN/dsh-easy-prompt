@@ -2,7 +2,7 @@
  * Output normalization: turn whatever the model returned into the exact text that
  * belongs back in the composer.
  *
- * @module dsh-smarter-prompt/normalize
+ * @module dsh-easy-prompt/normalize
  */
 
 /** Openers a rewrite must never carry, checked case-insensitively against the first line. */

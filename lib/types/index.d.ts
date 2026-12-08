@@ -15,7 +15,7 @@ export interface HostContext {
     };
 }
 /** Cordis plugin name. */
-export declare const name = "dsh-smarter-prompt";
+export declare const name = "dsh-easy-prompt";
 /** Required services: the model registry and the HTTP carrier. */
 export declare const inject: string[];
 export { Config } from './config.js';

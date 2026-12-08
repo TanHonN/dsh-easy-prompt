@@ -61,7 +61,7 @@ jobs:
           pnpm exec tsc --noEmit --strict --skipLibCheck --module NodeNext --target ES2023 test/types/client-export.mts
           node --check lib/client.js
           node -e "import('./lib/index.js').then((m) => {
-            if (m.name !== 'dsh-smarter-prompt') throw new Error('unexpected plugin name: ' + m.name)
+            if (m.name !== 'dsh-easy-prompt') throw new Error('unexpected plugin name: ' + m.name)
             if (typeof m.apply !== 'function') throw new Error('missing apply()')
             if (!Array.isArray(m.inject)) throw new Error('missing inject declaration')
             console.log('host half loads: name=' + m.name + ' inject=' + JSON.stringify(m.inject))

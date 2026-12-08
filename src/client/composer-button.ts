@@ -6,11 +6,11 @@ import { useModeSlide, useModeState } from './mode.js'
 import { SlideBar } from './mode-views.js'
 import { claimOnboarding, dismissOnboarding } from './onboarding.js'
 import { applyRefine, cancelRefine, draftBaseline, draftMatches, failedIterate, iterateRefine, retryRefine, revertRefine, runImprove } from './refine.js'
-import { useRefineShortcut } from './shortcut.js'
-import { clear, storeFor, type AttachmentSerializer, type InputActionsFace } from './store.js'
-import { autoSuggest, clickSuggest, closeOnEdit, doubtSuggestions, retireSuggestions } from './suggest.js'
+import { useComposerShortcut } from './shortcut.js'
+import { clear, isVisibleRefineSession, refineNavigationRevision, storeFor, type AttachmentSerializer, type DraftBaseline, type InputActionsFace } from './store.js'
+import { autoSuggest, clickSuggest, closeOnEdit, dismissSuggest, doubtSuggestions, retireSuggestions } from './suggest.js'
 import { SUGGEST_RAYS } from './styles.js'
-import { capsuleButton, keepComposerFocus, ModeIcon } from './ui-controls.js'
+import { capsuleButton, keepComposerFocus, ModeIcon, SendIcon } from './ui-controls.js'
 import { useSessionState } from './use-session-state.js'
 
 /** Props the conversation renderer injects into a session-scoped slot entry. */
@@ -64,13 +64,25 @@ function readAttachmentIds(props: SeatProps): readonly string[] {
  */
 function SuggestRays(): React.ReactElement {
   const { centre, tips, strokeWidth } = SUGGEST_RAYS
-  return React.createElement('svg', { className: 'dsmp-rays', viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' },
+  return React.createElement('svg', { className: 'dsep-rays', viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' },
     ...tips.map(([x, y], index) => React.createElement('path', {
       key: index,
-      className: 'dsmp-ray',
+      className: 'dsep-ray',
       d: 'M' + String(centre) + ' ' + String(centre) + 'L' + String(x) + ' ' + String(y),
       fill: 'none', stroke: 'currentColor', strokeWidth: String(strokeWidth), strokeLinecap: 'round',
     })))
+}
+
+/** Native submit can run a leading slash command. Quoted and reference content may have editor semantics that a plain-text rewrite cannot preserve. */
+function isPlainMessage(text: string): boolean {
+  const trimmed = text.trimStart()
+  return trimmed !== '' && !trimmed.startsWith('/') && !/^[ \t]*>/mu.test(text)
+}
+
+/** A result that was written and still needs confirmation from the mounted input snapshot. */
+interface WrittenResult {
+  draft: DraftBaseline
+  navigationRevision: number
 }
 
 /** What the session's agent is doing, as far as next-step suggestions care. */
@@ -111,14 +123,14 @@ function readActivity(props: SeatProps): AgentActivity {
 }
 
 /**
- * Composer button: one click replaces the draft in place; a second click while
- * busy cancels. Disabled on a slash command with no body. While the composer
+ * Composer actions: the star rewrites, the plane rewrites and submits an ordinary message,
+ * and either cancels while busy. While the composer
  * still holds the refined text it renders as the Revert | Retry capsule instead.
  *
  * On an empty composer a click opens the next-step suggestions instead (suggest.ts), and a click
  * while they are open closes them. The mode glyph then wears the Stardea rays, and while the
- * suggestions are open it fades out and the rays close into an X (user decision). Disabled on an
- * empty composer until the agent has finished a reply.
+ * suggestions are open it fades out and the rays close into an X (user decision). If the agent
+ * has not finished a reply, the star opens an explanation instead of asking for suggestions.
  */
 export function ImproveButton(props: SeatProps): React.ReactElement | null {
   const t = props.t
@@ -131,6 +143,10 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
   const rawRevision = props.useInput?.((input) => (input as { draftRev?: unknown } | null)?.draftRev)
   const revision = typeof rawRevision === 'number' ? rawRevision : undefined
   const inputPhase = props.useInput?.((input) => (input as { phase?: unknown } | null)?.phase) ?? props.input?.phase
+  const hasNoReferences = props.useInput?.((input) => {
+    const occurrences = (input as { occurrences?: unknown } | null)?.occurrences
+    return Array.isArray(occurrences) && occurrences.length === 0
+  }) === true
   const frozen = inputPhase === 'adjudicating' || inputPhase === 'submitting' || inputPhase === 'sending'
   // A leading slash token belongs to the harness; only the text after it is ours.
   // A command with no body therefore has nothing to enhance — but a command WITH a
@@ -163,16 +179,67 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     }
   }, [state, actions, attachmentIds, props.serializeAttachments])
 
-  React.useLayoutEffect(() => {
-    if (pending && !conflict && !frozen && sessionId !== undefined && actions !== null) {
-      applyRefine(sessionId, draft, revision, actions)
+  const written = React.useRef<WrittenResult | null>(null)
+  const canSend = modeState.refineAndSend && inputPhase === 'plain' && hasNoReferences && isPlainMessage(draft)
+    && revision !== undefined && typeof actions?.captureInsertion === 'function' && typeof actions.submit === 'function'
+  React.useLayoutEffect(() => () => {
+    written.current = null
+    // The follow-up panel temporarily replaces the input for this same run.
+    if (state?.sendIntent != null && state.baseline?.owner?.deref() === actions
+      && (state.ask === null || sessionId === undefined || !isVisibleRefineSession(sessionId))) {
+      state.sendIntent.eligible = false
     }
-  }, [pending, conflict, frozen, sessionId, actions, draft, revision, attachmentIds])
+  }, [state, actions, sessionId])
+
+  React.useLayoutEffect(() => {
+    if (state === null || sessionId === undefined || actions === null) return
+    const navigationRevision = refineNavigationRevision(sessionId)
+    const applied = written.current
+    written.current = null
+    if (applied !== null && applied.navigationRevision === navigationRevision && canSend
+      && state.phase === 'done' && state.actions === actions && applied.draft.owner?.deref() === actions
+      && draftMatches(applied.draft, draft, revision, attachmentIds, actions)
+      && actions.captureInsertion?.().draftRev === revision) {
+      // Consume authorization before calling DSH. It owns admission, queueing and failure UI.
+      actions.submit?.()
+    }
+
+    const intent = state.sendIntent
+    if (intent !== null && (intent.navigationRevision !== navigationRevision || !canSend
+      || state.baseline?.owner?.deref() !== actions || !draftMatches(state.baseline, draft, revision, attachmentIds, actions))) {
+      intent.eligible = false
+    }
+    if (!pending || conflict || frozen) return
+    const enhanced = state.enhanced
+    const shouldSend = intent?.eligible === true && isPlainMessage(enhanced)
+    if (applyRefine(sessionId, draft, revision, actions) && shouldSend && navigationRevision !== undefined) {
+      const writtenRevision = actions.captureInsertion?.().draftRev
+      if (writtenRevision !== undefined) {
+        written.current = { draft: draftBaseline(enhanced, writtenRevision, attachmentIds, actions), navigationRevision }
+      }
+    }
+  }, [state, sessionId, actions, pending, conflict, frozen, draft, revision, attachmentIds, canSend])
 
   // The star's click and configured shortcut share this action and its disabled check.
   // On an empty composer the star asks for next-step suggestions, which need a finished reply.
   const noReplyYet = activity.blank || activity.running
-  const isDisabled = pending || (!busy && (suggestMode ? actions === null || noReplyYet : blocked || actions === null))
+  const isDisabled = pending || (!busy && (actions === null || (!suggestMode && blocked)))
+
+  const sendDisabled = !modeState.refineAndSend || (!busy && (pending || !canSend))
+  const onSend = (): void => {
+    if (sendDisabled || sessionId === undefined || state === null) return
+    if (state.phase === 'busy') {
+      cancelRefine(sessionId, t)
+      return
+    }
+    if (busy || actions?.captureInsertion?.().draftRev !== revision) return
+    const navigationRevision = refineNavigationRevision(sessionId)
+    if (navigationRevision === undefined) return
+    dismissOnboarding()
+    runImprove(sessionId, draft, draftBaseline(draft, revision, attachmentIds, actions), t, {
+      sendIntent: { navigationRevision, eligible: true },
+    })
+  }
 
   const onClick = React.useCallback((event?: React.MouseEvent) => {
     // The click that ends a slide on the star only picked the mode.
@@ -184,12 +251,13 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
       cancelRefine(sessionId, t)
       return
     }
+    if (busy) return
     if (draft.trim() === '') {
-      clickSuggest(sessionId, t)
+      clickSuggest(sessionId, t, noReplyYet)
       return
     }
     runImprove(sessionId, draft, draftBaseline(draft, revision, attachmentIds, actions), t)
-  }, [sessionId, actions, draft, revision, attachmentIds, t, slide.endsSlide, isDisabled])
+  }, [sessionId, actions, draft, revision, attachmentIds, t, slide.endsSlide, isDisabled, busy, noReplyYet])
 
   // The suggestions belong to an empty composer: typing (or sending) closes them. Rechecked when the
   // popover opens too: a reply that lands after the user started typing must not leave it open.
@@ -199,6 +267,12 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
   // Back from another session: replies there went unseen, so the made suggestions wait for the host
   // to confirm them. Declared before the auto-suggest effect so it runs first on mount.
   React.useEffect(() => { if (sessionId !== undefined) doubtSuggestions(sessionId) }, [sessionId])
+
+  // The explanation is no longer relevant once the reply is ready. Close it before the
+  // auto-suggest effect, so the ordinary setting still controls automatic generation.
+  React.useEffect(() => {
+    if (sessionId !== undefined && !noReplyYet && storeFor(sessionId).suggest.waitingForReply) dismissSuggest(sessionId)
+  }, [sessionId, noReplyYet])
 
   // Auto-suggest: whenever the session shows (it returns) and whenever the agent finishes a reply,
   // fetch that reply's suggestions; the host made them already, or makes them once.
@@ -215,7 +289,7 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
   const action = busy
     ? t('buttonTitleBusy')
     : suggestMode
-      ? noReplyYet ? t('suggestWaitTitle') : suggestOpen ? t('suggestCloseTitle') : t('suggestTitle')
+      ? suggestOpen ? t('suggestCloseTitle') : noReplyYet ? t('suggestWaitTitle') : t('suggestTitle')
       : commandOnly ? t('commandOnlyTitle') : split.command !== '' ? t('buttonTitleCommand') : t('buttonTitle')
   const title = modeState.switchable ? action + '\n' + t('starDragHint') : action
 
@@ -230,10 +304,6 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
   // slide works.
   const starSwitchable = modeState.switchable && !refined && !pending
   React.useEffect(() => { if (starSwitchable) claimOnboarding() }, [starSwitchable])
-
-  // The shortcut follows the star, so the Revert | Retry | Iterate capsule has no shortcut.
-  const rootRef = React.useRef<HTMLDivElement | null>(null)
-  useRefineShortcut(onClick, modeState.refineShortcut, !refined && !isDisabled, rootRef)
 
   // Revert steps back one version: the refined prompt an Iterate built on, else the draft.
   const onRevert = React.useCallback(() => {
@@ -254,13 +324,25 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     iterateRefine(sessionId, draftBaseline(draft, revision, attachmentIds, actions), t)
   }, [sessionId, actions, draft, revision, attachmentIds, t])
 
+  // Shortcuts only follow the visible controls. For duplicate bindings entered outside the
+  // settings panel, use the first matching action in the displayed order.
+  const rootRef = React.useRef<HTMLDivElement | null>(null)
+  const { refineShortcut, refineAndSendShortcut, revertShortcut, retryShortcut, iterateShortcut } = modeState
+  useComposerShortcut(onClick, refineShortcut, !refined && !isDisabled, rootRef)
+  useComposerShortcut(onSend, refineAndSendShortcut, !refined && !sendDisabled && refineAndSendShortcut !== refineShortcut, rootRef)
+  const resultActionsVisible = refined && !conflict
+  useComposerShortcut(onRevert, revertShortcut, resultActionsVisible, rootRef)
+  useComposerShortcut(onRetry, retryShortcut, resultActionsVisible && retryShortcut !== revertShortcut, rootRef)
+  useComposerShortcut(onIterate, iterateShortcut,
+    resultActionsVisible && iterateShortcut !== revertShortcut && iterateShortcut !== retryShortcut, rootRef)
+
   if (conflict && sessionId !== undefined) {
-    return React.createElement('div', { className: 'dsmp-root', role: 'group', 'aria-label': t('pendingResult') },
-      capsuleButton('dsmp-apply', 'apply', t('applyResultHint'), t('applyResult'), () => {
+    return React.createElement('div', { className: 'dsep-root', role: 'group', 'aria-label': t('pendingResult') },
+      capsuleButton('dsep-apply', 'apply', t('applyResultHint'), t('applyResult'), () => {
         if (actions !== null && !frozen) applyRefine(sessionId, draft, revision, actions, true)
       }, actions === null || frozen),
-      React.createElement('span', { className: 'dsmp-divider', 'aria-hidden': 'true' }),
-      capsuleButton('dsmp-revert', 'close', t('discardResultHint'), t('discardResult'), () => {
+      React.createElement('span', { className: 'dsep-divider', 'aria-hidden': 'true' }),
+      capsuleButton('dsep-revert', 'close', t('discardResultHint'), t('discardResult'), () => {
         if (storeFor(sessionId).phase === 'pending') clear(sessionId)
       }),
     )
@@ -269,12 +351,12 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
   if (refined) {
     // After a refine the button itself becomes the Revert | Retry | Iterate capsule: the same
     // plate, three segments split by hairline dividers (user decision: a third segment, not a menu).
-    return React.createElement('div', { className: 'dsmp-root', 'data-refined': 'true', role: 'group' },
-      capsuleButton('dsmp-revert', 'revert', t('revertTitle'), t('revert'), onRevert),
-      React.createElement('span', { className: 'dsmp-divider', 'aria-hidden': 'true' }),
-      capsuleButton('dsmp-retry', 'retry', t('retryTitle'), t('retry'), onRetry),
-      React.createElement('span', { className: 'dsmp-divider', 'aria-hidden': 'true' }),
-      capsuleButton('dsmp-iterate', 'iterate', t('iterateTitle'), t('iterate'), onIterate),
+    return React.createElement('div', { ref: rootRef, className: 'dsep-root', 'data-refined': 'true', role: 'group' },
+      capsuleButton('dsep-revert', 'revert', t('revertTitle'), t('revert'), onRevert),
+      React.createElement('span', { className: 'dsep-divider', 'aria-hidden': 'true' }),
+      capsuleButton('dsep-retry', 'retry', t('retryTitle'), t('retry'), onRetry),
+      React.createElement('span', { className: 'dsep-divider', 'aria-hidden': 'true' }),
+      capsuleButton('dsep-iterate', 'iterate', t('iterateTitle'), t('iterate'), onIterate),
     )
   }
 
@@ -283,31 +365,45 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
   // capsule around the button, which then keeps the pointer for the rest of the slide.
   return React.createElement('div', {
     ref: rootRef,
-    className: 'dsmp-root',
+    className: 'dsep-root',
     'data-busy': busy ? 'true' : 'false',
     'data-mode': modeState.mode,
-    // Absent with a draft, and while disabled (no reply yet, agent replying): a disabled star stays
-    // plain and low-key, the rays appearing only once a click would work (user decision).
-    'data-suggest': suggestMode && !isDisabled ? (suggestOpen ? 'open' : 'ready') : undefined,
+    'data-split': modeState.refineAndSend ? 'true' : undefined,
+    'data-send-busy': busy && state?.sendIntent?.eligible === true ? 'true' : undefined,
+    // The waiting explanation uses the same close glyph as the suggestions.
+    'data-suggest': suggestMode && !isDisabled ? (suggestOpen ? 'open' : noReplyYet ? undefined : 'ready') : undefined,
     // A draft the star can act on: its rim turns blue, so it reads as active in its other role
     // (refine rather than next-step suggestions; user decision). Not while it is disabled.
     'data-armed': !suggestMode && !isDisabled ? 'true' : undefined,
     ...slide.handlers,
+    onPointerDown: (event: React.PointerEvent<HTMLElement>): void => {
+      const target = event.target as Element | undefined
+      if (!busy && !target?.closest?.('.dsep-send')) slide.handlers.onPointerDown(event)
+    },
   },
   React.createElement('button', {
     type: 'button',
-    className: 'dsmp-btn',
+    className: 'dsep-btn',
     onMouseDown: keepComposerFocus,
     disabled: isDisabled,
-    'aria-label': suggestMode ? t('suggestAria') : t('buttonAria'),
+    'aria-label': busy ? t('buttonTitleBusy') : suggestMode ? t('suggestAria') : t('buttonAria'),
     'aria-expanded': suggestMode ? suggestOpen : undefined,
     'data-mode': modeState.mode,
     title,
     onClick,
   },
-  ModeIcon('dsmp-icon', modeState.mode),
+  ModeIcon('dsep-icon', modeState.mode),
   SuggestRays(),
   ),
+  modeState.refineAndSend ? React.createElement('button', {
+    type: 'button',
+    className: 'dsep-send',
+    onMouseDown: keepComposerFocus,
+    disabled: sendDisabled,
+    'aria-label': t(busy ? 'buttonTitleBusy' : 'buttonSend'),
+    title: t('buttonSend'),
+    onClick: onSend,
+  }, SendIcon()) : null,
   slide.bar !== null ? SlideBar({ view: slide.bar, t }) : null,
   )
 }

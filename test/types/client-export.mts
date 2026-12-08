@@ -1,5 +1,5 @@
 // Compile as a package consumer, not via a relative import of the source.
-import { apply, inject } from 'dsh-smarter-prompt/client'
+import { apply, inject } from 'dsh-easy-prompt/client'
 
 const services: string[] = inject
 apply({ slots: { inject() {}, register() {} }, effect() {} })

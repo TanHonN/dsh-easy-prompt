@@ -3,7 +3,7 @@
  * They live in the same client module instance and address this store by session id,
  * independently of the selected session.
  *
- * @module dsh-smarter-prompt/client/store
+ * @module dsh-easy-prompt/client/store
  */
 
 import type { ReasoningReport } from '../llm-call.js'
@@ -13,6 +13,7 @@ import { DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, type Mode } from '../settings-field
 export interface InputActionsFace {
   setDraft(text: string): void
   captureInsertion?(): { draftRev: number }
+  submit?(): void
 }
 
 /** Comparison point for a rewrite. Revisions belong only to the shell that issued them. */
@@ -115,6 +116,8 @@ export interface SuggestState {
   current: boolean
   /** Whether the popover shows. */
   open: boolean
+  /** The panel was opened before the agent had a finished reply to suggest from. */
+  waitingForReply: boolean
   /** The point whose popover the user closed: automatic runs do not reopen it. */
   dismissedKey: string
   /** The request in flight; aborting it stops waiting (the host keeps what it generates). */
@@ -139,6 +142,12 @@ export interface RefineVersion {
   mode: Mode | null
 }
 
+/** The plane authorized one send for this run, subject to the original draft and navigation. */
+export interface SendIntent {
+  readonly navigationRevision: number
+  eligible: boolean
+}
+
 /** Per-session state. */
 export interface SessionState {
   phase: 'idle' | 'busy' | 'pending' | 'done' | 'error'
@@ -146,6 +155,7 @@ export interface SessionState {
   unreadRefine: boolean
   /** Draft that may be replaced automatically, independent of the text sent to the model. */
   baseline: DraftBaseline | null
+  sendIntent: SendIntent | null
   /** The text this refine started from: the draft, or the refined version an Iterate built on. */
   backup: string
   /**
@@ -189,11 +199,20 @@ const states = new Map<string, SessionState>()
 const listeners = new Map<string, Set<() => void>>()
 // Undefined means host navigation is unavailable; null means no conversation is visible.
 let visibleRefineSession: string | null | undefined
+let navigationRevision = 0
+
+/** Changes even when the user leaves and returns before a rewrite settles. */
+export function refineNavigationRevision(sessionId: string): number | undefined {
+  return visibleRefineSession === undefined || visibleRefineSession === sessionId ? navigationRevision : undefined
+}
+
+/** Only known visibility can safely carry a send through an unmounted input slot. */
+export function isVisibleRefineSession(sessionId: string): boolean { return visibleRefineSession === sessionId }
 let sidebarRefineStatusEnabled: boolean = DEFAULT_SHOW_SIDEBAR_REFINE_STATUS
 
 function fresh(): SessionState {
-  return { phase: 'idle', unreadRefine: false, baseline: null, backup: '', mode: null, trail: [], enhanced: '', meta: null, error: null, controller: null, actions: null, attachmentIds: [], serialize: null, doneBubbleOwner: null, ask: null,
-    suggest: { suggestions: [], key: '', current: false, open: false, dismissedKey: '', controller: null, generating: false, error: null } }
+  return { phase: 'idle', unreadRefine: false, baseline: null, sendIntent: null, backup: '', mode: null, trail: [], enhanced: '', meta: null, error: null, controller: null, actions: null, attachmentIds: [], serialize: null, doneBubbleOwner: null, ask: null,
+    suggest: { suggestions: [], key: '', current: false, open: false, waitingForReply: false, dismissedKey: '', controller: null, generating: false, error: null } }
 }
 
 /** State for one session, created on first use. */
@@ -222,6 +241,7 @@ export function setSidebarRefineStatusEnabled(enabled: boolean): void {
 
 /** A visible session has been visited, regardless of how the host navigated to it. */
 export function setVisibleRefineSession(sessionId: string | null | undefined): void {
+  if (visibleRefineSession !== sessionId) navigationRevision += 1
   visibleRefineSession = sessionId
   if (typeof sessionId !== 'string') return
   const state = states.get(sessionId)
@@ -285,6 +305,7 @@ export function clear(sessionId: string, phase: 'idle' | 'error' = 'idle', error
   state.error = error
   state.backup = ''
   state.baseline = null
+  state.sendIntent = null
   state.mode = null
   state.trail = []
   state.enhanced = ''

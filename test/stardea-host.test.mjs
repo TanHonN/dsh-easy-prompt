@@ -39,7 +39,7 @@ import { AnswerMemory } from '../lib/answer-memory.js'
 import { apply } from '../lib/index.js'
 
 const CFG = resolveConfig({})
-const API = '/dsh-smarter-prompt/api'
+const API = '/dsh-easy-prompt/api'
 /**
  * The mode these cases run in. They exercise one panel holding every question (ids q1, q2),
  * one rewrite with the answers and Skip keeping the first rewrite: light keeps that single
@@ -674,7 +674,7 @@ test('ST-23 [EP desk] the desk is taken for the request session and shown the pa
   assert.ok(desk.log.sessions.every((s) => s === 's1'), JSON.stringify(desk.log.sessions))
   assert.equal(desk.log.asked.length, 1, 'asked once')
   assert.deepEqual(desk.log.asked[0].map(({ id, question }) => ({ id, question })), [{ id: 'q1', question: Q1 }, { id: 'q2', question: Q2 }])
-  for (const q of desk.log.asked[0]) assert.equal(typeof q.header, 'string', 'every question has a header: ' + JSON.stringify(q))
+  for (const q of desk.log.asked[0]) assert.equal(q.header, 'Easy Prompt', 'every question carries the current plugin title')
 })
 
 test('ST-24 [State full] selected ideas then own words are folded in; unselected ideas and skipped questions are not; one repair follows', T, async () => {

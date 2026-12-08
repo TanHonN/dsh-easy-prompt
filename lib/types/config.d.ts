@@ -1,7 +1,7 @@
 /**
  * Plugin configuration: schema, defaults, and defensive resolution.
  *
- * @module dsh-smarter-prompt/config
+ * @module dsh-easy-prompt/config
  */
 import z from '@deepseek-ai/schemastery';
 import { DEFAULT_LOOKUP_ROUNDS, DEFAULT_MAX_QUESTIONS, MAX_LOOKUP_ROUNDS, MODE_VALUES, MODEL_SOURCE_VALUES, type ConversationEffort, type Mode, type ModelSource } from './settings-fields.js';
@@ -83,7 +83,12 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     stardeaWebSearch: z<boolean, boolean, "volatile-defined">;
     autoSuggest: z<boolean, boolean, "volatile-defined">;
     showSidebarRefineStatus: z<boolean, boolean, "volatile-defined">;
+    refineAndSend: z<boolean, boolean, "volatile-defined">;
     refineShortcut: z<string, string, "volatile-defined">;
+    refineAndSendShortcut: z<string, string, "volatile-defined">;
+    revertShortcut: z<string, string, "volatile-defined">;
+    retryShortcut: z<string, string, "volatile-defined">;
+    iterateShortcut: z<string, string, "volatile-defined">;
     onboardingSeen: z<boolean, boolean, "volatile-defined">;
     reasoningEffort: z<string, string, "defined">;
     logFailures: z<boolean, boolean, "defined">;
@@ -113,7 +118,12 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     stardeaWebSearch: z<boolean, boolean, "volatile-defined">;
     autoSuggest: z<boolean, boolean, "volatile-defined">;
     showSidebarRefineStatus: z<boolean, boolean, "volatile-defined">;
+    refineAndSend: z<boolean, boolean, "volatile-defined">;
     refineShortcut: z<string, string, "volatile-defined">;
+    refineAndSendShortcut: z<string, string, "volatile-defined">;
+    revertShortcut: z<string, string, "volatile-defined">;
+    retryShortcut: z<string, string, "volatile-defined">;
+    iterateShortcut: z<string, string, "volatile-defined">;
     onboardingSeen: z<boolean, boolean, "volatile-defined">;
     reasoningEffort: z<string, string, "defined">;
     logFailures: z<boolean, boolean, "defined">;

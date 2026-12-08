@@ -106,12 +106,26 @@ test('dedicated "model default" effort sends no effort at all', async () => {
   assert.equal('reasoningEffort' in llm.calls[0], false)
 })
 
-test('the plugin shortcut config defaults to both Shifts and accepts a replacement or an explicit disable', () => {
-  assert.equal(Config({}).refineShortcut.get(), 'ShiftLeft+ShiftRight')
+test('the shortcut config defaults to Ctrl+P and Ctrl+Shift+P and accepts saved overrides', () => {
+  assert.equal(Config({}).refineAndSend.get(), true)
+  assert.equal(Config({}).refineShortcut.get(), 'Ctrl+P')
+  assert.equal(Config({}).refineAndSendShortcut.get(), 'Ctrl+Shift+P')
+  const saved = Config({ refineShortcut: 'ShiftLeft+ShiftRight', refineAndSendShortcut: '' })
+  assert.equal(saved.refineShortcut.get(), 'ShiftLeft+ShiftRight')
+  assert.equal(saved.refineAndSendShortcut.get(), '')
+  const parked = Config({ refineAndSend: false, refineAndSendShortcut: 'Meta+Shift+7' })
+  assert.equal(parked.refineAndSend.get(), false)
+  assert.equal(parked.refineAndSendShortcut.get(), 'Meta+Shift+7')
   assert.equal(Config({ refineShortcut: '' }).refineShortcut.get(), '')
   assert.equal(Config({ refineShortcut: 'Ctrl+Alt+J' }).refineShortcut.get(), 'Ctrl+Alt+J')
   assert.equal(Config({ refineShortcut: 'Meta+Shift+7' }).refineShortcut.get(), 'Meta+Shift+7')
+  for (const field of ['revertShortcut', 'retryShortcut', 'iterateShortcut']) {
+    assert.equal(Config({})[field].get(), '', field + ' is unbound unless configured')
+    assert.equal(Config({ [field]: 'Ctrl+J' })[field].get(), 'Ctrl+J')
+    assert.throws(() => Config({ [field]: 'Shift+J' }), 'invalid combination for ' + field)
+  }
   for (const value of ['J', 'Shift+J', 'Ctrl+Tab', 'Ctrl+Ctrl+J']) {
     assert.throws(() => Config({ refineShortcut: value }), value)
+    assert.throws(() => Config({ refineAndSendShortcut: value }), value)
   }
 })

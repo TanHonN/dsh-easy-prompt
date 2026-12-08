@@ -39,7 +39,7 @@ export const inject = ['llm', 'webServer']
 export { Config } from './config.js'
 
 /** Prefix of every host log line. */
-const LOG_PREFIX = '[dsh-smarter-prompt] '
+const LOG_PREFIX = '[dsh-easy-prompt] '
 
 /** The slice of `ctx.attachments` (`@deepseek-ai/dsh-attachment`) this plugin uses. */
 interface AttachmentStoreFace {
@@ -77,7 +77,7 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   const answers = new AnswerMemory()
   // Refinements whose follow-up questions are open in a composer panel.
   const desk = new FollowUpDesk()
-  ctx.effect(() => () => { desk.dispose() }, 'dsh-smarter-prompt: follow-up questions')
+  ctx.effect(() => () => { desk.dispose() }, 'dsh-easy-prompt: follow-up questions')
 
   // The draft's attachments. Images go through the host's prompt admission, the same
   // validation and content-addressed storage a sent prompt uses (sending the draft later
@@ -106,7 +106,7 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
 
   // Next-step suggestions per session; one generation per point of a conversation.
   const nextSteps = new NextStepBook()
-  ctx.effect(() => () => { nextSteps.dispose() }, 'dsh-smarter-prompt: next-step suggestions')
+  ctx.effect(() => () => { nextSteps.dispose() }, 'dsh-easy-prompt: next-step suggestions')
 
   /**
    * Next-step suggestions for one session. `more` asks for new ones; otherwise the ones made for
@@ -172,7 +172,7 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     maxImageBytes: () => (service('attachments') as AttachmentStoreFace | undefined)?.imageLimits?.maxMessageImageBytes,
     startRefine, desk, suggest,
     warn: (message) => { if (config.logFailures) log?.warn?.(LOG_PREFIX + message) },
-  })), 'dsh-smarter-prompt: improve api')
+  })), 'dsh-easy-prompt: improve api')
 
   /**
    * Start one refinement from an `/improve` body. A request that says its client can show

@@ -34,12 +34,23 @@ export function StrokeIcon(className: string, kind: keyof typeof STROKE_ICON_PAT
   )
 }
 
+/** Lucide Send 0.511.0 (ISC, see LICENSE). The plane never animates. */
+export function SendIcon(): React.ReactElement {
+  return React.createElement('svg', {
+    className: 'dsep-send-icon', viewBox: '0 0 24 24', width: '13', height: '13',
+    'aria-hidden': 'true', focusable: 'false', fill: 'none', stroke: 'currentColor',
+    strokeWidth: '2.35', strokeLinecap: 'round', strokeLinejoin: 'round',
+  },
+  React.createElement('path', { d: 'M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z' }),
+  React.createElement('path', { d: 'm21.854 2.147-10.94 10.939' }))
+}
+
 /**
  * One labelled capsule button (Revert, Retry, Iterate, or the failure bubble's Retry). Every one
  * keeps the composer's focus on press.
  */
 export function capsuleButton(className: string, icon: keyof typeof STROKE_ICON_PATH, title: string, label: string, onClick: (event: React.MouseEvent) => void, disabled?: boolean): React.ReactElement {
-  return React.createElement('button', { type: 'button', className, title, disabled, onMouseDown: keepComposerFocus, onClick }, StrokeIcon('dsmp-capsule-icon', icon), label)
+  return React.createElement('button', { type: 'button', className, title, disabled, onMouseDown: keepComposerFocus, onClick }, StrokeIcon('dsep-capsule-icon', icon), label)
 }
 
 /** Four-point sparkle outline on a 16x16 grid, centred on (8, 8); the Stardea glyph reuses it. */
@@ -60,15 +71,15 @@ const STARDEA_STAR_TRANSFORM = 'translate(8 8) scale(.68) translate(-8 -8)'
 export function StardeaGlyph(pops: number): React.ReactElement {
   return React.createElement('svg', {
     key: pops,
-    className: 'dsmp-stardea-glyph',
+    className: 'dsep-stardea-glyph',
     viewBox: '0 0 16 16',
     'data-pop': pops > 0 ? 'true' : 'false',
     'aria-hidden': 'true',
     focusable: 'false',
   },
-  React.createElement('g', { className: 'dsmp-stardea-star' },
+  React.createElement('g', { className: 'dsep-stardea-star' },
     React.createElement('path', { d: SPARKLE_PATH, transform: STARDEA_STAR_TRANSFORM, fill: 'currentColor' })),
-  React.createElement('path', { className: 'dsmp-stardea-rays', d: STARDEA_RAYS_PATH, fill: 'none', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round' }),
+  React.createElement('path', { className: 'dsep-stardea-rays', d: STARDEA_RAYS_PATH, fill: 'none', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round' }),
   )
 }
 
@@ -105,10 +116,10 @@ const MODE_GLYPH: Readonly<Record<Mode, readonly GlyphPath[]>> = {
     { d: 'M8.5 9.6V2.5H1.5v12h7v-1.6M3.5 5.5h3M3.5 8h3M3.5 10.5h2.2', paint: 'stroke' },
     // The handwriting stroke the pen is drawing; it ends at the pen's point. While a rewrite runs
     // it is written out again and again (styles.ts).
-    { d: 'M3.5 12.6c.8-.7 1.5.6 2.3 0s1.2-.4 1.9-.4', paint: 'stroke', className: 'dsmp-glyph-ink', pathLength: '1' },
+    { d: 'M3.5 12.6c.8-.7 1.5.6 2.3 0s1.2-.4 1.9-.4', paint: 'stroke', className: 'dsep-glyph-ink', pathLength: '1' },
     // The sparkle, narrowed and lengthened, tilted 40 degrees so its lower point lands at (8, 12).
     // While a rewrite runs it travels along the handwriting stroke (styles.ts).
-    { d: SPARKLE_PATH, paint: 'fill', transform: 'translate(11.41 7.94) rotate(40) scale(.42 .78) translate(-8 -8)', groupClassName: 'dsmp-glyph-pen' },
+    { d: SPARKLE_PATH, paint: 'fill', transform: 'translate(11.41 7.94) rotate(40) scale(.42 .78) translate(-8 -8)', groupClassName: 'dsep-glyph-pen' },
   ],
   light: [{ d: 'M9.6 1.2L3.2 9.2h4.1l-1 5.6 6.5-8.1H8.6l1-5.5z', paint: 'fill' }],
 }

@@ -6,7 +6,7 @@
  * this module parses it and keeps every idea proposed so far, so a later request for the
  * same question returns only ideas that are new. Kept pure: parsing and bookkeeping only.
  *
- * @module dsh-smarter-prompt/stardea
+ * @module dsh-easy-prompt/stardea
  */
 
 /** Where an idea came from, as the model declared it. */

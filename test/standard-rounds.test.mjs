@@ -327,7 +327,7 @@ function renumberIds(trace) {
     if (Array.isArray(value)) return value.map(walk)
     if (value === null || typeof value !== 'object') return value
     return Object.fromEntries(Object.entries(value).map(([key, v]) => {
-      if (key !== 'id' || typeof v !== 'string' || !/^dsh-smart(?:er)?-prompt-\d+$/.test(v)) return [key, walk(v)]
+      if (key !== 'id' || typeof v !== 'string' || !/^dsh-(?:smart(?:er)?|easy)-prompt-\d+$/.test(v)) return [key, walk(v)]
       if (!seen.has(v)) seen.set(v, 'msg-' + String(seen.size + 1))
       return [key, seen.get(v)]
     }))
@@ -349,7 +349,10 @@ async function play(build, mode, scenario) {
     const out = await run({ llm, ask, controller, answers: memory, mode, improve: build.improveDraft, config, ...attempt.over })
     const outcome = settled(out)
     if (build === BEFORE && outcome.ok) outcome.meta.reasoning = { requested: 'follow' }
-    attempts.push({ calls: llm.calls, cards: ask === null ? null : ask.asked, outcome })
+    const cards = ask === null ? null : ask.asked.map(card => card.map(question => (
+      build === BEFORE && question.header === 'Smart prompt' ? { ...question, header: 'Easy Prompt' } : question
+    )))
+    attempts.push({ calls: llm.calls, cards, outcome })
   }
   return renumberIds({ attempts, ideas })
 }

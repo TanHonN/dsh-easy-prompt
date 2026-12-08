@@ -171,8 +171,8 @@ async function mount(Component, props, options) {
 
 async function mountSection(entry, options) {
   const face = entry.options.inject()
-  const store = face.hooks.smarterPromptSettings
-  const props = { ...face, view: 'page', t: (k) => k, useSmartPromptSettings: (sel) => sel(store.getSnapshot()) }
+  const store = face.hooks.settingsState
+  const props = { ...face, view: 'page', t: (k) => k, useSettingsState: (sel) => sel(store.getSnapshot()) }
   delete props.hooks
   const renderer = await mount(entry.component, props, options)
   const rerender = async () => { await TestRenderer.act(async () => { renderer.update(React.createElement(entry.component, props)) }) }
@@ -253,7 +253,7 @@ test('LS-18 [EP en/zh] both locales carry the lookup-round and attachment copy',
   const module = await loadClient()
   const { ctx, locales } = fakeCtx()
   await TestRenderer.act(async () => { module.apply(ctx) })
-  const dict = locales['dsh-smarter-prompt']
+  const dict = locales['dsh-easy-prompt']
   assert.ok(dict !== undefined, 'the plugin registers its locale namespace')
   for (const lang of ['en', 'zh']) {
     for (const key of ['settingsLookupRounds', 'settingsLookupRoundsHint', 'err_ATTACHMENTS']) {
@@ -291,8 +291,8 @@ async function bootButton(services = {}, dict = {}) {
   const module = await loadClient()
   const { ctx, registered } = fakeCtx(services, dict)
   await TestRenderer.act(async () => { module.apply(ctx) })
-  const entry = registered.find((r) => r.options.id === 'dsh-smarter-prompt-button')
-  const bar = registered.find((r) => r.options.id === 'dsh-smarter-prompt-bar').component
+  const entry = registered.find((r) => r.options.id === 'dsh-easy-prompt-button')
+  const bar = registered.find((r) => r.options.id === 'dsh-easy-prompt-bar').component
   return { entry, button: entry.component, bar }
 }
 
@@ -326,7 +326,7 @@ async function mountComposer(env, { attachmentIds = ['a1', 'a2'], idsAbsent = fa
   live.bar = await mount(env.bar, { sessionId: 's1', t: (k) => k })
   live.rerender = async () => { await TestRenderer.act(async () => { live.button.update(React.createElement(env.button, props())) }) }
   live.find = (className) => live.button.root.findAllByProps({ className })
-  live.click = async () => { await TestRenderer.act(async () => { await live.find('dsmp-btn')[0].props.onClick() }); await flush() }
+  live.click = async () => { await TestRenderer.act(async () => { await live.find('dsep-btn')[0].props.onClick() }); await flush() }
   live.barText = () => JSON.stringify(live.bar.toJSON())
   return live
 }
@@ -360,7 +360,7 @@ test('LS-22 [EP some attachments] a click with attachment ids posts the serializ
     const live = await mountComposer(env)
     await live.click()
     assert.equal(net.sent.length, 1)
-    assert.equal(net.sent[0].url, '/dsh-smarter-prompt/api/improve')
+    assert.equal(net.sent[0].url, '/dsh-easy-prompt/api/improve')
     assert.deepEqual(net.sent[0].body, { sessionId: 's1', text: ORIGINAL, attachments: SERIALIZED })
     assert.deepEqual(conversation.asked, [['a1', 'a2']])
     assert.deepEqual(live.written, [REWRITTEN])
@@ -414,7 +414,7 @@ test('LS-26 [EP serializer rejects] a still-uploading attachment makes no reques
     assert.equal(net.sent.length, 0, 'no fetch is made')
     assert.deepEqual(live.written, [], 'the draft is untouched')
     assert.ok(live.barText().includes(EN_NOT_READY), live.barText())
-    const bubble = live.bar.root.findAll((n) => n.props.className === 'dsmp-bar')
+    const bubble = live.bar.root.findAll((n) => n.props.className === 'dsep-bar')
     assert.equal(bubble[0]?.props['data-kind'], 'error')
   } finally { net.restore() }
 })
@@ -427,8 +427,8 @@ test('LS-27 [State done->retry] Retry on the Revert|Retry capsule re-sends the a
     const live = await mountComposer(env)
     await live.click()
     await live.rerender()
-    assert.equal(live.find('dsmp-retry').length, 1, 'the capsule shows Retry')
-    await TestRenderer.act(async () => { live.find('dsmp-retry')[0].props.onClick({ preventDefault() {}, stopPropagation() {} }) })
+    assert.equal(live.find('dsep-retry').length, 1, 'the capsule shows Retry')
+    await TestRenderer.act(async () => { live.find('dsep-retry')[0].props.onClick({ preventDefault() {}, stopPropagation() {} }) })
     await flush()
     assert.equal(net.sent.length, 2)
     assert.equal(net.sent[1].body.text, ORIGINAL)
@@ -443,7 +443,7 @@ test('LS-28 [State error->retry] Retry in the error bubble re-sends the attachme
   try {
     const live = await mountComposer(env)
     await live.click()
-    const retry = live.bar.root.findAll((n) => n.props.className === 'dsmp-bar-retry' && typeof n.type === 'string')
+    const retry = live.bar.root.findAll((n) => n.props.className === 'dsep-bar-retry' && typeof n.type === 'string')
     assert.equal(retry.length, 1, 'the error bubble offers Retry')
     await TestRenderer.act(async () => { retry[0].props.onClick({ preventDefault() {}, stopPropagation() {} }) })
     await flush()
@@ -486,24 +486,25 @@ test('LS shortcut recorder saves valid keys and clear, supports cancellation, an
   const options = { createNodeMock: (element) => element.props.onKeyDown === undefined ? null : { focus: () => { recordFocuses += 1 } } }
   const h = await mountSection(await bootWithSettings({}, (fields) => saved.push(fields)), options)
   const act = TestRenderer.act
-  const record = () => h.renderer.root.find((node) => node.type === 'button' && typeof node.props.onKeyDown === 'function')
-  const status = () => h.renderer.root.findByProps({ role: 'status' }).children
+  const refine = () => h.renderer.root.findByProps({ role: 'group', 'aria-label': 'settingsShortcutRefine' })
+  const record = () => refine().find((node) => node.type === 'button' && typeof node.props.onKeyDown === 'function')
+  const status = () => refine().findByProps({ role: 'status' }).children
   const key = (code, modifiers = {}) => {
     const nativeEvent = { code, key: code, ...modifiers }
     return act(async () => record().props.onKeyDown({ ...nativeEvent, nativeEvent, preventDefault() {}, stopPropagation() {} }))
   }
-  assert.equal(h.store.getSnapshot().refineShortcut, 'ShiftLeft+ShiftRight')
-  assert.ok(h.renderer.root.findAllByType('span').some((node) => node.children.includes('settingsShortcutBothShift')))
+  assert.equal(h.store.getSnapshot().refineShortcut, 'Ctrl+P')
+  assert.ok(h.renderer.root.findAllByType('span').some((node) => node.children.includes('Ctrl+P')))
   await act(async () => record().props.onClick())
   assert.deepEqual(status(), ['settingsShortcutWaiting'])
   await key('KeyK', { shiftKey: true })
   assert.deepEqual(status(), ['settingsShortcutInvalid'])
-  assert.equal(h.store.getSnapshot().refineShortcut, 'ShiftLeft+ShiftRight')
+  assert.equal(h.store.getSnapshot().refineShortcut, 'Ctrl+P')
   await key('Escape')
-  assert.equal(record().props['aria-label'], 'settingsShortcut · settingsShortcutRecord')
+  assert.equal(record().props['aria-label'], 'settingsShortcutRefine · settingsShortcutRecord')
   await act(async () => record().props.onClick())
   await key('KeyK', { ctrlKey: true, isComposing: true })
-  assert.equal(h.store.getSnapshot().refineShortcut, 'ShiftLeft+ShiftRight')
+  assert.equal(h.store.getSnapshot().refineShortcut, 'Ctrl+P')
   await key('KeyK', { ctrlKey: true })
   await h.rerender()
   assert.equal(h.store.getSnapshot().refineShortcut, 'Ctrl+K')
@@ -513,8 +514,8 @@ test('LS shortcut recorder saves valid keys and clear, supports cancellation, an
   assert.deepEqual(saved, [{ refineShortcut: 'Ctrl+K' }])
   await act(async () => h.face.discard())
   await h.rerender()
-  assert.equal(h.store.getSnapshot().refineShortcut, 'ShiftLeft+ShiftRight', 'discard restores the saved choice')
-  const button = (label) => h.renderer.root.findAllByType('button').find((b) => b.children.includes(label))
+  assert.equal(h.store.getSnapshot().refineShortcut, 'Ctrl+P', 'discard restores the saved choice')
+  const button = (label) => refine().findAllByType('button').find((b) => b.children.includes(label))
   await act(async () => button('settingsShortcutClear').props.onClick())
   assert.equal(recordFocuses, 1, 'clearing returns focus to Record')
   assert.equal(h.store.getSnapshot().refineShortcut, '')
@@ -524,10 +525,105 @@ test('LS shortcut recorder saves valid keys and clear, supports cancellation, an
 
   const disabled = await mountSection(await bootWithSettings(saved[1], (fields) => saved.push(fields)), options)
   assert.equal(disabled.store.getSnapshot().refineShortcut, '', 'a saved empty binding stays disabled after reload')
-  const restore = disabled.renderer.root.findAllByType('button').find((b) => b.children.includes('settingsShortcutRestore'))
+  const restoredRefine = disabled.renderer.root.findByProps({ role: 'group', 'aria-label': 'settingsShortcutRefine' })
+  const restore = restoredRefine.findAllByType('button').find((b) => b.children.includes('settingsShortcutRestore'))
   await act(async () => restore.props.onClick())
   assert.equal(recordFocuses, 2, 'restoring also returns focus to Record')
-  assert.equal(disabled.store.getSnapshot().refineShortcut, 'ShiftLeft+ShiftRight')
+  assert.equal(disabled.store.getSnapshot().refineShortcut, 'Ctrl+P')
   await act(async () => disabled.face.save())
-  assert.deepEqual(saved[2], { refineShortcut: 'ShiftLeft+ShiftRight' })
+  assert.deepEqual(saved[2], { refineShortcut: 'Ctrl+P' })
+})
+
+
+test('the shortcut panel stages distinct actions and blocks duplicate bindings', async () => {
+  const saved = []
+  const h = await mountSection(await bootWithSettings({ refineShortcut: 'Ctrl+K' }, (fields) => saved.push(fields)))
+  const act = TestRenderer.act
+  const rows = () => h.renderer.root.findAllByProps({ className: 'dsep-set-shortcut' })
+  const send = () => rows()[1]
+  const record = () => send().find((node) => node.type === 'button' && typeof node.props.onKeyDown === 'function')
+  const bind = async (code) => {
+    await act(() => record().props.onClick())
+    const nativeEvent = { code, key: code, ctrlKey: true }
+    await act(() => record().props.onKeyDown({ ...nativeEvent, nativeEvent, preventDefault() {}, stopPropagation() {} }))
+    await h.rerender()
+  }
+  assert.deepEqual(rows().map((row) => row.props['aria-label']), ['settingsShortcutRefine', 'buttonSend', 'revert', 'retry', 'iterate'])
+  assert.equal(h.store.getSnapshot().refineAndSendShortcut, 'Ctrl+Shift+P')
+  assert.ok(send().findAllByType('span').some((node) => node.children.includes('Ctrl+Shift+P')))
+  await bind('KeyK')
+  assert.equal(h.renderer.root.findByType('form').props['data-invalid'], 'true')
+  assert.deepEqual(h.renderer.root.findByProps({ role: 'alert' }).children, ['settingsShortcutConflict'])
+  await act(() => h.face.save())
+  assert.deepEqual(saved, [])
+  await bind('KeyJ')
+  assert.equal(h.renderer.root.findByType('form').props['data-invalid'], 'false')
+  await act(() => h.face.save())
+  assert.deepEqual(saved, [{ refineAndSendShortcut: 'Ctrl+J' }])
+  const restore = send().findAllByType('button').find((button) => button.children.includes('settingsShortcutRestore'))
+  await act(() => restore.props.onClick())
+  await h.rerender()
+  assert.equal(h.store.getSnapshot().refineAndSendShortcut, 'Ctrl+Shift+P')
+  assert.equal(h.store.getSnapshot().refineShortcut, 'Ctrl+K')
+  await act(() => h.face.save())
+  assert.deepEqual(saved[1], { refineAndSendShortcut: 'Ctrl+Shift+P' })
+  await act(() => h.renderer.unmount())
+})
+
+test('turning off improve and send stages only the switch and keeps its binding', async () => {
+  const saved = []
+  const h = await mountSection(await bootWithSettings({ refineAndSendShortcut: 'Ctrl+J' }, (fields) => saved.push(fields)))
+  const act = TestRenderer.act
+  const toggle = () => h.renderer.root.findByProps({ role: 'switch', 'aria-label': 'settingsRefineAndSend' })
+  const rows = () => h.renderer.root.findAllByProps({ className: 'dsep-set-shortcut' })
+  const rowDisabled = () => rows().map((row) => row.findAllByType('button').every((button) => button.props.disabled))
+  assert.equal(toggle().props['aria-checked'], true)
+  assert.deepEqual(rowDisabled(), [false, false, false, false, false])
+  await act(() => toggle().props.onClick())
+  await h.rerender()
+  assert.deepEqual(rowDisabled(), [false, true, false, false, false])
+  assert.ok(rows()[1].findAllByType('span').some((node) => node.children.includes('Ctrl+J')))
+  assert.deepEqual(saved, [])
+  await act(() => h.face.save())
+  assert.deepEqual(saved, [{ refineAndSend: false }])
+  await act(() => h.face.discard())
+  await h.rerender()
+  assert.deepEqual(rowDisabled(), [false, false, false, false, false])
+  await act(() => h.renderer.unmount())
+})
+
+test('result shortcuts start empty, save recorded combinations, and clear like other bindings', async () => {
+  const saved = []
+  const h = await mountSection(await bootWithSettings({}, (fields) => saved.push(fields)))
+  const act = TestRenderer.act
+  const controls = (label) => h.renderer.root.findByProps({ role: 'group', 'aria-label': label })
+  const record = async (label, code) => {
+    const button = controls(label).find((node) => node.type === 'button' && typeof node.props.onKeyDown === 'function')
+    await act(() => button.props.onClick())
+    const nativeEvent = { code, key: code, ctrlKey: true }
+    await act(() => button.props.onKeyDown({ ...nativeEvent, nativeEvent, preventDefault() {}, stopPropagation() {} }))
+    await h.rerender()
+  }
+  const shortcuts = [['revert', 'KeyU'], ['retry', 'KeyJ'], ['iterate', 'KeyI']]
+  for (const [label] of shortcuts) {
+    assert.deepEqual(controls(label).findByType('span').children, ['settingsShortcutUnset'])
+  }
+  await record('revert', 'KeyP')
+  assert.equal(h.renderer.root.findByType('form').props['data-invalid'], 'true', 'a result binding cannot shadow Improve')
+  await act(() => h.face.save())
+  assert.deepEqual(saved, [])
+  for (const [label, code] of shortcuts) await record(label, code)
+  assert.equal(h.renderer.root.findByType('form').props['data-invalid'], 'false')
+  await act(() => h.face.save())
+  assert.deepEqual(saved, [{ revertShortcut: 'Ctrl+U', retryShortcut: 'Ctrl+J', iterateShortcut: 'Ctrl+I' }])
+  await act(() => h.renderer.unmount())
+
+  const reloaded = await mountSection(await bootWithSettings(saved[0], (fields) => saved.push(fields)))
+  const iterate = reloaded.renderer.root.findByProps({ role: 'group', 'aria-label': 'iterate' })
+  assert.deepEqual(iterate.findByType('span').children, ['Ctrl+I'])
+  const clear = iterate.findAllByType('button').find((button) => button.children.includes('settingsShortcutClear'))
+  await act(() => clear.props.onClick())
+  await act(() => reloaded.face.save())
+  assert.deepEqual(saved[1], { iterateShortcut: '' })
+  await act(() => reloaded.renderer.unmount())
 })

@@ -51,7 +51,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const T = { timeout: 15000 }
 const CFG = resolveConfig({})
-const API = '/dsh-smarter-prompt/api'
+const API = '/dsh-easy-prompt/api'
 /** Light keeps one panel with every question (q1, q2); see PANEL_MODE in stardea-host.test.mjs. */
 const PANEL_MODE = 'light'
 const DEFAULTS = { stardeaIdeas: 4, stardeaRounds: 1, stardeaWebSearch: false }
@@ -532,8 +532,8 @@ async function bootSection({ value = { defaultMode: 'standard', modelSource: 'co
 
 async function mountSection(entry) {
   const face = entry.options.inject()
-  const store = face.hooks.smarterPromptSettings
-  const props = { ...face, view: 'page', t: (k) => k, useSmartPromptSettings: (sel) => sel(store.getSnapshot()) }
+  const store = face.hooks.settingsState
+  const props = { ...face, view: 'page', t: (k) => k, useSettingsState: (sel) => sel(store.getSnapshot()) }
   delete props.hooks
   let renderer = null
   await TestRenderer.act(async () => { renderer = TestRenderer.create(React.createElement(entry.component, props)) })
@@ -568,17 +568,18 @@ test('SS-31 [EP boolean spec] format and parse of the stardeaWebSearch spec', as
   for (const v of ['TRUE', 'yes', '1', ' true']) assert.equal(web.parse(v), undefined, JSON.stringify(v))
 })
 
-test('SS-32 [EP layout] four number inputs with the right bounds and placeholders, and three Switches', async () => {
+test('SS-32 [EP layout] four number inputs with the right bounds and placeholders, and four Switches', async () => {
   const { entry } = await bootSection()
   const { numberInputs, switches } = await mountSection(entry)
   const inputs = numberInputs()
   assert.equal(inputs.length, 4)
   const spec = inputs.map((n) => [n.props.placeholder, n.props.min === undefined ? undefined : Number(n.props.min), n.props.max === undefined ? undefined : Number(n.props.max)])
   assert.deepEqual(spec, [['5', 1, undefined], ['3', 0, 10], ['4', 1, 8], ['1', 0, 10]])
-  assert.equal(switches().length, 3)
+  assert.equal(switches().length, 4)
   assert.equal(switches()[0].props['aria-label'], 'settingsStardeaWeb', 'the Switch label is the row label')
   assert.equal(switches()[1].props['aria-label'], 'settingsAutoSuggest')
   assert.equal(switches()[2].props['aria-label'], 'settingsSidebarRefineStatus')
+  assert.equal(switches()[3].props['aria-label'], 'settingsRefineAndSend')
 })
 
 test('sidebar status defaults on and stages a boolean until save or discard', async () => {
@@ -667,7 +668,7 @@ test('SS-37 [BVA save] invalid stardea values block the save; valid boundaries a
 
 test('SS-38 [EP locale] en and zh carry the six Stardea settings keys; English labels', async () => {
   const { locales } = await bootSection()
-  const dict = locales['dsh-smarter-prompt']
+  const dict = locales['dsh-easy-prompt']
   const keys = ['settingsStardeaIdeas', 'settingsStardeaIdeasHint', 'settingsStardeaRounds', 'settingsStardeaRoundsHint', 'settingsStardeaWeb', 'settingsStardeaWebHint']
   for (const lang of ['en', 'zh']) for (const key of keys) assert.ok(typeof dict[lang]?.[key] === 'string' && dict[lang][key].length > 0, lang + '.' + key)
   assert.equal(dict.en.settingsStardeaIdeas, 'Stardea ideas per click')
@@ -678,7 +679,7 @@ test('SS-38 [EP locale] en and zh carry the six Stardea settings keys; English l
 test('SS-39 [EP primitives] without Switch no settings section is registered; the composer button still is', async () => {
   const { entry, registered } = await bootSection({ withSwitch: false })
   assert.equal(entry, undefined)
-  assert.ok(registered.some((r) => r.options.id === 'dsh-smarter-prompt-button'), 'the composer button is registered')
+  assert.ok(registered.some((r) => r.options.id === 'dsh-easy-prompt-button'), 'the composer button is registered')
 })
 
 // ================================================================ supplement: orchestration
@@ -802,22 +803,22 @@ test('SS-46 [EP primitives] each required primitive missing or null: no settings
     for (const [how, patch] of [['missing', (p) => { delete p[name] }], ['null', (p) => { p[name] = null }]]) {
       const { entry, registered } = await bootSection({ patch })
       assert.equal(entry, undefined, name + ' ' + how)
-      assert.ok(registered.some((r) => r.options.id === 'dsh-smarter-prompt-button'), name + ' ' + how + ': button')
+      assert.ok(registered.some((r) => r.options.id === 'dsh-easy-prompt-button'), name + ' ' + how + ': button')
     }
   }
 })
 
-test('SS-47 [EP row order] rows: method, model (+ dedicated picker), questions, lookup rounds, Stardea ideas, Stardea rounds, Stardea web, auto-suggest, sidebar status, shortcut', async () => {
+test('SS-47 [EP row order] rows: method, model (+ dedicated picker), questions, lookup rounds, Stardea ideas, Stardea rounds, Stardea web, auto-suggest, sidebar status, improve and send, shortcuts', async () => {
   const { entry } = await bootSection({ value: { defaultMode: 'standard', modelSource: 'dedicated' } })
   const { renderer } = await mountSection(entry)
   const text = JSON.stringify(renderer.toJSON())
-  const labels = ['settingsMode', 'settingsModel', 'settingsMaxQuestions', 'settingsLookupRounds', 'settingsStardeaIdeas', 'settingsStardeaRounds', 'settingsStardeaWeb', 'settingsAutoSuggest', 'settingsSidebarRefineStatus', 'settingsShortcut']
+  const labels = ['settingsMode', 'settingsModel', 'settingsMaxQuestions', 'settingsLookupRounds', 'settingsStardeaIdeas', 'settingsStardeaRounds', 'settingsStardeaWeb', 'settingsAutoSuggest', 'settingsSidebarRefineStatus', 'settingsRefineAndSend', 'settingsShortcut']
   const at = labels.map((l) => text.indexOf('"' + l + '"'))
   assert.ok(at.every((i) => i >= 0), 'every row label is shown: ' + JSON.stringify(at))
   for (let i = 1; i < at.length; i += 1) assert.ok(at[i - 1] < at[i], labels[i - 1] + ' before ' + labels[i])
   const kinds = renderer.root.findAll((n) => n.type === 'select' || (n.type === 'input' && n.props.type === 'number') || (n.type === 'button' && n.props.role === 'switch'))
     .map((n) => (n.type === 'select' ? 'select' : n.type === 'input' ? 'number' : 'switch'))
-  assert.deepEqual(kinds, ['select', 'number', 'number', 'number', 'number', 'switch', 'switch', 'switch'], 'the dedicated picker sits under Model and the switches follow numeric fields')
+  assert.deepEqual(kinds, ['select', 'number', 'number', 'number', 'number', 'switch', 'switch', 'switch', 'switch'], 'the dedicated picker sits under Model and the switches follow numeric fields')
 })
 
 test('SS-48 [State switch] saved on: onChange(false) stages "false", onChange(true) stages "true", discard returns to the saved on', async () => {

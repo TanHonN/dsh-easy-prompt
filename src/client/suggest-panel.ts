@@ -16,7 +16,7 @@ function MoreSuggestionsButton(props: { busy: boolean; t: TFn; onClick: () => vo
   const [pops, setPops] = React.useState(0)
   return React.createElement('button', {
     type: 'button',
-    className: 'dsmp-stardea dsmp-suggest-more',
+    className: 'dsep-stardea dsep-suggest-more',
     'aria-label': t('suggestMoreTitle'),
     title: t('suggestMoreTitle'),
     'data-busy': busy ? 'true' : 'false',
@@ -25,7 +25,7 @@ function MoreSuggestionsButton(props: { busy: boolean; t: TFn; onClick: () => vo
     onClick: () => { setPops((count: number) => count + 1); props.onClick() },
   },
   StardeaGlyph(pops),
-  React.createElement('span', { className: 'dsmp-stardea-label' }, t('suggestMore')),
+  React.createElement('span', { className: 'dsep-stardea-label' }, t('suggestMore')),
   )
 }
 
@@ -44,29 +44,32 @@ export function SuggestPopover(props: { sessionId?: string; t: TFn }): React.Rea
   const suggest = state.suggest
   if (!suggest.open) return null
   const loading = suggest.generating
-  const note = suggest.error !== null
-    ? React.createElement('p', { className: 'dsmp-suggest-note', 'data-kind': 'error', role: 'alert' }, suggest.error)
-    : React.createElement('p', { className: 'dsmp-suggest-note', role: 'status' }, loading ? t('suggestLoading') : t('suggestMoreHint'))
-  const footer = React.createElement('div', { className: 'dsmp-suggest-foot' },
+  const note = suggest.error !== null && !suggest.waitingForReply
+    ? React.createElement('p', { className: 'dsep-suggest-note', 'data-kind': 'error', role: 'alert' }, suggest.error)
+    : React.createElement('p', { className: 'dsep-suggest-note', role: 'status' }, t(
+      suggest.waitingForReply ? 'suggestWaitTitle' : loading ? 'suggestLoading' : 'suggestMoreHint'))
+  const footer = React.createElement('div', { className: 'dsep-suggest-foot' },
     note,
-    React.createElement(MoreSuggestionsButton, { busy: suggest.controller !== null, t, onClick: () => { requestMoreSuggestions(sessionId, t) } }))
-  return React.createElement('div', { className: 'dsmp-suggest', role: 'dialog', 'aria-labelledby': titleId, 'aria-busy': loading, onClick: keepInOverlay },
-    React.createElement('div', { className: 'dsmp-suggest-head' },
-      React.createElement('p', { id: titleId, className: 'dsmp-suggest-title' }, t('suggestTitleHead')),
+    suggest.waitingForReply ? null : React.createElement(MoreSuggestionsButton, {
+      busy: suggest.controller !== null, t, onClick: () => { requestMoreSuggestions(sessionId, t) },
+    }))
+  return React.createElement('div', { className: 'dsep-suggest', role: 'dialog', 'aria-labelledby': titleId, 'aria-busy': loading, onClick: keepInOverlay },
+    React.createElement('div', { className: 'dsep-suggest-head' },
+      React.createElement('p', { id: titleId, className: 'dsep-suggest-title' }, t('suggestTitleHead')),
       React.createElement('button', {
-        type: 'button', className: 'dsmp-onboard-close', 'aria-label': t('suggestClose'), title: t('suggestClose'),
+        type: 'button', className: 'dsep-onboard-close', 'aria-label': t('suggestClose'), title: t('suggestClose'),
         onMouseDown: keepComposerFocus, onClick: () => { dismissSuggest(sessionId) },
-      }, StrokeIcon('dsmp-onboard-close-icon', 'close'))),
-    React.createElement('ul', { className: 'dsmp-suggest-list' },
+      }, StrokeIcon('dsep-onboard-close-icon', 'close'))),
+    React.createElement('ul', { className: 'dsep-suggest-list' },
       // Suggestions not yet confirmed for this point are from a past round: only placeholders show.
-      ...(suggest.current ? suggest.suggestions : []).map((text) => React.createElement('li', { key: text },
+      ...(suggest.current && !suggest.waitingForReply ? suggest.suggestions : []).map((text) => React.createElement('li', { key: text },
         React.createElement('button', {
-          type: 'button', className: 'dsmp-suggest-item', onMouseDown: keepComposerFocus,
+          type: 'button', className: 'dsep-suggest-item', onMouseDown: keepComposerFocus,
           onClick: () => { pickSuggestion(sessionId, text, state.actions) },
         }, text))),
       // The row on its way: placeholder cards where it will land.
       ...(loading ? Array.from({ length: SUGGEST_COLUMNS }, (_unused, index) => React.createElement('li', { key: 'loading-' + String(index), 'aria-hidden': 'true' },
-        React.createElement('div', { className: 'dsmp-suggest-item', 'data-loading': 'true' }))) : [])),
+        React.createElement('div', { className: 'dsep-suggest-item', 'data-loading': 'true' }))) : [])),
     footer,
   )
 }

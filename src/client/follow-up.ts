@@ -6,15 +6,16 @@
  * Everything it shows lives in the session store (see `AskRun`); the panel only renders it
  * and forwards the user's actions to the refine flow.
  *
- * @module dsh-smarter-prompt/client/follow-up
+ * @module dsh-easy-prompt/client/follow-up
  */
 
 import React from 'react'
 import type { TFn } from './locales.js'
+import { useModeState } from './mode.js'
 import { StardeaGlyph, StrokeIcon } from './ui-controls.js'
 import { useSessionState } from './use-session-state.js'
 import { asFollowUp, cancelRefine, requestIdeas, setOwnWords, skipAsk, submitAsk, toggleIdea } from './refine.js'
-import { storeFor, type AskQuestion, type Idea } from './store.js'
+import { refineNavigationRevision, storeFor, type AskQuestion, type Idea } from './store.js'
 
 /** Locale key of each idea source's tag; an idea from an unknown source shows no tag. */
 const SOURCE_TAG_KEY: Readonly<Record<string, string>> = Object.freeze({
@@ -33,7 +34,7 @@ function StardeaButton(props: { busy: boolean; t: TFn; onClick: () => void }): R
   }
   return React.createElement('button', {
     type: 'button',
-    className: 'dsmp-stardea',
+    className: 'dsep-stardea',
     'aria-label': t('stardeaAria'),
     title: t('stardeaAria'),
     'data-busy': busy ? 'true' : 'false',
@@ -41,22 +42,22 @@ function StardeaButton(props: { busy: boolean; t: TFn; onClick: () => void }): R
     onClick,
   },
   StardeaGlyph(pops),
-  React.createElement('span', { className: 'dsmp-stardea-label' }, t('stardea')),
+  React.createElement('span', { className: 'dsep-stardea-label' }, t('stardea')),
   )
 }
 
 /** One idea as a checkbox; ticking it adds the idea's text to the question's answer. */
 function IdeaOption(sessionId: string, question: AskQuestion, idea: Idea, t: TFn): React.ReactElement {
   const tagKey = Object.hasOwn(SOURCE_TAG_KEY, idea.source) ? SOURCE_TAG_KEY[idea.source] : undefined
-  return React.createElement('label', { key: idea.id, className: 'dsmp-idea' },
+  return React.createElement('label', { key: idea.id, className: 'dsep-idea' },
     React.createElement('input', {
       type: 'checkbox',
-      className: 'dsmp-idea-check',
+      className: 'dsep-idea-check',
       checked: question.selected.has(idea.id),
       onChange: () => { toggleIdea(sessionId, question, idea.id) },
     }),
-    React.createElement('span', { className: 'dsmp-idea-text' }, idea.text),
-    tagKey !== undefined ? React.createElement('span', { className: 'dsmp-idea-source', 'data-source': idea.source }, t(tagKey)) : null,
+    React.createElement('span', { className: 'dsep-idea-text' }, idea.text),
+    tagKey !== undefined ? React.createElement('span', { className: 'dsep-idea-source', 'data-source': idea.source }, t(tagKey)) : null,
   )
 }
 
@@ -65,19 +66,19 @@ function QuestionBlock(props: { sessionId: string; question: AskQuestion; t: TFn
   const { sessionId, question, t } = props
   const textId = React.useId()
   const notice = question.notice
-  return React.createElement('div', { className: 'dsmp-ask-q', role: 'group', 'aria-labelledby': textId },
-    React.createElement('div', { className: 'dsmp-ask-q-head' },
-      React.createElement('p', { className: 'dsmp-ask-q-text', id: textId }, question.question),
+  return React.createElement('div', { className: 'dsep-ask-q', role: 'group', 'aria-labelledby': textId },
+    React.createElement('div', { className: 'dsep-ask-q-head' },
+      React.createElement('p', { className: 'dsep-ask-q-text', id: textId }, question.question),
       React.createElement(StardeaButton, { busy: question.pending, t, onClick: () => { void requestIdeas(sessionId, question, t) } }),
     ),
     question.ideas.length > 0
-      ? React.createElement('div', { className: 'dsmp-ideas' }, question.ideas.map((idea) => IdeaOption(sessionId, question, idea, t)))
+      ? React.createElement('div', { className: 'dsep-ideas' }, question.ideas.map((idea) => IdeaOption(sessionId, question, idea, t)))
       : null,
     notice !== null
-      ? React.createElement('p', { className: 'dsmp-ask-error', 'data-kind': notice.kind, role: notice.kind === 'error' ? 'alert' : 'status' }, notice.text)
+      ? React.createElement('p', { className: 'dsep-ask-error', 'data-kind': notice.kind, role: notice.kind === 'error' ? 'alert' : 'status' }, notice.text)
       : null,
     React.createElement('textarea', {
-      className: 'dsmp-ask-own',
+      className: 'dsep-ask-own',
       rows: 2,
       placeholder: t('askOwnWords'),
       'aria-label': t('askOwnWords'),
@@ -98,6 +99,7 @@ export function FollowUpPanel(props: { matched?: unknown; t: TFn }): React.React
   const { t } = props
   const interaction = asFollowUp(props.matched)
   useSessionState(interaction?.sessionId)
+  const { refineAndSend } = useModeState()
   const titleId = React.useId()
   const originalId = React.useId()
   const card = React.useRef<HTMLElement | null>(null)
@@ -117,28 +119,31 @@ export function FollowUpPanel(props: { matched?: unknown; t: TFn }): React.React
   const run = state.ask
   // The store is the authority: an interaction whose run already ended renders nothing.
   if (run === null || run.runId !== interaction.key) return null
+  const sendIntent = state.sendIntent
+  const willSend = refineAndSend && sendIntent?.eligible === true && sendIntent.navigationRevision === refineNavigationRevision(sessionId)
 
-  return React.createElement('div', { className: 'dsmp-ask' },
-    React.createElement('section', { ref: card, className: 'dsmp-ask-card', 'aria-labelledby': titleId, tabIndex: -1 },
-      React.createElement('header', { className: 'dsmp-ask-head' },
-        React.createElement('h2', { className: 'dsmp-ask-title', id: titleId }, t('askTitle')),
+  return React.createElement('div', { className: 'dsep-ask' },
+    React.createElement('section', { ref: card, className: 'dsep-ask-card', 'aria-labelledby': titleId, tabIndex: -1 },
+      React.createElement('header', { className: 'dsep-ask-head' },
+        React.createElement('h2', { className: 'dsep-ask-title', id: titleId }, t('askTitle')),
         React.createElement('button', {
           type: 'button',
-          className: 'dsmp-ask-close',
+          className: 'dsep-ask-close',
           'aria-label': t('askCancel'),
           title: t('askCancel'),
           onClick: () => { cancelRefine(sessionId, t) },
-        }, StrokeIcon('dsmp-ask-close-icon', 'close')),
+        }, StrokeIcon('dsep-ask-close-icon', 'close')),
       ),
-      React.createElement('div', { className: 'dsmp-ask-body' },
-        React.createElement('div', { className: 'dsmp-ask-label', id: originalId }, t('askOriginal')),
+      React.createElement('div', { className: 'dsep-ask-body' },
+        willSend ? React.createElement('p', { className: 'dsep-ask-label' }, t('askSendHint')) : null,
+        React.createElement('div', { className: 'dsep-ask-label', id: originalId }, t('askOriginal')),
         // `backup` is the draft the refine was started with: what the user typed.
-        React.createElement('div', { className: 'dsmp-ask-original', role: 'region', 'aria-labelledby': originalId, tabIndex: 0 }, state.backup),
+        React.createElement('div', { className: 'dsep-ask-original', role: 'region', 'aria-labelledby': originalId, tabIndex: 0 }, state.backup),
         run.questions.map((question) => React.createElement(QuestionBlock, { key: question.id, sessionId, question, t })),
       ),
-      React.createElement('footer', { className: 'dsmp-ask-foot' },
-        React.createElement('button', { type: 'button', className: 'dsmp-ask-btn dsmp-ask-skip', onClick: () => { skipAsk(sessionId, t) } }, t('askSkip')),
-        React.createElement('button', { type: 'button', className: 'dsmp-ask-btn dsmp-ask-submit', onClick: () => { submitAsk(sessionId, t) } }, t('askSubmit')),
+      React.createElement('footer', { className: 'dsep-ask-foot' },
+        React.createElement('button', { type: 'button', className: 'dsep-ask-btn dsep-ask-skip', onClick: () => { skipAsk(sessionId, t) } }, t(willSend ? 'askSkipSend' : 'askSkip')),
+        React.createElement('button', { type: 'button', className: 'dsep-ask-btn dsep-ask-submit', onClick: () => { submitAsk(sessionId, t) } }, t(willSend ? 'askSubmitSend' : 'askSubmit')),
       ),
     ),
   )

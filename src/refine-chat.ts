@@ -11,7 +11,7 @@
  * A step that fails or is cancelled is taken out again, so the conversation only ever holds
  * finished exchanges (a tool call without its result would make the next request invalid).
  *
- * @module dsh-smarter-prompt/refine-chat
+ * @module dsh-easy-prompt/refine-chat
  */
 
 import type { ResolvedConfig } from './config.js'

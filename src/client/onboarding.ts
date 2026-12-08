@@ -14,14 +14,14 @@
  * even when it was never dismissed. The old `localStorage` key is still read and written: a
  * browser that recorded it before keeps it closed, and it covers a profile write that failed.
  *
- * @module dsh-smarter-prompt/client/onboarding
+ * @module dsh-easy-prompt/client/onboarding
  */
 
 import React from 'react'
 import { onboardingSeenInProfile, recordOnboardingSeen } from './mode.js'
 
 /** `localStorage` key recording that the window was shown in this browser origin; only its presence counts. */
-export const ONBOARDING_SHOWN_KEY = 'dsh-smarter-prompt.onboarding-shown'
+export const ONBOARDING_SHOWN_KEY = 'dsh-easy-prompt.onboarding-shown'
 /** Value written under {@link ONBOARDING_SHOWN_KEY}. */
 const SHOWN_VALUE = '1'
 

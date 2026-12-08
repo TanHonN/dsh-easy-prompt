@@ -10,7 +10,7 @@
  * Host services are passed in structurally, which keeps this module free of cordis and
  * testable with stubs.
  *
- * @module dsh-smarter-prompt/attachments
+ * @module dsh-easy-prompt/attachments
  */
 
 import { escapeClosingTag } from './prompts.js'

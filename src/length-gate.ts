@@ -9,7 +9,7 @@
  * the mode's ratio governs. WorkBuddy's own positioning ("less filler, fewer
  * tokens", a flat ~800-character budget) is the same instinct.
  *
- * @module dsh-smarter-prompt/length-gate
+ * @module dsh-easy-prompt/length-gate
  */
 
 /**

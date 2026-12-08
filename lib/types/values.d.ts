@@ -3,7 +3,7 @@
  * service payloads). One implementation each, so every boundary treats malformed input
  * the same way.
  *
- * @module dsh-smarter-prompt/values
+ * @module dsh-easy-prompt/values
  */
 /**
  * View any value as a plain field bag.

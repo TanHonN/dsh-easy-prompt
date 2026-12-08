@@ -6,7 +6,7 @@
  * A round is one model response that calls tools; every call in it runs and its output
  * goes back to the model as a tool result in the refinement's conversation (refine-chat.ts).
  *
- * @module dsh-smarter-prompt/lookups
+ * @module dsh-easy-prompt/lookups
  */
 import type { ToolCall, ToolSchema } from './llm-call.js';
 /** One kind of lookup: the tools it offers and how it runs one call of them. */

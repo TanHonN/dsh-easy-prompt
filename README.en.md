@@ -1,26 +1,27 @@
-# dsh-smarter-prompt
+# dsh-easy-prompt
 
-[简体中文](README.md) · [Report an issue](https://github.com/TanHonN/dsh-smarter-prompt/issues)
+[简体中文](README.md) · [Report an issue](https://github.com/TanHonN/dsh-easy-prompt/issues)
 
-A DeepSeek Harness (DSH) plugin that turns a rough composer draft into a clearer, actionable prompt. Click **✦** next to the composer to rewrite the draft. You still review and send it yourself.
+A DeepSeek Harness (DSH) plugin that turns a rough composer draft into a clearer, actionable prompt. Click **✦** next to the composer to rewrite the draft, or use the paper plane to improve and send it.
 
 ## Install
 
 In DSH Desktop, open **Plugins → Add plugin** and enter the absolute path to a locally built `.tgz`. For a CLI-managed DSH Web installation, add the same archive to the target profile, replacing `web` with its name:
 
 ```sh
-dsh plugin --profile web add /absolute/path/to/dsh-smarter-prompt-1.4.1.tgz
+dsh plugin --profile web add /absolute/path/to/dsh-easy-prompt-0.1.0.tgz
 ```
 
-Check that the plugin is enabled in the target profile. After a restart, **✦** appears next to the composer. The plugin uses models already configured in DSH and does not need a separate API key. To uninstall it, use the Plugins page or run `dsh plugin --profile web remove dsh-smarter-prompt` for a CLI-managed profile, replacing the profile name as above.
+Check that the plugin is enabled in the target profile. After a restart, **✦** appears next to the composer. The plugin uses models already configured in DSH and does not need a separate API key. To uninstall it, use the Plugins page or run `dsh plugin --profile web remove dsh-easy-prompt` for a CLI-managed profile, replacing the profile name as above.
 
 ## Use the plugin
 
 - **Rewrite a draft:** Click **✦** with text in the composer. Click again to cancel an active rewrite. After a rewrite, you can revert to the previous version, retry from the same input, or iterate on the current result. For a slash command such as `/bugfix`, only the text after the command is rewritten.
-- **Choose a method:** Hold **✦** and slide, or open **Plugins → View dsh-smarter-prompt**. **Standard** (the default) organizes the goal, deliverable, and constraints. **Detailed** spells out more steps and acceptance criteria. **Light** mainly removes filler and ambiguity without changing the draft's structure.
+- **Improve and send.** Click the paper plane to improve the draft and submit the result through DSH. If the agent is replying, DSH queues it for the next turn. Either half cancels an improvement in progress. The plane is disabled for an empty draft. Use the DSH send button for slash commands, inline references, and quote blocks. Turn off **Enable improve and send** and save to show only the star and send improved drafts manually.
+- **Choose a method:** Hold **✦** and slide, or open **Plugins → View dsh-easy-prompt**. **Standard** (the default) organizes the goal, deliverable, and constraints. **Detailed** spells out more steps and acceptance criteria. **Light** mainly removes filler and ambiguity without changing the draft's structure.
 - **Answer follow-up questions:** Standard and Detailed ask one question at a time and list any assumptions under **Guessed details** after you skip or reach the limit. Light asks all questions together and leaves gaps marked for review when you skip. **Stardea** can propose answers; web search is off by default and requires a search provider in DSH when enabled.
-- **Use a shortcut:** Press the left and right Shift keys together while the composer or star is focused. Record and save another binding to replace it, clear and save to disable it, or restore and save the default. Custom bindings support Ctrl, Alt, or Command plus a letter or digit, with optional Shift. Choose a combination not already used by DSH or the operating system.
-- **Switch sessions:** The result stays in the session where you started the rewrite. It is applied automatically only if the original draft and attachments are unchanged; otherwise, choose whether to apply or discard it. Applying a result does not send it.
+- **Use a shortcut:** Record or clear bindings in the plugin’s **Keyboard shortcuts** panel, then save to apply changes. **Improve** defaults to `Ctrl + P` and **Improve and send** defaults to `Ctrl + Shift + P`. **Revert**, **Retry**, and **Iterate** are unbound by default and work only while their corresponding result buttons are visible. Turning off **Enable improve and send** disables its shortcut and keeps its binding. Each of the five bindings must be distinct. Shortcuts work when the composer or a plugin button is focused. Custom bindings support Ctrl, Alt, or Command plus a letter or digit, with optional Shift. Choose a combination that DSH and the operating system do not already use.
+- **Switch sessions:** The result stays in the session where you started the rewrite. It is applied automatically only if the original draft and attachments are unchanged; otherwise, choose whether to apply or discard it. Switching sessions or changing the draft or attachments during a rewrite requires you to send the result manually.
 - **Read the sidebar status:** On hosts with the relevant slot, a rotating four-point star shows a rewrite in progress and a static yellow four-point star shows that it is waiting for an answer. If the host can also detect which conversation is visible, a successful rewrite while its session is hidden leaves a static green star. The star clears when that conversation is displayed; this does not apply a pending result. Blank session rows have no slot. Row actions may temporarily replace the icon on hover, focus, or while the row menu is open.
 - **Get next-step suggestions:** After an agent reply, click **✦** with an empty composer to open suggestions. Each generation produces up to two; picking one fills the draft. Automatic suggestions are off by default. Enabling them adds a model call when an agent reply completes successfully in a top-level session, even if you are viewing another session.
 
@@ -28,7 +29,7 @@ A rewrite can use images and some file contents attached to the draft. When rece
 
 ## Settings
 
-Open **Plugins → View dsh-smarter-prompt** to configure the method, shortcut, question limit, session lookup, Stardea, and automatic suggestions. **Show rewrite status in sidebar** is on by default. Turn it off and save to hide all three sidebar indicators immediately without affecting rewrites, follow-up questions, or pending results. Turning it back on shows active rewrites but does not restore old green stars. Choose one of two model sources for rewrites:
+Open **Plugins → View dsh-easy-prompt** to configure the method, shortcut, question limit, session lookup, Stardea, and automatic suggestions. **Show rewrite status in sidebar** is on by default. Turn it off and save to hide all three sidebar indicators immediately without affecting rewrites, follow-up questions, or pending results. Turning it back on shows active rewrites but does not restore old green stars. Choose one of two model sources for rewrites:
 
 - **Conversation model:** By default, use the session's explicitly selected reasoning effort if supported, otherwise the model default. To override it, choose `low`, `medium`, `high`, `xhigh`, or `max`. An unsupported choice falls back for that request without changing the saved preference. The status bar shows the effort used or why it fell back.
 - **Dedicated model:** Select a separate provider, model, and reasoning effort. Conversation model settings do not affect it.
@@ -38,7 +39,7 @@ Open **Plugins → View dsh-smarter-prompt** to configure the method, shortcut, 
 A profile override in `cordis.patch.yml` replaces the entire plugin config. The example shows some defaults; preserve any other fields you want to keep when editing an existing override:
 
 ```yaml
-- id: dsh-smarter-prompt
+- id: dsh-easy-prompt
   config:
     lightMaxRatio: 2
     standardMaxRatio: 0    # 0 means no length limit
@@ -50,11 +51,11 @@ A profile override in `cordis.patch.yml` replaces the entire plugin config. The 
 
 `contextTurns: 0` does not affect session lookup. Next-step suggestions can still use the latest exchange. The legacy `reasoningEffort` field still applies to next-step suggestions that use the conversation model.
 
-**Custom prompts:** Put a same-named Markdown file in `$DSH_HOME/dsh-smarter-prompt/prompts/` (the home directory defaults to `~/.dsh` when `DSH_HOME` is unset). If the override is empty or unreadable, the plugin uses the [bundled prompt](prompts/).
+**Custom prompts:** Put a same-named Markdown file in `$DSH_HOME/dsh-easy-prompt/prompts/` (the home directory defaults to `~/.dsh` when `DSH_HOME` is unset). If the override is empty or unreadable, the plugin uses the [bundled prompt](prompts/).
 
 ## Local API
 
-The paths below are relative to `/dsh-smarter-prompt/api/` on the DSH web server. Send JSON bodies with `POST` requests. HTTP `200` can still contain `ok: false`; check `ok` and the error `code`.
+The paths below are relative to `/dsh-easy-prompt/api/` on the DSH web server. Send JSON bodies with `POST` requests. HTTP `200` can still contain `ok: false`; check `ok` and the error `code`.
 
 | Request | Parameters and result |
 | --- | --- |
@@ -65,14 +66,14 @@ The paths below are relative to `/dsh-smarter-prompt/api/` on the DSH web server
 | `POST cancel` | Send `{runId}` to cancel a rewrite waiting for an answer. |
 | `POST suggest` | Send `sessionId` and a `request` of `get` to retrieve current suggestions or `more` to generate additional ones. |
 
-## Migrate from dsh-smart-prompt
+## Migrate from a previous package name
 
-The packages use separate plugin IDs and settings. Installing this plugin does not take over, delete, or automatically copy the original plugin's settings.
+`dsh-smarter-prompt`, the upstream `dsh-smart-prompt`, and `dsh-easy-prompt` each use their own package name and configuration entry. Follow these steps to keep your settings.
 
-1. Back up your profile's `cordis.patch.yml`, keep the original plugin installed, and add `dsh-smarter-prompt`.
-2. Copy only the `config` fields you want to retain to the override for `id: dsh-smarter-prompt`. Do not copy the original `name` or insert a duplicate entry. The original release did not have the new conversation reasoning or shortcut preferences; omitted settings use the new defaults.
-3. Copy custom prompts to the new directory only if you want to reuse them. Keep existing workspace notes as needed and remove the obsolete `knowledgeChars` key from your configuration. Update any API clients to use the new prefix.
-4. Disable the original on the Plugins page and verify the new settings and button. Both packages can be installed in one profile, but enabling both shows two sets of composer controls and the default shortcut can trigger both. Use one at a time in the same profile, or try them in separate profiles.
+1. Back up your profile's `cordis.patch.yml`, keep the previous package installed, and add `dsh-easy-prompt`.
+2. Copy the `config` fields you want to retain to the override for `id: dsh-easy-prompt`, keeping the new package's `name`. Omitted settings use the new defaults. You can drop `knowledgeChars`, which belonged to the retired workspace notes feature.
+3. If you use custom prompts, copy the files you want from the previous package's `prompts/` directory to the new location above. Update any API clients to use `/dsh-easy-prompt/api/`.
+4. Disable the previous package on the Plugins page, then open the new settings page to check your preferences and look for the composer button. To avoid duplicate controls and shortcut actions, enable one package per profile.
 
 ## Build from source
 
@@ -92,4 +93,4 @@ The host and client build output and type declarations in `lib/` are tracked. Up
 
 ## Maintenance and license
 
-Use this project's [issue tracker](https://github.com/TanHonN/dsh-smarter-prompt/issues) for bugs and suggestions. Source repository: [Arrosam/dsh-smart-prompt](https://github.com/Arrosam/dsh-smart-prompt). Licensed under [MIT](LICENSE).
+Use this project's [issue tracker](https://github.com/TanHonN/dsh-easy-prompt/issues) for bugs and suggestions. Source repository: [Arrosam/dsh-smart-prompt](https://github.com/Arrosam/dsh-smart-prompt). Licensed under [MIT](LICENSE).

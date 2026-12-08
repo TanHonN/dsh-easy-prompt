@@ -2,7 +2,7 @@
  * The host routes the client calls. Every route takes a JSON `POST` and answers HTTP 200
  * with JSON, so one request helper serves them all.
  *
- * @module dsh-smarter-prompt/client/api
+ * @module dsh-easy-prompt/client/api
  */
 
 import { apiPath, type PostEndpoint } from '../api-routes.js'

@@ -10,7 +10,7 @@ let messageSeq = 0
 /** A message id unique within this host process (adapters never send ids to the model). */
 function nextMessageId(): string {
   messageSeq += 1
-  return 'dsh-smarter-prompt-' + String(messageSeq)
+  return 'dsh-easy-prompt-' + String(messageSeq)
 }
 
 function textBlock(text: string): Readonly<{ type: 'text'; text: string }> {

@@ -14,7 +14,7 @@
  *   user is looking, and the popover opens on its own while the composer is empty, unless the
  *   user already closed it for this point.
  *
- * @module dsh-smarter-prompt/client/suggest
+ * @module dsh-easy-prompt/client/suggest
  */
 
 import type { TFn } from './locales.js'
@@ -80,15 +80,17 @@ function apply(state: SuggestState, key: string, suggestions: readonly string[])
  * @param sessionId - the session.
  * @param t - localized copy lookup.
  */
-export function clickSuggest(sessionId: string, t: TFn): void {
+export function clickSuggest(sessionId: string, t: TFn, waitingForReply = false): void {
   const state = storeFor(sessionId).suggest
   if (state.open) {
     dismissSuggest(sessionId)
     return
   }
   state.open = true
+  state.waitingForReply = waitingForReply
   state.error = null
   notify(sessionId)
+  if (waitingForReply) return
   // The host answers with the made ones at once, or generates them; either way the reply also
   // tells whether the conversation moved on since they were made.
   void send(sessionId, SUGGEST_REQUEST.get, t)
@@ -103,7 +105,7 @@ export function clickSuggest(sessionId: string, t: TFn): void {
  */
 export function requestMoreSuggestions(sessionId: string, t: TFn): void {
   const state = storeFor(sessionId).suggest
-  if (!state.open || state.controller !== null) return
+  if (!state.open || state.waitingForReply || state.controller !== null) return
   void send(sessionId, SUGGEST_REQUEST.more, t)
 }
 
@@ -112,7 +114,8 @@ export function dismissSuggest(sessionId: string): void {
   const state = storeFor(sessionId).suggest
   if (!state.open) return
   state.open = false
-  state.dismissedKey = state.key
+  if (!state.waitingForReply) state.dismissedKey = state.key
+  state.waitingForReply = false
   state.controller?.abort()
   state.controller = null
   state.generating = false
@@ -185,7 +188,7 @@ export function closeOnEdit(sessionId: string, draft: string): void {
 export async function autoSuggest(sessionId: string, draft: () => string, t: TFn): Promise<void> {
   if (draft().trim() !== '') return
   const state = storeFor(sessionId).suggest
-  if (state.controller !== null) return
+  if (state.controller !== null || state.waitingForReply) return
   await send(sessionId, SUGGEST_REQUEST.get, t)
   const latest = storeFor(sessionId).suggest
   if (!latest.open) latest.error = null

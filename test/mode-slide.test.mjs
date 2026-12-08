@@ -87,8 +87,8 @@ const require = createRequire(import.meta.url)
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const T = { timeout: 60000 }
-const NS = 'dsh-smarter-prompt'
-const BUTTON_ID = 'dsh-smarter-prompt-button'
+const NS = 'dsh-easy-prompt'
+const BUTTON_ID = 'dsh-easy-prompt-button'
 const OVERLAY_SLOT = 'conversation.input.overlay'
 const CONFIG_FORMS = 'configForms'
 const REMOTE_SESSION = 'remote.session'
@@ -100,7 +100,7 @@ const MODES = ['detailed', 'standard', 'light']
 const DEFAULT_MODE = 'standard'
 /** Gesture and layout rules of the mode bar (S1, S3, S4). */
 const SLIDE = Object.freeze({ holdMs: 300, openTravelPx: 16, segmentPx: 88, padPx: 4, widthPx: 272, edgePx: 8, gapPx: 8 })
-const CLS = { root: 'dsmp-root', star: 'dsmp-btn', icon: 'dsmp-icon', bar: 'dsmp-slide', seg: 'dsmp-slide-seg', thumb: 'dsmp-slide-thumb', revert: 'dsmp-revert', onboard: 'dsmp-onboard' }
+const CLS = { root: 'dsep-root', star: 'dsep-btn', icon: 'dsep-icon', bar: 'dsep-slide', seg: 'dsep-slide-seg', thumb: 'dsep-slide-thumb', revert: 'dsep-revert', onboard: 'dsep-onboard' }
 const ROLE = { bar: 'listbox', seg: 'option' }
 const LABEL = { zh: { detailed: '详细模式', standard: '标准', light: '轻' }, en: { detailed: 'Detailed', standard: 'Standard', light: 'Light' } }
 /** New copy mentions holding the star (S10). */
@@ -118,8 +118,8 @@ const ESCAPE = 'Escape'
 const DRAFT = '把那个接口加上限流'
 const REFINED = '为登录接口增加按 IP 的限流，每分钟 60 次。'
 const META = { mode: 'standard', model: 'p/m', ratio: 1.4, ratioLabel: '1.4x', elapsedMs: 2100, anchors: { total: 0, kept: 0, reinjected: 0 }, note: '', contextUsed: 'none' }
-const IMPROVE_URL = '/dsh-smarter-prompt/api/improve'
-const SUGGEST_URL = '/dsh-smarter-prompt/api/suggest'
+const IMPROVE_URL = '/dsh-easy-prompt/api/improve'
+const SUGGEST_URL = '/dsh-easy-prompt/api/suggest'
 /** Availability states in which switching is impossible (S1). */
 const NOT_SWITCHABLE = [
   { name: 'no configForms service', form: undefined, shows: 'standard' },
@@ -332,7 +332,7 @@ function seatProps(env, entry, live, actions) {
 }
 
 /**
- * Mount the composer star. live.el is the pressed div.dsmp-root as a DOM element: it records
+ * Mount the composer star. live.el is the pressed div.dsep-root as a DOM element: it records
  * pointer captures and (unless rect is false) reports its bounding rect.
  */
 async function mountStar(env, { rect = true, draft = DRAFT, session, card } = {}) {
@@ -382,12 +382,12 @@ function pointerEvent(live, type, x, y, { pointerId = PRESSED_ID, button = 0, bu
 }
 
 /**
- * Deliver a pointer event on the star: to div.dsmp-root's React handler, then (bubbling) to
+ * Deliver a pointer event on the star: to div.dsep-root's React handler, then (bubbling) to
  * window listeners of that type, as a browser does. strict requires the React handler.
  */
 async function deliver(live, prop, type, event, strict) {
   const fn = live.root()?.props[prop]
-  if (strict) assert.equal(typeof fn, 'function', '.dsmp-root carries ' + prop)
+  if (strict) assert.equal(typeof fn, 'function', '.dsep-root carries ' + prop)
   await act(() => {
     if (typeof fn === 'function') fn(event)
     live.env.dispatch(type, event)
@@ -509,7 +509,7 @@ function assertClosed(live, message) { assert.equal(bars(live).length, 0, messag
 
 function readBar(live, message) {
   const found = bars(live)
-  assert.equal(found.length, 1, message + ': exactly one div.dsmp-slide')
+  assert.equal(found.length, 1, message + ': exactly one div.dsep-slide')
   const [bar] = found
   return { bar, segs: byClass(bar, CLS.seg), thumbs: byClass(bar, CLS.thumb) }
 }
@@ -535,8 +535,8 @@ function assertPlacement(live, { left, bottom, originX }, message) {
 
 function assertShows(live, mode, message) {
   assert.ok(live.root() !== undefined && live.star() !== undefined, message + ': the star is rendered')
-  assert.equal(live.root().props['data-mode'], mode, message + ': div.dsmp-root data-mode')
-  assert.equal(live.icon()?.props['data-mode'], mode, message + ': svg.dsmp-icon data-mode')
+  assert.equal(live.root().props['data-mode'], mode, message + ': div.dsep-root data-mode')
+  assert.equal(live.icon()?.props['data-mode'], mode, message + ': svg.dsep-icon data-mode')
 }
 
 function assertWrites(form, modes, message) {
@@ -566,6 +566,19 @@ slideTest('SL-01 [BVA hold] a still press opens the bar at 300 ms, not at 299 ms
     await up(live)
     assertWrites(form, [], mode + ': released on the start segment')
   }
+})
+
+slideTest('a hold or drag starting on the plane does not open the mode bar', async () => {
+  const { live, form } = await starOn('standard')
+  const event = pointerEvent(live, 'pointerdown', live.at.x, live.at.y)
+  event.target = { closest: (selector) => selector === '.dsep-send' ? event.target : null }
+  await deliver(live, 'onPointerDown', 'pointerdown', event, true)
+  await advance(SLIDE.holdMs)
+  assertClosed(live, 'held on the plane')
+  await move(live, SLIDE.segmentPx)
+  await up(live, SLIDE.segmentPx)
+  assertClosed(live, 'dragged from the plane')
+  assertWrites(form, [], 'started on the plane')
 })
 
 slideTest('SL-02 [BVA hold / State] released at 299 ms, or cancelled at 150 ms: the bar never opens afterwards', async () => {
@@ -1399,17 +1412,19 @@ regressionTest('SL-94 window release listeners exist only while the bar is open'
   assert.deepEqual({ up: env.count('pointerup'), cancel: env.count('pointercancel'), blur: env.count('blur') }, base, 'removed once closed')
 })
 
-// ================================================================ S11 both-Shift shortcut
+// ================================================================ S11 saved legacy both-Shift shortcut
+
+const legacyShortcut = () => fakeForm({ value: { refineShortcut: 'ShiftLeft+ShiftRight' } })
 
 slideTest('SH-01 [EP path] the chord starts one refine with the same request as a star click', async () => {
   const clicked = await withFetch(async (net) => {
-    const live = await mountStar(await boot())
+    const live = await mountStar(await boot({ form: legacyShortcut() }))
     await click(live, MOUSE_CLICK)
     assert.equal(net.improves().length, 1, 'click: one request')
     return { body: net.improves()[0].body, draft: live.draft }
   })
   const chorded = await withFetch(async (net) => {
-    const live = await mountStar(await boot())
+    const live = await mountStar(await boot({ form: legacyShortcut() }))
     await chord(live.env, composerEditor())
     assert.equal(net.improves().length, 1, 'chord: one request')
     return { body: net.improves()[0].body, draft: live.draft }
@@ -1419,7 +1434,7 @@ slideTest('SH-01 [EP path] the chord starts one refine with the same request as 
 
 slideTest('SH-02 [State] one Shift or a released pair does nothing; reverse order and a second chord fire', async () => {
   await withFetch(async (net) => {
-    const live = await mountStar(await boot())
+    const live = await mountStar(await boot({ form: legacyShortcut() }))
     const editor = composerEditor()
     await pressKey(live.env, 'keydown', 'ShiftLeft', editor)
     await pressKey(live.env, 'keyup', 'ShiftLeft', editor)
@@ -1442,7 +1457,7 @@ slideTest('SH-02 [State] one Shift or a released pair does nothing; reverse orde
 
 slideTest('SH-03 [Scope] the chord outside the composer does nothing', async () => {
   await withFetch(async (net) => {
-    const live = await mountStar(await boot())
+    const live = await mountStar(await boot({ form: legacyShortcut() }))
     await chord(live.env, { closest: () => null })
     await chord(live.env, null)
     assert.equal(net.improves().length, 0, 'neither an outside target nor no target refines')
@@ -1451,31 +1466,31 @@ slideTest('SH-03 [Scope] the chord outside the composer does nothing', async () 
 
 slideTest('SH-04 [EP draft] the chord does what a click does: suggestions when empty, a refine with a body, nothing when disabled', async () => {
   // An empty or whitespace composer turns the star into the next-step suggestions button, so the
-  // chord opens the suggestions there (user decision); with no finished reply yet that star is
-  // disabled and the chord does nothing. A bare command keeps the star disabled.
+  // chord opens the suggestions there. Before a finished reply, it opens the waiting message
+  // without a request. A bare command keeps the star disabled.
   const AGENT_REPLYING = { running: true, blank: false }
   const rows = [
     { name: 'empty', draft: '', improves: 0, suggests: 1, disabled: false },
     { name: 'whitespace', draft: '   ', improves: 0, suggests: 1, disabled: false },
-    { name: 'empty while the agent replies', draft: '', session: AGENT_REPLYING, improves: 0, suggests: 0, disabled: true },
+    { name: 'empty while the agent replies', draft: '', session: AGENT_REPLYING, improves: 0, suggests: 0, disabled: false },
     { name: 'bare command', draft: '/bugfix', improves: 0, suggests: 0, disabled: true },
     { name: 'command with a body', draft: '/bugfix 把登录接口改快一点', improves: 1, suggests: 0, disabled: false },
   ]
   for (const row of rows) {
     await withFetch(async (net) => {
-      const live = await mountStar(await boot(), { draft: row.draft, session: row.session })
+      const live = await mountStar(await boot({ form: legacyShortcut() }), { draft: row.draft, session: row.session })
       assert.equal(live.star().props.disabled, row.disabled, row.name + ': the star disabled state matches')
       await chord(live.env, composerEditor())
       assert.equal(net.improves().length, row.improves, row.name + ': refine requests')
       assert.equal(net.suggests().length, row.suggests, row.name + ': suggestion requests')
-      if (row.suggests > 0) assert.equal(live.root().props['data-suggest'], 'open', row.name + ': the suggestions opened, as on a click')
+      if (row.suggests > 0 || row.session === AGENT_REPLYING) assert.equal(live.root().props['data-suggest'], 'open', row.name + ': the panel opened, as on a click')
     })
   }
 })
 
 slideTest('SH-05 [Decision] a key between the two Shifts suppresses the chord; a key before them does not', async () => {
   await withFetch(async (net) => {
-    const live = await mountStar(await boot())
+    const live = await mountStar(await boot({ form: legacyShortcut() }))
     const editor = composerEditor()
     await pressKey(live.env, 'keydown', 'ShiftLeft', editor)
     await pressKey(live.env, 'keydown', 'KeyA', editor)
@@ -1494,7 +1509,7 @@ slideTest('SH-05 [Decision] a key between the two Shifts suppresses the chord; a
 slideTest('SH-06 [Decision] Ctrl, Alt or Meta held with both Shifts never refines', async () => {
   for (const modifier of ['ctrlKey', 'altKey', 'metaKey']) {
     await withFetch(async (net) => {
-      const live = await mountStar(await boot())
+      const live = await mountStar(await boot({ form: legacyShortcut() }))
       await chord(live.env, composerEditor(), { over: { [modifier]: true } })
       assert.equal(net.improves().length, 0, modifier + ' held')
     })
@@ -1503,7 +1518,7 @@ slideTest('SH-06 [Decision] Ctrl, Alt or Meta held with both Shifts never refine
 
 slideTest('SH-07 [State] an IME composition suppresses the chord; focus loss and blur clear a held Shift', async () => {
   await withFetch(async (net) => {
-    const live = await mountStar(await boot())
+    const live = await mountStar(await boot({ form: legacyShortcut() }))
     const editor = composerEditor()
     await chord(live.env, editor, { over: { isComposing: true } })
     assert.equal(net.improves().length, 0, 'composing')
@@ -1524,7 +1539,7 @@ slideTest('SH-07 [State] an IME composition suppresses the chord; focus loss and
 
 slideTest('SH-08 [State busy] a chord while a refine runs cancels it and starts nothing new', async () => {
   await withFetch(async (net) => {
-    const live = await mountStar(await boot())
+    const live = await mountStar(await boot({ form: legacyShortcut() }))
     const editor = composerEditor()
     await chord(live.env, editor)
     assert.equal(net.improves().length, 1, 'the first chord starts a refine')
@@ -1536,9 +1551,9 @@ slideTest('SH-08 [State busy] a chord while a refine runs cancels it and starts 
   }, { hold: true })
 })
 
-slideTest('SH-09 [State capsule] the Revert | Retry | Iterate capsule has no shortcut; unmount removes the listener', async () => {
+slideTest('SH-09 [State capsule] the star chord is inactive on the result capsule; unmount removes the listener', async () => {
   await withFetch(async (net) => {
-    const live = await mountStar(await boot())
+    const live = await mountStar(await boot({ form: legacyShortcut() }))
     assert.equal(live.env.count('keydown'), 1, 'one shortcut keydown listener while the star shows')
     await chord(live.env, composerEditor())
     assert.equal(net.improves().length, 1, 'the chord refines once')
@@ -1552,17 +1567,20 @@ slideTest('SH-09 [State capsule] the Revert | Retry | Iterate capsule has no sho
   })
 })
 
-slideTest('SH-10 the default chord can be cleared and restored through the same binding', async () => {
+slideTest('SH-10 the default Ctrl+P can be cleared and restored through the same binding', async () => {
   const form = fakeForm()
   await withFetch(async (net) => {
-    const live = await mountStar(await boot({ form }))
-    assert.equal(live.env.count('keydown'), 1, 'existing profiles keep the legacy chord by default')
+    const card = {}
+    const editor = composerEditor(card)
+    const live = await mountStar(await boot({ form }), { card })
+    const pressDefault = () => pressKey(live.env, 'keydown', 'KeyP', editor, { ctrlKey: true, shiftKey: false })
+    assert.equal(live.env.count('keydown'), 1, 'only the refine action is supported by this host')
     await act(() => form.setValue('refineShortcut', ''))
     assert.equal(live.env.count('keydown'), 0, 'disabled removes the listener')
-    await chord(live.env, composerEditor())
+    await pressDefault()
     assert.equal(net.improves().length, 0)
-    await act(() => form.setValue('refineShortcut', 'ShiftLeft+ShiftRight'))
-    await chord(live.env, composerEditor())
+    await act(() => form.setValue('refineShortcut', 'Ctrl+P'))
+    await pressDefault()
     assert.equal(net.improves().length, 1)
     await act(() => live.renderer.unmount())
   })
@@ -1577,11 +1595,11 @@ slideTest('SH-11 the saved plugin binding works only in its focused composer and
     const card = { contains: (target) => target.closest('[data-composer-card]') === card }
     const editor = composerEditor(card)
     const live = await mountStar(env, { card })
-    assert.equal(env.count('keydown'), 1, 'the default chord is active on startup')
+    assert.equal(env.count('keydown'), 1, 'the default binding is active on startup')
     await act(() => form.setValue('refineShortcut', 'Ctrl+J'))
     assert.equal(env.count('keydown'), 1, 'the saved combination replaces the default listener')
-    await chord(env, editor)
-    assert.equal(net.improves().length, 0, 'both Shifts no longer trigger')
+    await pressKey(env, 'keydown', 'KeyP', editor, { ctrlKey: true, shiftKey: false })
+    assert.equal(net.improves().length, 0, 'Ctrl+P no longer triggers')
     let consumed = 0
     const combo = { ctrlKey: true, shiftKey: false, preventDefault: () => { consumed += 1 } }
     for (const target of [composerEditor({}), null, { closest: () => null }]) {

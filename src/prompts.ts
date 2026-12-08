@@ -2,10 +2,10 @@
  * External prompt loading: behaviour lives in `prompts/*.md`, not in code, so a
  * user can retune the plugin without touching TypeScript.
  *
- * Resolution order per file: `$DSH_HOME/dsh-smarter-prompt/prompts/<name>.md`
+ * Resolution order per file: `$DSH_HOME/dsh-easy-prompt/prompts/<name>.md`
  * (user override) then the packaged `prompts/<name>.md`.
  *
- * @module dsh-smarter-prompt/prompts
+ * @module dsh-easy-prompt/prompts
  */
 
 import { readFileSync } from 'node:fs'
@@ -29,7 +29,7 @@ function shippedDir(): string {
 
 /** Where a user may drop their own prompt overrides. */
 export function userPromptDir(): string {
-  return join(dshHome(), 'dsh-smarter-prompt', 'prompts')
+  return join(dshHome(), 'dsh-easy-prompt', 'prompts')
 }
 
 function readPrompt(name: string, fallback: string): string {

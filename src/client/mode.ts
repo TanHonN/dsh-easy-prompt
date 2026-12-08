@@ -9,11 +9,11 @@
  * value kept here is the mode a slide has just written and the host has not confirmed yet: the
  * star shows it at once, and the next slide starts from it. It goes when that write settles.
  *
- * @module dsh-smarter-prompt/client/mode
+ * @module dsh-easy-prompt/client/mode
  */
 
 import React from 'react'
-import { DEFAULT_AUTO_SUGGEST, DEFAULT_MODE, DEFAULT_REFINE_SHORTCUT, DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, MODE_VALUES, SHOW_SIDEBAR_REFINE_STATUS_FIELD, isOneOf, refineShortcutOf, type Mode } from '../settings-fields.js'
+import { DEFAULT_AUTO_SUGGEST, DEFAULT_MODE, DEFAULT_REFINE_AND_SEND, DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, MODE_VALUES, SHORTCUT_DEFAULTS, SHOW_SIDEBAR_REFINE_STATUS_FIELD, isOneOf, shortcutOf, type Mode, type ShortcutField } from '../settings-fields.js'
 import { asRecord } from '../values.js'
 import { FIELD } from './settings.js'
 import { setSidebarRefineStatusEnabled } from './store.js'
@@ -112,17 +112,13 @@ function isModeForm(value: unknown): value is ModeForm {
 }
 
 /** What the star shows, and whether a slide may change it. */
-export interface ModeState {
+export interface ModeState extends Readonly<Record<ShortcutField, string>> {
   readonly mode: Mode
   /** The host serves this plugin's settings and accepts writes; otherwise a slide changes nothing. */
   readonly switchable: boolean
-  /**
-   * The saved auto-suggest default (settings page), read from the same entry form as the mode so
-   * one subscription serves both; off without the form.
-   */
+  /** The saved auto-suggest default, read from the same entry form as the mode. */
   readonly autoSuggest: boolean
-  /** Saved keyboard binding for the star; empty means unbound. */
-  readonly refineShortcut: string
+  readonly refineAndSend: boolean
   /** The profile records that the first-use window was shown or dismissed (see onboarding.ts). */
   readonly onboardingSeen: boolean
 }
@@ -132,7 +128,8 @@ const NO_FORM: ModeState = Object.freeze({
   mode: DEFAULT_MODE,
   switchable: false,
   autoSuggest: DEFAULT_AUTO_SUGGEST,
-  refineShortcut: DEFAULT_REFINE_SHORTCUT,
+  ...SHORTCUT_DEFAULTS,
+  refineAndSend: DEFAULT_REFINE_AND_SEND,
   onboardingSeen: false,
 })
 
@@ -153,17 +150,26 @@ function refresh(): void {
     if (typeof showSidebarStatus === 'boolean') sidebarEnabled = showSidebarStatus
     const saved = value[FIELD.mode]
     const auto = value[FIELD.autoSuggest]
+    const refineAndSend = value[FIELD.refineAndSend]
     next = {
       mode: pending !== null ? pending.mode : isOneOf(saved, MODE_VALUES) ? saved : DEFAULT_MODE,
       switchable: snapshot.status === FORM_READY && snapshot.writable === true,
       autoSuggest: typeof auto === 'boolean' ? auto : DEFAULT_AUTO_SUGGEST,
-      refineShortcut: refineShortcutOf(value[FIELD.refineShortcut]),
+      refineShortcut: shortcutOf('refineShortcut', value.refineShortcut),
+      refineAndSend: typeof refineAndSend === 'boolean' ? refineAndSend : DEFAULT_REFINE_AND_SEND,
+      refineAndSendShortcut: shortcutOf('refineAndSendShortcut', value.refineAndSendShortcut),
+      revertShortcut: shortcutOf('revertShortcut', value.revertShortcut),
+      retryShortcut: shortcutOf('retryShortcut', value.retryShortcut),
+      iterateShortcut: shortcutOf('iterateShortcut', value.iterateShortcut),
       onboardingSeen: value[FIELD.onboardingSeen] === true,
     }
   }
   setSidebarRefineStatusEnabled(sidebarEnabled)
   if (next.mode === state.mode && next.switchable === state.switchable && next.autoSuggest === state.autoSuggest
-    && next.refineShortcut === state.refineShortcut && next.onboardingSeen === state.onboardingSeen) return
+    && next.refineShortcut === state.refineShortcut && next.refineAndSend === state.refineAndSend
+    && next.refineAndSendShortcut === state.refineAndSendShortcut && next.revertShortcut === state.revertShortcut
+    && next.retryShortcut === state.retryShortcut && next.iterateShortcut === state.iterateShortcut
+    && next.onboardingSeen === state.onboardingSeen) return
   state = next
   for (const listener of listeners) {
     try { listener() } catch { /* one bad subscriber must not stop the rest */ }

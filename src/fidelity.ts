@@ -5,7 +5,7 @@
  * prompt, to "preserve the original details". None of them checks whether it did.
  * This module checks, deterministically, and then repairs.
  *
- * @module dsh-smarter-prompt/fidelity
+ * @module dsh-easy-prompt/fidelity
  */
 
 import { anchorSurvives, normalizeForMatch, stripWhitespace, type Anchor } from './anchors.js'

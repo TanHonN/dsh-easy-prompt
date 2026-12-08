@@ -37,5 +37,5 @@ export function mountSidebarNavigation(owner: NavigationOwner, session: SessionN
       stopPanel()
       setVisibleRefineSession(undefined)
     }
-  }, 'dsh-smarter-prompt: sidebar unread navigation')
+  }, 'dsh-easy-prompt: sidebar unread navigation')
 }

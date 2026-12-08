@@ -11,7 +11,7 @@
  * object. Type-only imports are erased at emit, so the built plugin carries no
  * runtime dependency on the harness at all.
  *
- * @module dsh-smarter-prompt/llm-call
+ * @module dsh-easy-prompt/llm-call
  */
 
 import type { ResolvedConfig } from './config.js'
@@ -143,7 +143,7 @@ export interface CallRequest {
 /** Reason a route could not be resolved. */
 export class NoRouteError extends Error {
   constructor() {
-    super('dsh-smarter-prompt: no provider/model route available (pick a model in the plugin settings or in this conversation)')
+    super('dsh-easy-prompt: no provider/model route available (pick a model in the plugin settings or in this conversation)')
     this.name = 'NoRouteError'
   }
 }

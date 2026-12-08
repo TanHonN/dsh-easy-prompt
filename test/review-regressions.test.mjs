@@ -20,7 +20,7 @@ import { collectTurns, formatHistoryBlock } from '../lib/history.js'
 import { contextTrigger } from '../lib/context-trigger.js'
 import { splitCommand } from '../lib/command.js'
 
-const API = '/dsh-smarter-prompt/api'
+const API = '/dsh-easy-prompt/api'
 const TEXT_BODY_CAP = 512 * 1024
 // No marker, longer than 12 codepoints, no hard facts the fidelity gate would track.
 const PLAIN_DRAFT = '把登录模块重构得更清晰一些并删除多余的东西'

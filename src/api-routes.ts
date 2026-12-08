@@ -1,5 +1,5 @@
 /** Wire paths shared by the Host and the browser, without runtime-specific dependencies. */
-export const PLUGIN_ID = 'dsh-smarter-prompt'
+export const PLUGIN_ID = 'dsh-easy-prompt'
 export const API_PREFIX = `/${PLUGIN_ID}/api`
 export const POST = Object.freeze({
   improve: 'improve', stardea: 'stardea', answer: 'answer', cancel: 'cancel', suggest: 'suggest',

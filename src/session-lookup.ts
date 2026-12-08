@@ -10,7 +10,7 @@
  * The results go back to the model as tool results in the refinement's own conversation
  * (refine-chat.ts), where every later call of the refinement still sees them.
  *
- * @module dsh-smarter-prompt/session-lookup
+ * @module dsh-easy-prompt/session-lookup
  */
 
 import { speakerOf, textOf } from './history.js'

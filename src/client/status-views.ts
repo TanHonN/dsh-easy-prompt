@@ -15,14 +15,14 @@ export function SidebarRefineActivity({ sessionId, t }: { sessionId: string; t: 
   const activity = React.useSyncExternalStore(listen, snapshot, snapshot)
   if (activity === null) return null
   if (activity === 'unread') {
-    return React.createElement('span', { className: 'dsmp-sidebar-activity', 'data-activity': activity },
-      ModeIcon('dsmp-sidebar-unread', 'standard'))
+    return React.createElement('span', { className: 'dsep-sidebar-activity', 'data-activity': activity },
+      ModeIcon('dsep-sidebar-unread', 'standard'))
   }
 
   const running = activity === 'running'
   const label = t(running ? 'sidebarRefineRunning' : 'sidebarRefineWaiting')
-  const glyph = ModeIcon(running ? 'dsmp-sidebar-sparkle' : 'dsmp-sidebar-waiting', 'standard')
-  return React.createElement('span', { className: 'dsmp-sidebar-activity', 'data-activity': activity, role: 'img', 'aria-label': label, title: label }, glyph)
+  const glyph = ModeIcon(running ? 'dsep-sidebar-sparkle' : 'dsep-sidebar-waiting', 'standard')
+  return React.createElement('span', { className: 'dsep-sidebar-activity', 'data-activity': activity, role: 'img', 'aria-label': label, title: label }, glyph)
 }
 
 /** Token use as `input(cached) - output`, e.g. `1200(3400) - 560`, in plain integers. */
@@ -61,7 +61,7 @@ function certificate(meta: Meta, t: TFn): string {
   return parts.join(' \u00b7 ')
 }
 
-/** Exit duration of the status bubble; must match `dsmp-bar-out` in styles.ts. */
+/** Exit duration of the status bubble; must match `dsep-bar-out` in styles.ts. */
 const BUBBLE_EXIT_MS = 160
 /** How long a success bubble stays before it hides. */
 const BUBBLE_DONE_MS = 8000
@@ -158,13 +158,13 @@ export function StatusBar(props: { sessionId?: string; t: TFn }): React.ReactEle
   if (visible === null) return null
   const canRetry = visible.kind === 'error' && state !== null && splitCommand(state.backup).body !== ''
   return React.createElement('div', {
-    className: 'dsmp-bar',
+    className: 'dsep-bar',
     'data-kind': visible.kind,
     'data-state': bubble === null ? 'leaving' : 'entering',
   },
-  React.createElement('span', { className: 'dsmp-bar-text', title: visible.kind !== 'error' ? visible.text : undefined, role: visible.kind === 'pending' ? 'status' : undefined }, visible.text),
+  React.createElement('span', { className: 'dsep-bar-text', title: visible.kind !== 'error' ? visible.text : undefined, role: visible.kind === 'pending' ? 'status' : undefined }, visible.text),
   canRetry
-    ? capsuleButton('dsmp-bar-retry', 'retry', t('retryFailedTitle'), t('retry'), onRetry)
+    ? capsuleButton('dsep-bar-retry', 'retry', t('retryFailedTitle'), t('retry'), onRetry)
     : null,
   )
 }

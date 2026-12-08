@@ -9,7 +9,7 @@
  * repeats the previous one's request as its prefix (prompt-cache friendly) and lookups
  * found in one step stay visible to every later step.
  *
- * @module dsh-smarter-prompt/orchestrate
+ * @module dsh-easy-prompt/orchestrate
  */
 
 import { extractAnchors } from './anchors.js'
@@ -101,7 +101,7 @@ export type AskUser = (questions: readonly FollowUpQuestion[], signal: AbortSign
 const ALWAYS_KEPT_TURNS = 1
 
 /** Heading shown on each follow-up question. */
-const QUESTION_HEADER = 'Smart prompt'
+const QUESTION_HEADER = 'Easy Prompt'
 
 /** Everything the orchestrator needs from the host. */
 export interface ImproveDeps {
