@@ -2,7 +2,7 @@
  * Refinements waiting for the user's answers to their follow-up questions.
  *
  * A refinement that asks questions spans several HTTP requests: `/improve` starts it and
- * returns the questions, `/stardea` asks for ideas while they are open, and `/answer`
+ * returns the questions, `/completion` requests candidate answers while they are open, and `/answer`
  * hands over the answers and returns the final result (`/cancel` ends it instead). The
  * refinement itself keeps running in between, awaiting the answers, so its conversation
  * (refine-chat.ts) and everything it looked up stay in memory for the later requests.
@@ -13,7 +13,7 @@
  */
 import { type AskUser, type FollowUpQuestion, type ImproveOutcome } from './orchestrate.js';
 import type { SeamAnswer } from './questions.js';
-import type { StardeaOutcome } from './stardea.js';
+import type { CompletionOutcome } from './completion.js';
 /** What one request of a refinement gets back: its questions, or its final outcome. */
 export type Exchange = {
     readonly kind: 'ask';
@@ -24,7 +24,7 @@ export type Exchange = {
     readonly outcome: ImproveOutcome;
 };
 /** A request naming no open refinement. */
-export declare const NO_RUN: StardeaOutcome;
+export declare const NO_RUN: CompletionOutcome;
 /** Runs one refinement; `ask` presents its questions, `signal` cancels it. */
 export type Refine = (ask: AskUser, signal: AbortSignal) => Promise<ImproveOutcome>;
 /** Every refinement of this plugin instance whose questions are open. */
@@ -44,13 +44,13 @@ export declare class FollowUpDesk {
      */
     start(sessionId: string, signal: AbortSignal, refine: Refine): Promise<Exchange>;
     /**
-     * Ask for ideas for one open question.
+     * Request candidate answers for one open question.
      *
      * @param runId - the refinement.
      * @param questionId - the question.
      * @param signal - cancels this request only.
      */
-    stardea(runId: string, questionId: string, signal: AbortSignal): Promise<StardeaOutcome>;
+    completion(runId: string, questionId: string, signal: AbortSignal): Promise<CompletionOutcome>;
     /**
      * Hand over the answers.
      *

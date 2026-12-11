@@ -18,7 +18,7 @@ import { type WebFace } from './lookups.js';
 import { type SeamAnswer } from './questions.js';
 import { type UsageReport } from './refine-chat.js';
 import { type ConversationEffort } from './settings-fields.js';
-import { type Stardea } from './stardea.js';
+import { type Completion } from './completion.js';
 import type { AnswerMemory } from './answer-memory.js';
 /** Stable error codes the client maps to localized copy. */
 export declare const ERR: {
@@ -33,9 +33,9 @@ export declare const ERR: {
     readonly TOOL_CALL: "TOOL_CALL";
     readonly LENGTH_EXCEEDED: "LENGTH_EXCEEDED";
     readonly UPSTREAM: "UPSTREAM";
-    /** A follow-up request (Stardea, answers, cancel) names a refinement or question that is not open. */
+    /** A follow-up request (Completion, answers, cancel) names a refinement or question that is not open. */
     readonly NO_RUN: "NO_RUN";
-    /** Next-step suggestions were asked for a session with no finished exchange to build on. */
+    /** Inspiration prompts were asked for a session with no finished exchange to build on. */
     readonly NO_CONTEXT: "NO_CONTEXT";
     readonly UNKNOWN: "UNKNOWN";
 };
@@ -59,9 +59,9 @@ export interface ImproveMeta {
         asked: number;
         answered: number;
     };
-    /** Lookup rounds the model used for the rewrite (Stardea rounds not included). */
+    /** Lookup rounds the model used for the rewrite (Completion rounds not included). */
     lookups: number;
-    /** Tokens of every model call of the refinement, Stardea included; absent when no call reported any. */
+    /** Tokens of every model call of the refinement, Completion included; absent when no call reported any. */
     usage?: UsageReport;
     /** Effort for the model response that supplied the final rewrite. */
     reasoning?: ReasoningReport;
@@ -88,10 +88,10 @@ export interface FollowUpQuestion {
     readonly header: string;
 }
 /**
- * Asks the user; rejects when the questions are dismissed. `stardea` finds ideas for
+ * Asks the user; rejects when the questions are dismissed. `completion` finds candidate answers for
  * answering one of the questions while they are open.
  */
-export type AskUser = (questions: readonly FollowUpQuestion[], signal: AbortSignal, stardea: Stardea) => Promise<SeamAnswer>;
+export type AskUser = (questions: readonly FollowUpQuestion[], signal: AbortSignal, completion: Completion) => Promise<SeamAnswer>;
 /** Everything the orchestrator needs from the host. */
 export interface ImproveDeps {
     readonly llm: LlmFace | undefined;
@@ -116,7 +116,7 @@ export interface ImproveDeps {
      * be asked there. Without it the model is not asked for questions at all.
      */
     readonly askUser?: ((sessionId: string) => AskUser | undefined) | undefined;
-    /** DSH's web search service, for Stardea ideas; undefined when the host has none. */
+    /** DSH's web search service, for Completion candidate answers; undefined when the host has none. */
     readonly web?: WebFace | undefined;
     /** Answers kept across a failed refinement, so retrying the same draft does not ask again. */
     readonly answers?: AnswerMemory | undefined;
@@ -141,19 +141,19 @@ export interface ImproveInput {
     readonly attachments?: readonly unknown[];
     /** Most lookup rounds the rewrite steps may use together; 0 (the default) runs none. */
     readonly lookupRounds?: number;
-    /** Most new ideas one Stardea request returns; absent means {@link DEFAULT_STARDEA_IDEAS}. */
-    readonly stardeaIdeas?: number;
-    /** Most lookup rounds each Stardea request may use; 0 (the default) runs none. */
-    readonly stardeaRounds?: number;
-    /** Whether Stardea requests may search the web; off by default. */
-    readonly stardeaWebSearch?: boolean;
+    /** Most new candidate answers one Completion request returns; absent means {@link DEFAULT_COMPLETION_ANSWERS}. */
+    readonly completionAnswers?: number;
+    /** Most lookup rounds each Completion request may use; 0 (the default) runs none. */
+    readonly completionRounds?: number;
+    /** Whether Completion requests may search the web; off by default. */
+    readonly completionWebSearch?: boolean;
 }
 export declare function refuse(code: string, message: string): ImproveErr;
-/** The refusal for a failed model call; shared with next-step suggestions. */
+/** The refusal for a failed model call; shared with inspiration prompts. */
 export declare function failureOf(failure: CallFailure, cfg: ResolvedConfig): ImproveErr;
 /**
  * The model service and route a request of one session uses, or why there is none. Shared by
- * refinements and next-step suggestions, so both pick the same model the same way.
+ * refinements and inspiration prompts, so both pick the same model the same way.
  *
  * @param deps - host faces (model service, route sources).
  * @param sessionId - the request's session, or '' for none.
@@ -169,8 +169,8 @@ export declare function modelFor(deps: Pick<ImproveDeps, 'llm' | 'dedicated' | '
  * Call budget: one generation call; one more when the user answered follow-up
  * questions about missing information; plus at most ONE repair call when a gate
  * complains. Each lookup round the model uses adds one call: the rewrite steps share the
- * rewrite's round limit, and every Stardea request has its own Stardea limit (plus one plain
- * retry if the route refuses tools). Each Stardea request is one more step of the same
+ * rewrite's round limit, and every Completion request has its own Completion limit (plus one plain
+ * retry if the route refuses tools). Each Completion request is one more step of the same
  * conversation.
  *
  * @param deps - host faces (model, route sources, sessions).

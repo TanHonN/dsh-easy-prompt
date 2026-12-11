@@ -113,10 +113,10 @@ test('the built bundle registers the composer entries and a passive sidebar row 
   assert.equal(id, 'dsh-easy-prompt')
   assert.deepEqual(module.inject, ['slots', 'locale'])
   assert.equal(registered.length, 4)
-  // The suggestions sit in the composer's dock, not its overlay: they push the transcript up (user decision).
+  // The prompts sit in the composer's dock, not its overlay: they push the transcript up (user decision).
   const [button, bar, dock, sidebar] = registered
   assert.deepEqual([button, bar, dock].map((r) => r.options.name), ['conversation.input.right', 'conversation.input.overlay', 'conversation.input.dock'])
-  assert.deepEqual([button, bar, dock].map((r) => r.options.id), ['dsh-easy-prompt-button', 'dsh-easy-prompt-bar', 'dsh-easy-prompt-suggest'])
+  assert.deepEqual([button, bar, dock].map((r) => r.options.id), ['dsh-easy-prompt-button', 'dsh-easy-prompt-bar', 'dsh-easy-prompt-inspiration'])
   for (const entry of [button, bar, dock]) {
     assert.equal(entry.options.locale, 'dsh-easy-prompt', 'every entry is localizable')
     assert.equal(entry.options.inject('s9').sessionId, 's9', 'the session id reaches the component')
@@ -130,10 +130,10 @@ test('the built bundle registers the composer entries and a passive sidebar row 
 
 test('a host without a sidebar row slot still registers all composer entries', async () => {
   const { registered } = await boot({ sidebarSlot: false })
-  assert.deepEqual(registered.map((r) => r.options.id), ['dsh-easy-prompt-button', 'dsh-easy-prompt-bar', 'dsh-easy-prompt-suggest'])
+  assert.deepEqual(registered.map((r) => r.options.id), ['dsh-easy-prompt-button', 'dsh-easy-prompt-bar', 'dsh-easy-prompt-inspiration'])
 })
 
-test('the button renders enabled with a draft, enabled for next steps on an empty composer, and disabled on a bare slash command', async () => {
+test('the button renders enabled with a draft, enabled for inspiration on an empty composer, and disabled on a bare slash command', async () => {
   const { button } = await boot()
 
   const enabled = await mount(button, seatProps())
@@ -141,10 +141,10 @@ test('the button renders enabled with a draft, enabled for next steps on an empt
   assert.equal(enabledBtn.props.disabled, false)
   assert.equal(enabled.root.findAllByProps({ className: 'dsep-chevron' }).length, 0, 'no mode switch on the button')
 
-  // An empty composer: the star works the next-step suggestions (user requirement), clickable in every mode.
+  // An empty composer: the star works the inspiration prompts (user requirement), clickable in every mode.
   const empty = await mount(button, seatProps({ draft: '   ' }))
   assert.equal(empty.root.findAllByProps({ className: 'dsep-btn' })[0].props.disabled, false)
-  assert.equal(empty.root.findAllByProps({ className: 'dsep-btn' })[0].props['aria-label'], 'suggestAria')
+  assert.equal(empty.root.findAllByProps({ className: 'dsep-btn' })[0].props['aria-label'], 'inspirationAria')
 
   // A bare command has no body — nothing to rewrite. (A command WITH a body is
   // enhancable; that case is covered by the slash-command test below.)
@@ -428,9 +428,9 @@ test('one capsule holds separate star and plane actions', async () => {
   assert.equal(plane.findByProps({ className: 'dsep-send-icon' }).props['aria-hidden'], 'true')
 
   const main = renderer.root.findAllByProps({ className: 'dsep-btn' })[0]
-  // The mode glyph, and the Stardea ray layer (hidden unless the composer is empty; next-step suggestions).
+  // The mode glyph, and the Completion ray layer (hidden unless the composer is empty; inspiration prompts).
   assert.deepEqual(main.children.map((c) => (typeof c === 'string' ? c : c.props.className)), ['dsep-icon', 'dsep-rays'], 'icons only, no mode label')
-  assert.equal(chip[0].props['data-suggest'], undefined, 'with a draft the rays stay hidden')
+  assert.equal(chip[0].props['data-inspiration'], undefined, 'with a draft the rays stay hidden')
   assert.equal(main.props['aria-label'], 'buttonAria', 'the accessible name no longer names a mode')
   assert.equal(renderer.root.findAllByProps({ className: 'dsep-icon' })[0].props['aria-hidden'], 'true')
   assert.ok(!JSON.stringify(renderer.toJSON()).includes('dsep-spark-grad'), 'the icon has no gradient')
@@ -490,7 +490,7 @@ function fakePrimitives() {
   }
   const SettingsForm = (props) => React.createElement('form', { 'data-invalid': String(props.state.invalid) }, props.children)
   const SegmentedControl = (props) => React.createElement('div', { 'data-segmented': props.id, 'data-value': props.value })
-  // Required since the Stardea web-search row (0.13).
+  // Required since the Completion web-search row (0.13).
   const Switch = (props) => React.createElement('button', { role: 'switch', 'aria-checked': props.checked, 'aria-label': props.label, disabled: props.disabled, onClick: () => props.onChange(!props.checked) })
   return { SettingsFormModel, settingsTextField: (field) => ({ field }), settingsNumberField: (field) => ({ field }), SettingsForm, SegmentedControl, Switch }
 }

@@ -3,7 +3,7 @@
  *
  * Slot entries:
  * - `conversation.input.right` — the sparkle button in the composer tool row.
- * - `conversation.input.dock` — the next-step suggestions panel (empty composer), in the composer
+ * - `conversation.input.dock` — the inspiration prompts panel (empty composer), in the composer
  *   itself above its card, like the host's message queue: it takes layout space, so the transcript
  *   is pushed up rather than covered.
  * - `conversation.input.overlay` — the floating "improved · certificate" bubble, and the
@@ -27,7 +27,7 @@ import React from 'react'
 import { ImproveButton } from './composer-button.js'
 import { OnboardingWindow } from './mode-views.js'
 import { SidebarRefineActivity, StatusBar } from './status-views.js'
-import { SuggestPopover } from './suggest-panel.js'
+import { InspirationPopover } from './inspiration-panel.js'
 import { FollowUpPanel } from './follow-up.js'
 import { hostModule } from './host-modules.js'
 import { NS, en, zh, type TFn } from './locales.js'
@@ -122,8 +122,8 @@ const SLOT = Object.freeze({
 /** Entry id of the follow-up panel in the composer chain. */
 const FOLLOW_UP_ENTRY_ID = 'dsh-easy-prompt-follow-up'
 
-/** Entry id of the next-step suggestions popover in the overlay slot. */
-const SUGGEST_ENTRY_ID = 'dsh-easy-prompt-suggest'
+/** Entry id of the inspiration prompts popover in the overlay slot. */
+const INSPIRATION_ENTRY_ID = 'dsh-easy-prompt-inspiration'
 
 /** Entry id of the first-use window in the overlay slot. */
 const ONBOARDING_ENTRY_ID = 'dsh-easy-prompt-onboarding'
@@ -294,16 +294,16 @@ export function apply(ctx: ClientContext): void {
     },
     'status bar', 'status bar')
 
-  // In the composer, above its card: the next-step suggestions. A dock entry rather than an overlay
+  // In the composer, above its card: the inspiration prompts. A dock entry rather than an overlay
   // (user decision): the panel must push the messages up, not cover them. The chat view follows the
   // composer seat's height, so a reader at the end of the messages stays there as it opens.
-  registerComposerEntry(ctx, SLOT.dock, SUGGEST_ENTRY_ID,
+  registerComposerEntry(ctx, SLOT.dock, INSPIRATION_ENTRY_ID,
     (sessionId) => ({ sessionId }),
-    (slotProps) => React.createElement(SuggestPopover, {
+    (slotProps) => React.createElement(InspirationPopover, {
       sessionId: slotProps !== undefined && typeof slotProps.sessionId === 'string' ? slotProps.sessionId : undefined,
       t,
     } as never),
-    'next-step suggestions', 'next-step suggestions')
+    'inspiration prompts', 'inspiration prompts')
 
   // A root list slot: use the row's owner props, not the active composer or a session binding.
   registerSlotEntry(ctx, { name: SLOT.sidebarActivity, id: 'dsh-easy-prompt-sidebar-activity', locale: NS },

@@ -19,17 +19,17 @@ Check that the plugin is enabled in the target profile. After a restart, **✦**
 - **Rewrite a draft:** Click **✦** with text in the composer. Click again to cancel an active rewrite. After a rewrite, you can revert to the previous version, retry from the same input, or iterate on the current result. For a slash command such as `/bugfix`, only the text after the command is rewritten.
 - **Improve and send.** Click the paper plane to improve the draft and submit the result through DSH. If the agent is replying, DSH queues it for the next turn. Either half cancels an improvement in progress. The plane is disabled for an empty draft. Use the DSH send button for slash commands, inline references, and quote blocks. Turn off **Enable improve and send** and save to show only the star and send improved drafts manually.
 - **Choose a method:** Hold **✦** and slide, or open **Plugins → View dsh-easy-prompt**. **Standard** (the default) organizes the goal, deliverable, and constraints. **Detailed** spells out more steps and acceptance criteria. **Light** mainly removes filler and ambiguity without changing the draft's structure.
-- **Answer follow-up questions:** Standard and Detailed ask one question at a time and list any assumptions under **Guessed details** after you skip or reach the limit. Light asks all questions together and leaves gaps marked for review when you skip. **Stardea** can propose answers; web search is off by default and requires a search provider in DSH when enabled.
+- **Answer follow-up questions:** Standard and Detailed ask one question at a time and list any assumptions under **Guessed details** after you skip or reach the limit. Light asks all questions together and leaves gaps marked for review when you skip. The **Complete** button by a question can suggest candidate answers; web search is off by default and requires a search provider in DSH when enabled.
 - **Use a shortcut:** Record or clear bindings in the plugin’s **Keyboard shortcuts** panel, then save to apply changes. **Improve** defaults to `Ctrl + P` and **Improve and send** defaults to `Ctrl + Shift + P`. **Revert**, **Retry**, and **Iterate** are unbound by default and work only while their corresponding result buttons are visible. Turning off **Enable improve and send** disables its shortcut and keeps its binding. Each of the five bindings must be distinct. Shortcuts work when the composer or a plugin button is focused. Custom bindings support Ctrl, Alt, or Command plus a letter or digit, with optional Shift. Choose a combination that DSH and the operating system do not already use.
 - **Switch sessions:** The result stays in the session where you started the rewrite. It is applied automatically only if the original draft and attachments are unchanged; otherwise, choose whether to apply or discard it. Switching sessions or changing the draft or attachments during a rewrite requires you to send the result manually.
 - **Read the sidebar status:** On hosts with the relevant slot, a rotating four-point star shows a rewrite in progress and a static yellow four-point star shows that it is waiting for an answer. If the host can also detect which conversation is visible, a successful rewrite while its session is hidden leaves a static green star. The star clears when that conversation is displayed; this does not apply a pending result. Blank session rows have no slot. Row actions may temporarily replace the icon on hover, focus, or while the row menu is open.
-- **Get next-step suggestions:** After an agent reply, click **✦** with an empty composer to open suggestions. Each generation produces up to two; picking one fills the draft. Automatic suggestions are off by default. Enabling them adds a model call when an agent reply completes successfully in a top-level session, even if you are viewing another session.
+- **Inspiration:** After an agent reply, click **✦** with an empty composer to open the inspiration list. Each generation produces up to two prompts; choosing one fills the draft. Automatic inspiration is off by default. Enabling it generates inspiration prompts in the background when an agent reply completes successfully in a top-level session, even if you are viewing another session; this adds a model call.
 
 A rewrite can use images and some file contents attached to the draft. When recent context is enabled, the rewrite normally includes the latest complete exchange; short drafts or drafts that refer to earlier discussion may include more recent exchanges and their images. Session lookup is separate and has its own limit in plugin settings. The status bar shows token usage when the provider reports it.
 
 ## Settings
 
-Open **Plugins → View dsh-easy-prompt** to configure the method, shortcut, question limit, session lookup, Stardea, and automatic suggestions. **Show rewrite status in sidebar** is on by default. Turn it off and save to hide all three sidebar indicators immediately without affecting rewrites, follow-up questions, or pending results. Turning it back on shows active rewrites but does not restore old green stars. Choose one of two model sources for rewrites:
+Open **Plugins → View dsh-easy-prompt** to configure the method, shortcut, question limit, session lookup, Completion settings, and automatic inspiration. **Show rewrite status in sidebar** is on by default. Turn it off and save to hide all three sidebar indicators immediately without affecting rewrites, follow-up questions, or pending results. Turning it back on shows active rewrites but does not restore old green stars. Choose one of two model sources for rewrites:
 
 - **Conversation model:** By default, use the session's explicitly selected reasoning effort if supported, otherwise the model default. To override it, choose `low`, `medium`, `high`, `xhigh`, or `max`. An unsupported choice falls back for that request without changing the saved preference. The status bar shows the effort used or why it fell back.
 - **Dedicated model:** Select a separate provider, model, and reasoning effort. Conversation model settings do not affect it.
@@ -49,7 +49,7 @@ A profile override in `cordis.patch.yml` replaces the entire plugin config. The 
     conversationReasoningEffort: follow
 ```
 
-`contextTurns: 0` does not affect session lookup. Next-step suggestions can still use the latest exchange. The legacy `reasoningEffort` field still applies to next-step suggestions that use the conversation model.
+`contextTurns: 0` does not affect session lookup. Inspiration can still use the latest exchange. The legacy `reasoningEffort` field still applies to inspiration generation that uses the conversation model.
 
 **Custom prompts:** Put a same-named Markdown file in `$DSH_HOME/dsh-easy-prompt/prompts/` (the home directory defaults to `~/.dsh` when `DSH_HOME` is unset). If the override is empty or unreadable, the plugin uses the [bundled prompt](prompts/).
 
@@ -61,10 +61,10 @@ The paths below are relative to `/dsh-easy-prompt/api/` on the DSH web server. S
 | --- | --- |
 | `GET config` | Returns only public settings: `defaultMode`, `modes`, `maxRatio`, and `smartContext`. |
 | `POST improve` | Send `text`, with optional `sessionId`, `mode`, `attachments`, and `interactive`. Returns `text` on completion. An `ask: {runId, questions: [{id, question}]}` reply is possible only with `interactive: true` and a non-empty `sessionId`. |
-| `POST stardea` | Send `{runId, questionId}`. Use the `questions[].id` from the current `ask` as `questionId`. |
+| `POST completion` | Send `{runId, questionId}`. Use the `questions[].id` from the current `ask` as `questionId`. |
 | `POST answer` | Send `{runId, answers: [{id, selected, custom}]}`. The `id` identifies the question, `selected` is an array of selected answer texts, and `custom` is a free-text answer. Send `answers: []` to skip. If the reply contains another `ask`, use its new `runId` for subsequent requests until the rewrite returns `text`. |
 | `POST cancel` | Send `{runId}` to cancel a rewrite waiting for an answer. |
-| `POST suggest` | Send `sessionId` and a `request` of `get` to retrieve current suggestions or `more` to generate additional ones. |
+| `POST inspiration` | Send `sessionId` and a `request` of `get` to retrieve current prompts or `more` to generate additional ones. |
 
 ## Migrate from a previous package name
 
@@ -93,4 +93,4 @@ The host and client build output and type declarations in `lib/` are tracked. Up
 
 ## Maintenance and license
 
-Use this project's [issue tracker](https://github.com/TanHonN/dsh-easy-prompt/issues) for bugs and suggestions. Source repository: [Arrosam/dsh-smart-prompt](https://github.com/Arrosam/dsh-smart-prompt). Licensed under [MIT](LICENSE).
+Use this project's [issue tracker](https://github.com/TanHonN/dsh-easy-prompt/issues) for bugs and prompts. Source repository: [Arrosam/dsh-smart-prompt](https://github.com/Arrosam/dsh-smart-prompt). Licensed under [MIT](LICENSE).

@@ -22,7 +22,7 @@ import { Lookups, RoundBudget, WebLookup, type LookupSource, type WebFace } from
 import { normalizeOutput } from './normalize.js'
 import {
   answersPrompt, answersTurn, attachmentsPrompt, buildAttachmentContent, buildSystemPrompt, buildUserMessage,
-  followUpStatus, lookupPrompt, questionsPrompt, skippedTurn, stardeaPrompt, stardeaTurn,
+  followUpStatus, lookupPrompt, questionsPrompt, skippedTurn, completionPrompt, completionTurn,
   type FollowUpState,
 } from './prompts.js'
 import { FOLLOW_UP_POLICY, questionsForReply } from './follow-up-policy.js'
@@ -31,8 +31,8 @@ import { contextTrigger } from './context-trigger.js'
 import { RefineChat, type UsageReport } from './refine-chat.js'
 import { assessRewrite } from './rewrite-quality.js'
 import { SessionLookup } from './session-lookup.js'
-import { DEFAULT_CONVERSATION_EFFORT, DEFAULT_STARDEA_IDEAS, type ConversationEffort } from './settings-fields.js'
-import { IdeaBook, parseIdeas, type Stardea, type StardeaOutcome } from './stardea.js'
+import { DEFAULT_CONVERSATION_EFFORT, DEFAULT_COMPLETION_ANSWERS, type ConversationEffort } from './settings-fields.js'
+import { CandidateAnswerBook, parseCandidateAnswers, type Completion, type CompletionOutcome } from './completion.js'
 import type { AnswerMemory } from './answer-memory.js'
 
 /** Stable error codes the client maps to localized copy. */
@@ -48,9 +48,9 @@ export const ERR = {
   TOOL_CALL: 'TOOL_CALL',
   LENGTH_EXCEEDED: 'LENGTH_EXCEEDED',
   UPSTREAM: 'UPSTREAM',
-  /** A follow-up request (Stardea, answers, cancel) names a refinement or question that is not open. */
+  /** A follow-up request (Completion, answers, cancel) names a refinement or question that is not open. */
   NO_RUN: 'NO_RUN',
-  /** Next-step suggestions were asked for a session with no finished exchange to build on. */
+  /** Inspiration prompts were asked for a session with no finished exchange to build on. */
   NO_CONTEXT: 'NO_CONTEXT',
   UNKNOWN: 'UNKNOWN',
 } as const
@@ -68,9 +68,9 @@ export interface ImproveMeta {
   contextUsed: string
   /** Follow-up questions asked about missing information, and how many the user answered. */
   questions: { asked: number; answered: number }
-  /** Lookup rounds the model used for the rewrite (Stardea rounds not included). */
+  /** Lookup rounds the model used for the rewrite (Completion rounds not included). */
   lookups: number
-  /** Tokens of every model call of the refinement, Stardea included; absent when no call reported any. */
+  /** Tokens of every model call of the refinement, Completion included; absent when no call reported any. */
   usage?: UsageReport
   /** Effort for the model response that supplied the final rewrite. */
   reasoning?: ReasoningReport
@@ -89,10 +89,10 @@ export type { SessionsFace }
 export interface FollowUpQuestion { readonly id: string; readonly question: string; readonly header: string }
 
 /**
- * Asks the user; rejects when the questions are dismissed. `stardea` finds ideas for
+ * Asks the user; rejects when the questions are dismissed. `completion` finds candidate answers for
  * answering one of the questions while they are open.
  */
-export type AskUser = (questions: readonly FollowUpQuestion[], signal: AbortSignal, stardea: Stardea) => Promise<SeamAnswer>
+export type AskUser = (questions: readonly FollowUpQuestion[], signal: AbortSignal, completion: Completion) => Promise<SeamAnswer>
 
 /**
  * Turns of context every refinement carries (user requirement): the last exchange is what
@@ -120,7 +120,7 @@ export interface ImproveDeps {
    * be asked there. Without it the model is not asked for questions at all.
    */
   readonly askUser?: ((sessionId: string) => AskUser | undefined) | undefined
-  /** DSH's web search service, for Stardea ideas; undefined when the host has none. */
+  /** DSH's web search service, for Completion candidate answers; undefined when the host has none. */
   readonly web?: WebFace | undefined
   /** Answers kept across a failed refinement, so retrying the same draft does not ask again. */
   readonly answers?: AnswerMemory | undefined
@@ -146,12 +146,12 @@ export interface ImproveInput {
   readonly attachments?: readonly unknown[]
   /** Most lookup rounds the rewrite steps may use together; 0 (the default) runs none. */
   readonly lookupRounds?: number
-  /** Most new ideas one Stardea request returns; absent means {@link DEFAULT_STARDEA_IDEAS}. */
-  readonly stardeaIdeas?: number
-  /** Most lookup rounds each Stardea request may use; 0 (the default) runs none. */
-  readonly stardeaRounds?: number
-  /** Whether Stardea requests may search the web; off by default. */
-  readonly stardeaWebSearch?: boolean
+  /** Most new candidate answers one Completion request returns; absent means {@link DEFAULT_COMPLETION_ANSWERS}. */
+  readonly completionAnswers?: number
+  /** Most lookup rounds each Completion request may use; 0 (the default) runs none. */
+  readonly completionRounds?: number
+  /** Whether Completion requests may search the web; off by default. */
+  readonly completionWebSearch?: boolean
 }
 
 /**
@@ -169,7 +169,7 @@ const MESSAGE = Object.freeze({
   EMPTY_OUTPUT: '模型没有返回内容，原文未改动',
   UNUSABLE_OUTPUT: '模型没有返回可用内容，原文未改动',
   TOOL_CALL: '模型返回了工具调用而非提示词，原文未改动',
-  NO_IDEAS: '模型没有给出想法',
+  NO_CANDIDATE_ANSWERS: '模型没有给出候选答案',
   NO_RUN: '这次改写已结束或问题不存在',
   upstream: (detail: string): string => '模型调用失败：' + detail + '（原文未改动）',
   lengthExceeded: (chars: number, budget: number, ratio: string): string => '增强结果超出长度上限（' + String(chars) + ' > ' + String(budget)
@@ -185,7 +185,7 @@ function aborted(): ImproveErr {
   return refuse(ERR.ABORTED, MESSAGE.ABORTED)
 }
 
-/** The refusal for a failed model call; shared with next-step suggestions. */
+/** The refusal for a failed model call; shared with inspiration prompts. */
 export function failureOf(failure: CallFailure, cfg: ResolvedConfig): ImproveErr {
   switch (failure.code) {
     case 'TIMEOUT':
@@ -203,7 +203,7 @@ export function failureOf(failure: CallFailure, cfg: ResolvedConfig): ImproveErr
 
 /**
  * The model service and route a request of one session uses, or why there is none. Shared by
- * refinements and next-step suggestions, so both pick the same model the same way.
+ * refinements and inspiration prompts, so both pick the same model the same way.
  *
  * @param deps - host faces (model service, route sources).
  * @param sessionId - the request's session, or '' for none.
@@ -234,17 +234,17 @@ function readRewrite(text: string, questionLimit: number): ReturnType<typeof par
 
 /**
  * The lookup sources of one refinement. The conversation's earlier messages serve the
- * rewrite when it has rounds, and Stardea when the user can be asked and Stardea has
- * rounds; the web serves Stardea only, and only when the user turned it on. Fixed when the
+ * rewrite when it has rounds, and Completion when the user can be asked and Completion has
+ * rounds; the web serves Completion only, and only when the user turned it on. Fixed when the
  * refinement starts, because the tool list is part of every call's cached prefix.
  */
 function lookupSources(deps: ImproveDeps, input: ImproveInput, canAsk: boolean): { session: LookupSource[]; web: LookupSource[] } {
-  const stardeaSearches = canAsk && (input.stardeaRounds ?? 0) > 0
+  const completionSearches = canAsk && (input.completionRounds ?? 0) > 0
   const load = deps.sessionMessages
-  const sessionUsed = (input.lookupRounds ?? 0) > 0 || stardeaSearches
+  const sessionUsed = (input.lookupRounds ?? 0) > 0 || completionSearches
   return {
     session: sessionUsed && input.sessionId !== '' && load !== undefined ? [new SessionLookup(() => load(input.sessionId))] : [],
-    web: stardeaSearches && input.stardeaWebSearch === true && deps.web !== undefined ? [new WebLookup(deps.web)] : [],
+    web: completionSearches && input.completionWebSearch === true && deps.web !== undefined ? [new WebLookup(deps.web)] : [],
   }
 }
 
@@ -254,8 +254,8 @@ function lookupSources(deps: ImproveDeps, input: ImproveInput, canAsk: boolean):
  * Call budget: one generation call; one more when the user answered follow-up
  * questions about missing information; plus at most ONE repair call when a gate
  * complains. Each lookup round the model uses adds one call: the rewrite steps share the
- * rewrite's round limit, and every Stardea request has its own Stardea limit (plus one plain
- * retry if the route refuses tools). Each Stardea request is one more step of the same
+ * rewrite's round limit, and every Completion request has its own Completion limit (plus one plain
+ * retry if the route refuses tools). Each Completion request is one more step of the same
  * conversation.
  *
  * @param deps - host faces (model, route sources, sessions).
@@ -314,8 +314,8 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
 
   const maxQuestions = input.maxQuestions ?? 0
   const lookupRounds = input.lookupRounds ?? 0
-  const stardeaIdeas = input.stardeaIdeas ?? DEFAULT_STARDEA_IDEAS
-  const stardeaRounds = input.stardeaRounds ?? 0
+  const completionAnswers = input.completionAnswers ?? DEFAULT_COMPLETION_ANSWERS
+  const completionRounds = input.completionRounds ?? 0
   // Answers survive a failed refinement so its retry skips the question panel. Keyed by
   // session, so a request without one (scripts) never shares answers.
   const memory = input.sessionId !== '' ? deps.answers : undefined
@@ -333,7 +333,7 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
   // ---- the refinement's one conversation: system prompt and tools fixed from here on ----
   const sources = lookupSources(deps, input, ask !== undefined)
   const instructions = ask !== undefined
-    ? [questionsPrompt(maxQuestions), stardeaPrompt(stardeaIdeas, stardeaRounds), answersPrompt()]
+    ? [questionsPrompt(maxQuestions), completionPrompt(completionAnswers, completionRounds), answersPrompt()]
     : memo !== undefined ? [answersPrompt()] : []
   const chat = new RefineChat({
     llm, route, config: cfg,
@@ -341,7 +341,7 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
     lookups: new Lookups([...sources.session, ...sources.web]),
     system: (withTools) => buildSystemPrompt(input.mode, cfg, [...instructions, ...attachmentExtra, ...(withTools ? [lookupPrompt(lookupRounds)] : [])]),
   })
-  // The rewrite steps share one round budget; the web serves Stardea ideas only.
+  // The rewrite steps share one round budget; the web serves Completion candidate answers only.
   const rewriteBudget = new RoundBudget(lookupRounds)
   const rewriteTools = Lookups.namesOf(sources.session)
   const noTools: ReadonlySet<string> = new Set()
@@ -367,31 +367,31 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
   let parsed = readRewrite(first.text, ask !== undefined ? questionsForReply(policy, questionsLeft) : 0)
   if (parsed.text === '') return refuse(ERR.EMPTY_OUTPUT, MESSAGE.UNUSABLE_OUTPUT)
 
-  // ---- follow-up rounds, with Stardea ideas on request ----
+  // ---- follow-up rounds, with Completion candidate answers on request ----
   // Light runs one round; Standard and Detailed ask one question per round until nothing is
   // missing or the cap is reached (FOLLOW_UP_POLICY).
-  const ideaTools = Lookups.namesOf([...sources.session, ...sources.web])
+  const candidateAnswerTools = Lookups.namesOf([...sources.session, ...sources.web])
   while (ask !== undefined && parsed.questions.length > 0) {
     const asked = parsed.questions
     askedCount += asked.length
     questionsLeft -= asked.length
     const questions = asked.map((question, index) => ({ id: questionId(index), question, header: QUESTION_HEADER }))
-    // Settling the questions stops any idea request still running, so the rewrite never waits for one.
+    // Settling the questions stops any candidate-answer request still running, so the rewrite never waits for one.
     const asking = new AbortController()
-    const ideas = new IdeaBook()
-    const stardea: Stardea = async (id, signal) => {
+    const candidateAnswers = new CandidateAnswerBook()
+    const completion: Completion = async (id, signal) => {
       const question = questions.find((candidate) => candidate.id === id)
       if (question === undefined || asking.signal.aborted) return refuse(ERR.NO_RUN, MESSAGE.NO_RUN)
-      const result = await chat.step({ text: stardeaTurn(id, question.question, ideas.has(id), stardeaIdeas) },
-        new RoundBudget(stardeaRounds), ideaTools, AbortSignal.any([signal, input.signal, asking.signal]))
+      const result = await chat.step({ text: completionTurn(id, question.question, candidateAnswers.has(id), completionAnswers) },
+        new RoundBudget(completionRounds), candidateAnswerTools, AbortSignal.any([signal, input.signal, asking.signal]))
       if (!result.ok) return failureOf(result.failure, cfg)
-      const found = parseIdeas(result.text)
-      if (found.length === 0) return refuse(ERR.EMPTY_OUTPUT, MESSAGE.NO_IDEAS)
-      return { ok: true, ideas: ideas.add(id, found, stardeaIdeas) } satisfies StardeaOutcome
+      const found = parseCandidateAnswers(result.text)
+      if (found.length === 0) return refuse(ERR.EMPTY_OUTPUT, MESSAGE.NO_CANDIDATE_ANSWERS)
+      return { ok: true, candidateAnswers: candidateAnswers.add(id, found, completionAnswers) } satisfies CompletionOutcome
     }
     let reply: SeamAnswer | undefined
     try {
-      reply = await ask(questions, input.signal, stardea)
+      reply = await ask(questions, input.signal, completion)
     } catch {
       // Dismissed: the refinement is cancelled (checked below).
       reply = undefined

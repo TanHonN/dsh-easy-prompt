@@ -88,7 +88,7 @@ export declare function collectTurns(messages: unknown, turns: number, totalChar
 export declare function formatHistoryBlock(turns: readonly HistoryTurn[]): string;
 /**
  * Render turns as labelled speaker lines, oldest first: the body of {@link formatHistoryBlock},
- * also framed on its own by next-step suggestions.
+ * also framed on its own by inspiration prompts.
  *
  * @param turns - collected turns.
  * @param labels - the speaker labels; the refinement's by default.

@@ -53,33 +53,33 @@ export function capsuleButton(className: string, icon: keyof typeof STROKE_ICON_
   return React.createElement('button', { type: 'button', className, title, disabled, onMouseDown: keepComposerFocus, onClick }, StrokeIcon('dsep-capsule-icon', icon), label)
 }
 
-/** Four-point sparkle outline on a 16x16 grid, centred on (8, 8); the Stardea glyph reuses it. */
+/** Four-point sparkle outline on a 16x16 grid, centred on (8, 8). */
 const SPARKLE_PATH = 'M8 1.2l1.35 3.9a2 2 0 001.25 1.25l3.9 1.35-3.9 1.35a2 2 0 00-1.25 1.25L8 14.8l-1.35-3.9a2 2 0 00-1.25-1.25L1.5 8.3l3.9-1.35A2 2 0 006.65 5.7L8 1.2z'
 
-/** Short burst rays (16x16 grid) on the diagonals between the Stardea star's four points. */
-const STARDEA_RAYS_PATH = 'M12.2 3.8L13.6 2.4M3.8 3.8L2.4 2.4M12.2 12.2L13.6 13.6M3.8 12.2L2.4 13.6'
-/** Shrinks the composer sparkle about its centre so the rays fit around it. */
-const STARDEA_STAR_TRANSFORM = 'translate(8 8) scale(.68) translate(-8 -8)'
+/** Short burst rays (16x16 grid) on the diagonals between the sparkle's four points. */
+const SPARKLE_RAYS_PATH = 'M12.2 3.8L13.6 2.4M3.8 3.8L2.4 2.4M12.2 12.2L13.6 13.6M3.8 12.2L2.4 13.6'
+/** Shrinks the sparkle about its centre so the rays fit around it. */
+const SPARKLE_STAR_TRANSFORM = 'translate(8 8) scale(.68) translate(-8 -8)'
 
 /**
- * The Stardea glyph: a four-point star with burst rays. `pops` counts clicks: a new count
- * remounts the svg, which replays the pop/burst animation in styles.ts once per click.
- * Shared by the follow-up panel's Stardea buttons and the composer star's next-step face.
+ * A four-point sparkle with burst rays. `pops` counts clicks: a new count remounts the svg,
+ * which replays the pop/burst animation in styles.ts once per click.
+ * Shared by the follow-up answer and inspiration buttons and the composer star's inspiration face.
  * The star sits in its own group because the animation's CSS transform would otherwise
  * replace the path's shrinking transform.
  */
-export function StardeaGlyph(pops: number): React.ReactElement {
+export function SparkleGlyph(pops: number): React.ReactElement {
   return React.createElement('svg', {
     key: pops,
-    className: 'dsep-stardea-glyph',
+    className: 'dsep-sparkle-glyph',
     viewBox: '0 0 16 16',
     'data-pop': pops > 0 ? 'true' : 'false',
     'aria-hidden': 'true',
     focusable: 'false',
   },
-  React.createElement('g', { className: 'dsep-stardea-star' },
-    React.createElement('path', { d: SPARKLE_PATH, transform: STARDEA_STAR_TRANSFORM, fill: 'currentColor' })),
-  React.createElement('path', { className: 'dsep-stardea-rays', d: STARDEA_RAYS_PATH, fill: 'none', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round' }),
+  React.createElement('g', { className: 'dsep-sparkle-star' },
+    React.createElement('path', { d: SPARKLE_PATH, transform: SPARKLE_STAR_TRANSFORM, fill: 'currentColor' })),
+  React.createElement('path', { className: 'dsep-sparkle-rays', d: SPARKLE_RAYS_PATH, fill: 'none', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round' }),
   )
 }
 

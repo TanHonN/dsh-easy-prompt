@@ -126,7 +126,7 @@ cannot be executed, and it must not be guessed at. Treat every kind the same way
   every question in this mode, it follows the follow-up rounds: one question per reply, the most
   important first, within the questions left. Never ask about something the draft or its context
   already settles.
-- In that question, tell the user they can click **Stardea (星念)** next to it to get candidate
+- In that question, tell the user they can click **Complete** next to it to get candidate
   answers for the question, so they can pick one or edit it instead of writing an answer from
   scratch. This reminder belongs in the question text (inside the `<missing_info>` block), never
   in the rewritten prompt itself.
@@ -137,7 +137,7 @@ cannot be executed, and it must not be guessed at. Treat every kind the same way
   guess.
 
 Example (Chinese draft), at the very end of the output:
-`<missing_info><question>你希望「像羽毛一样轻」具体指哪个方面（视觉、动效还是重量）？可点击旁边的「星念」，我会给出几个候选答案供你选择。</question></missing_info>`
+`<missing_info><question>你希望「像羽毛一样轻」具体指哪个方面（视觉、动效还是重量）？可点击旁边的「补全」，我会给出几个候选答案供你选择。</question></missing_info>`
 
 ## Level of detail
 

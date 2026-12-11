@@ -22,8 +22,8 @@ export const BODY = ['第一稿：先梳理模块职责。', '第二稿：保留
 export const asking = (body, ...questions) =>
   body + '\n<missing_info>\n' + questions.map((q) => '<question>' + q + '</question>').join('\n') + '\n</missing_info>'
 
-/** A Stardea reply proposing `texts` as ideas. */
-export const ideasReply = (texts) => '<ideas>\n' + texts.map((t) => '<idea source="proposal">' + t + '</idea>').join('\n') + '\n</ideas>'
+/** A Completion reply proposing `texts` as candidateAnswers. */
+export const candidateAnswersReply = (texts) => '<candidate_answers>\n' + texts.map((t) => '<candidate_answer source="proposal">' + t + '</candidate_answer>').join('\n') + '\n</candidate_answers>'
 
 // ================================================================ semantic wording
 // Round instructions are checked by meaning, tolerant to rewording.
@@ -98,17 +98,17 @@ export const dismiss = () => () => { throw new Error('ASK_DISMISSED') }
 
 /**
  * Records every card shown; card i is answered by `script[i]`, a function of
- * `(questions, signal, stardea)` as the ask-user seam receives them.
+ * `(questions, signal, completion)` as the ask-user seam receives them.
  */
 export function stubAsk(script) {
   const asked = []
   return {
     asked,
-    askUser: () => async (questions, signal, stardea) => {
+    askUser: () => async (questions, signal, completion) => {
       asked.push(JSON.parse(JSON.stringify(questions)))
       const step = script[asked.length - 1]
       assert.ok(step !== undefined, 'unexpected ask call #' + asked.length + ': ' + JSON.stringify(questions))
-      return step(questions, signal, stardea)
+      return step(questions, signal, completion)
     },
   }
 }

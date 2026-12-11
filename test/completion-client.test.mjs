@@ -1,18 +1,18 @@
-// Stardea (星念), client side. System level: the BUILT client bundle (lib/client.js) booted
+// Completion (candidate answers), client side. System level: the BUILT client bundle (lib/client.js) booted
 // through module.apply(ctx) with a fake cordis context, a fake ui session service
 // (registerPendingInteraction), react-test-renderer and a stubbed global fetch. Expected
-// outcomes come from the Stardea working contract (client UI contract + HTTP API) only.
+// outcomes come from the Completion working contract (client UI contract + HTTP API) only.
 //
 // Techniques:
 //  - Decision table: host capabilities (ctx.inject x uiSession x registerPendingInteraction)
 //    -> follow-up entry registered, `interactive` sent; answer composition per question
-//    (ideas x own words x nothing).
-//  - State transition: idle -> asking (published) -> {Stardea pending -> ideas appended}* ->
+//    (candidateAnswers x own words x nothing).
+//  - State transition: idle -> asking (published) -> {Completion pending -> candidateAnswers appended}* ->
 //    submitted | skipped | closed (unpublished) -> busy -> done | error; busy star click
 //    while /answer is pending -> aborted; deferred uiSession mount (before -> after).
-//  - EP: /stardea outcomes (ideas, ok:false, network rejection); select() inputs (ours,
+//  - EP: /completion outcomes (candidateAnswers, ok:false, network rejection); select() inputs (ours,
 //    another kind, none); locale (en, zh).
-//  - BVA: ideas per click 0 / 2 / 4; token usage all-zero vs present vs absent; checkbox
+//  - BVA: candidateAnswers per click 0 / 2 / 4; token usage all-zero vs present vs absent; checkbox
 //    toggled once vs twice.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -37,19 +37,19 @@ const REWRITTEN = '给 /api/login 接口加上限流，每分钟 100 次。'
 const Q1 = '限流阈值是多少？'
 const Q2 = '按什么维度限流？'
 const QUESTIONS = [{ id: 'q1', question: Q1 }, { id: 'q2', question: Q2 }]
-const IDEAS_A = [
+const CANDIDATE_ANSWERS_A = [
   { id: 'i1', text: '每分钟 100 次', source: 'web' },
   { id: 'i2', text: '每分钟 60 次', source: 'conversation' },
   { id: 'i3', text: '每秒 10 次', source: 'proposal' },
   { id: 'i4', text: '按套餐分级', source: 'proposal' },
 ]
-const IDEAS_B = [{ id: 'i5', text: '每小时 1000 次', source: 'proposal' }, { id: 'i6', text: '突发上限 20', source: 'web' }]
-const IDEAS_Q2 = [{ id: 'i7', text: '按 IP', source: 'conversation' }]
+const CANDIDATE_ANSWERS_B = [{ id: 'i5', text: '每小时 1000 次', source: 'proposal' }, { id: 'i6', text: '突发上限 20', source: 'web' }]
+const CANDIDATE_ANSWERS_Q2 = [{ id: 'i7', text: '按 IP', source: 'conversation' }]
 const OWN_1 = '突发可以放宽'
 const OWN_2 = '按用户和 IP'
 const META = { mode: 'standard', model: 'p/m', ratio: 1.4, ratioLabel: '1.4x', elapsedMs: 2100, anchors: { total: 0, kept: 0, reinjected: 0 }, note: '', contextUsed: 'none' }
 const USAGE = { input: 1200, cached: 3400, output: 560 }
-const NEW_LOCALE_KEYS = ['askTitle', 'askOriginal', 'askOwnWords', 'askSkip', 'askSubmit', 'askCancel', 'stardea', 'stardeaAria', 'tokens']
+const NEW_LOCALE_KEYS = ['askTitle', 'askOriginal', 'askOwnWords', 'askSkip', 'askSubmit', 'askCancel', 'completion', 'completionAria', 'tokens']
 
 /** Harness convention: the translator echoes the key. */
 const t = (key) => key
@@ -155,10 +155,10 @@ const response = (body) => ({ ok: true, status: 200, json: async () => body })
 const reply = (body) => () => response(body)
 const askReply = reply({ ok: true, ask: { runId: RUN, questions: QUESTIONS } })
 const doneReply = (text, meta = META) => reply({ ok: true, text, meta })
-const ideasReply = (ideas) => reply({ ok: true, ideas })
+const candidateAnswersReply = (candidateAnswers) => reply({ ok: true, candidateAnswers })
 
 /**
- * Global fetch stub routed by endpoint (`improve`, `stardea`, `answer`, `cancel`). A route entry
+ * Global fetch stub routed by endpoint (`improve`, `completion`, `answer`, `cancel`). A route entry
  * is a reply function, an Error (rejects), or 'hold' (resolved later with `entry.resolve(body)`).
  * An aborted signal rejects with an AbortError, like the real fetch. /cancel answers { ok: true }
  * unless scripted.
@@ -233,11 +233,11 @@ async function openPanel(env, live) {
   const p = { record, renderer }
   p.root = () => byClass(renderer.root, 'dsep-ask')
   p.questions = () => byClass(renderer.root, 'dsep-ask-q')
-  p.stardea = (i) => byClass(p.questions()[i], 'dsep-stardea')[0]
-  // Assumption: class dsep-idea sits on the <label> (or a wrapper) that holds the checkbox.
-  p.ideas = (i) => byClass(p.questions()[i], 'dsep-idea')
-  p.ideaTexts = (i) => p.ideas(i).map(textOf)
-  p.checkbox = (i, j) => p.ideas(i)[j].findAll((n) => n.type === 'input' && n.props.type === 'checkbox')[0]
+  p.completion = (i) => byClass(p.questions()[i], 'dsep-completion')[0]
+  // Assumption: class dsep-candidate-answer sits on the <label> (or a wrapper) that holds the checkbox.
+  p.candidateAnswers = (i) => byClass(p.questions()[i], 'dsep-candidate-answer')
+  p.candidateAnswerTexts = (i) => p.candidateAnswers(i).map(textOf)
+  p.checkbox = (i, j) => p.candidateAnswers(i)[j].findAll((n) => n.type === 'input' && n.props.type === 'checkbox')[0]
   p.words = (i) => p.questions()[i].findAll((n) => n.type === 'textarea')[0]
   p.errors = (i) => byClass(p.questions()[i], 'dsep-ask-error')
   p.button = (label) => renderer.root.findAll((n) => n.type === 'button' && textOf(n).includes(label))[0]
@@ -265,11 +265,11 @@ function assertJsonPost(entry, endpoint) {
   assert.match(headers['content-type'] ?? '', /application\/json/, endpoint + ' content-type')
 }
 
-/** A question left without ideas and words is either left out or sent empty (contract: both mean skipped). */
+/** A question left without candidateAnswers and words is either left out or sent empty (contract: both mean skipped). */
 function assertSkippedOrAbsent(answers, id) {
   const entry = answers.find((a) => a.id === id)
   if (entry === undefined) return
-  assert.deepEqual(entry.selected ?? [], [], id + ' has no selected ideas')
+  assert.deepEqual(entry.selected ?? [], [], id + ' has no selected candidateAnswers')
   assert.equal((entry.custom ?? '').trim(), '', id + ' has no own words')
 }
 
@@ -387,7 +387,7 @@ test('SC-06 [EP plain success] an interactive refine without questions publishes
   } finally { net.restore() }
 })
 
-test('SC-07 [EP layout] the panel shows its title, the original draft read-only, each question with a Stardea button and an own-words box, Skip, Submit and close', T, async () => {
+test('SC-07 [EP layout] the panel shows its title, the original draft read-only, each question with a Completion button and an own-words box, Skip, Submit and close', T, async () => {
   const env = await boot()
   const net = stubFetch({ improve: [askReply] })
   try {
@@ -408,13 +408,13 @@ test('SC-07 [EP layout] the panel shows its title, the original draft read-only,
     assert.ok(textOf(questions[0]).includes(Q1))
     assert.ok(textOf(questions[1]).includes(Q2))
     for (const i of [0, 1]) {
-      const star = byClass(questions[i], 'dsep-stardea')
-      assert.equal(star.length, 1, 'one Stardea button per question')
-      assert.equal(star[0].props['aria-label'], 'stardeaAria')
-      assert.ok(textOf(star[0]).includes('stardea'), 'visible label')
+      const star = byClass(questions[i], 'dsep-completion')
+      assert.equal(star.length, 1, 'one Completion button per question')
+      assert.equal(star[0].props['aria-label'], 'completionAria')
+      assert.ok(textOf(star[0]).includes('completion'), 'visible label')
       assert.notEqual(star[0].props['data-busy'], 'true')
       assert.notEqual(star[0].props.disabled, true)
-      assert.equal(p.ideas(i).length, 0, 'no ideas before a click')
+      assert.equal(p.candidateAnswers(i).length, 0, 'no candidateAnswers before a click')
       assert.equal(p.words(i)?.props.placeholder, 'askOwnWords')
     }
     assert.ok(p.button('askSkip') !== undefined, 'Skip')
@@ -424,81 +424,81 @@ test('SC-07 [EP layout] the panel shows its title, the original draft read-only,
   } finally { net.restore() }
 })
 
-// ================================================================ Stardea clicks
+// ================================================================ Completion clicks
 
-test('SC-08 [State pending -> ideas] a Stardea click posts runId + questionId, is busy while pending, then lists the ideas as checkboxes', T, async () => {
+test('SC-08 [State pending -> candidateAnswers] a Completion click posts runId + questionId, is busy while pending, then lists the candidateAnswers as checkboxes', T, async () => {
   const env = await boot()
-  const net = stubFetch({ improve: [askReply], stardea: ['hold'] })
+  const net = stubFetch({ improve: [askReply], completion: ['hold'] })
   try {
     const live = await mountComposer(env)
     const p = await openPanel(env, live)
-    await p.press(p.stardea(0))
-    const request = net.to('stardea')[0]
-    assertJsonPost(request, 'stardea')
+    await p.press(p.completion(0))
+    const request = net.to('completion')[0]
+    assertJsonPost(request, 'completion')
     assert.deepEqual(request.body, { runId: RUN, questionId: 'q1' })
-    assert.equal(p.stardea(0).props['data-busy'], 'true', 'busy while pending')
-    assert.equal(p.stardea(0).props.disabled, true, 'disabled while pending')
-    assert.notEqual(p.stardea(1).props['data-busy'], 'true', 'only that question is busy')
+    assert.equal(p.completion(0).props['data-busy'], 'true', 'busy while pending')
+    assert.equal(p.completion(0).props.disabled, true, 'disabled while pending')
+    assert.notEqual(p.completion(1).props['data-busy'], 'true', 'only that question is busy')
 
-    await act(() => { request.resolve({ ok: true, ideas: IDEAS_A }) })
+    await act(() => { request.resolve({ ok: true, candidateAnswers: CANDIDATE_ANSWERS_A }) })
     await flush()
-    assert.notEqual(p.stardea(0).props['data-busy'], 'true')
-    assert.notEqual(p.stardea(0).props.disabled, true)
-    assert.equal(p.ideas(0).length, 4)
-    p.ideaTexts(0).forEach((text, j) => assert.ok(text.includes(IDEAS_A[j].text), text))
+    assert.notEqual(p.completion(0).props['data-busy'], 'true')
+    assert.notEqual(p.completion(0).props.disabled, true)
+    assert.equal(p.candidateAnswers(0).length, 4)
+    p.candidateAnswerTexts(0).forEach((text, j) => assert.ok(text.includes(CANDIDATE_ANSWERS_A[j].text), text))
     for (let j = 0; j < 4; j += 1) {
       const box = p.checkbox(0, j)
-      assert.ok(box !== undefined, 'idea ' + String(j) + ' has a checkbox')
+      assert.ok(box !== undefined, 'candidateAnswer ' + String(j) + ' has a checkbox')
       assert.notEqual(box.props.checked, true, 'not selected yet')
     }
-    assert.equal(p.ideas(1).length, 0, 'the other question has no ideas')
+    assert.equal(p.candidateAnswers(1).length, 0, 'the other question has no candidateAnswers')
   } finally { net.restore() }
 })
 
-test('SC-09 [BVA ideas per click 4 / 2 / 0] later clicks append new ideas after the existing ones; an empty click changes nothing', T, async () => {
+test('SC-09 [BVA candidateAnswers per click 4 / 2 / 0] later clicks append new candidateAnswers after the existing ones; an empty click changes nothing', T, async () => {
   const env = await boot()
-  const net = stubFetch({ improve: [askReply], stardea: [ideasReply(IDEAS_A), ideasReply(IDEAS_B), ideasReply([]), ideasReply(IDEAS_Q2)] })
+  const net = stubFetch({ improve: [askReply], completion: [candidateAnswersReply(CANDIDATE_ANSWERS_A), candidateAnswersReply(CANDIDATE_ANSWERS_B), candidateAnswersReply([]), candidateAnswersReply(CANDIDATE_ANSWERS_Q2)] })
   try {
     const live = await mountComposer(env)
     const p = await openPanel(env, live)
-    await p.press(p.stardea(0))
-    assert.equal(p.ideas(0).length, 4)
-    await p.press(p.stardea(0))
-    const expected = [...IDEAS_A, ...IDEAS_B].map((i) => i.text)
-    assert.equal(p.ideas(0).length, 6, 'appended, not replaced')
-    p.ideaTexts(0).forEach((text, j) => assert.ok(text.includes(expected[j]), 'position ' + String(j) + ': ' + text))
-    await p.press(p.stardea(0))
-    assert.equal(p.ideas(0).length, 6, 'zero new ideas append nothing')
-    await p.press(p.stardea(1))
-    assert.deepEqual(net.to('stardea').map((s) => s.body), [
+    await p.press(p.completion(0))
+    assert.equal(p.candidateAnswers(0).length, 4)
+    await p.press(p.completion(0))
+    const expected = [...CANDIDATE_ANSWERS_A, ...CANDIDATE_ANSWERS_B].map((i) => i.text)
+    assert.equal(p.candidateAnswers(0).length, 6, 'appended, not replaced')
+    p.candidateAnswerTexts(0).forEach((text, j) => assert.ok(text.includes(expected[j]), 'position ' + String(j) + ': ' + text))
+    await p.press(p.completion(0))
+    assert.equal(p.candidateAnswers(0).length, 6, 'zero new candidateAnswers append nothing')
+    await p.press(p.completion(1))
+    assert.deepEqual(net.to('completion').map((s) => s.body), [
       { runId: RUN, questionId: 'q1' }, { runId: RUN, questionId: 'q1' }, { runId: RUN, questionId: 'q1' }, { runId: RUN, questionId: 'q2' },
     ])
-    assert.equal(p.ideas(1).length, 1, 'q2 ideas go under q2')
-    assert.ok(p.ideaTexts(1)[0].includes(IDEAS_Q2[0].text))
-    assert.equal(p.ideas(0).length, 6, 'q1 is unchanged')
+    assert.equal(p.candidateAnswers(1).length, 1, 'q2 candidateAnswers go under q2')
+    assert.ok(p.candidateAnswerTexts(1)[0].includes(CANDIDATE_ANSWERS_Q2[0].text))
+    assert.equal(p.candidateAnswers(0).length, 6, 'q1 is unchanged')
   } finally { net.restore() }
 })
 
-test('SC-10 [EP failure] a failed or rejected Stardea request shows an inline error under that question and keeps its ideas', T, async () => {
+test('SC-10 [EP failure] a failed or rejected Completion request shows an inline error under that question and keeps its candidateAnswers', T, async () => {
   const env = await boot()
   const net = stubFetch({
     improve: [askReply],
-    stardea: [ideasReply(IDEAS_A), reply({ ok: false, code: 'UPSTREAM', message: 'gateway exploded' }), new TypeError('network down')],
+    completion: [candidateAnswersReply(CANDIDATE_ANSWERS_A), reply({ ok: false, code: 'UPSTREAM', message: 'gateway exploded' }), new TypeError('network down')],
   })
   try {
     const live = await mountComposer(env)
     const p = await openPanel(env, live)
-    await p.press(p.stardea(0))
+    await p.press(p.completion(0))
     assert.equal(p.errors(0).length, 0)
-    await p.press(p.stardea(0))
+    await p.press(p.completion(0))
     assert.ok(p.errors(0).length >= 1, 'ok:false -> inline .dsep-ask-error')
-    assert.equal(p.ideas(0).length, 4, 'existing ideas are kept')
-    assert.notEqual(p.stardea(0).props['data-busy'], 'true', 'no longer busy')
+    assert.equal(p.candidateAnswers(0).length, 4, 'existing candidateAnswers are kept')
+    assert.notEqual(p.completion(0).props['data-busy'], 'true', 'no longer busy')
     assert.equal(p.errors(1).length, 0, 'the other question shows no error')
 
-    await p.press(p.stardea(1))
+    await p.press(p.completion(1))
     assert.ok(p.errors(1).length >= 1, 'a rejected fetch -> inline error too')
-    assert.equal(p.ideas(0).length, 4)
+    assert.equal(p.candidateAnswers(0).length, 4)
     assert.equal(env.publishes[0].unpublished, 0, 'the panel stays open')
     assert.deepEqual(live.written, [])
   } finally { net.restore() }
@@ -561,13 +561,13 @@ for (const action of ['askSubmit', 'askSkip', 'askCancel']) {
   })
 }
 
-test('SC-11 [Decision submit] selected idea texts + own words per question go to /answer; the panel goes away; the star is busy; then the draft is replaced and tokens shown', T, async () => {
+test('SC-11 [Decision submit] selected candidateAnswer texts + own words per question go to /answer; the panel goes away; the star is busy; then the draft is replaced and tokens shown', T, async () => {
   const env = await boot()
-  const net = stubFetch({ improve: [askReply], stardea: [ideasReply(IDEAS_A)], answer: ['hold'] })
+  const net = stubFetch({ improve: [askReply], completion: [candidateAnswersReply(CANDIDATE_ANSWERS_A)], answer: ['hold'] })
   try {
     const live = await mountComposer(env)
     const p = await openPanel(env, live)
-    await p.press(p.stardea(0))
+    await p.press(p.completion(0))
     await p.toggle(0, 0)
     await p.toggle(0, 2)
     assert.equal(p.checkbox(0, 0).props.checked, true, 'checked after a click')
@@ -580,8 +580,8 @@ test('SC-11 [Decision submit] selected idea texts + own words per question go to
     assertJsonPost(request, 'answer')
     assert.equal(request.body.runId, RUN)
     const answers = request.body.answers
-    // Order assumption: selected ideas are listed in display order (they were clicked in that order too).
-    assert.deepEqual(answers.find((a) => a.id === 'q1'), { id: 'q1', selected: [IDEAS_A[0].text, IDEAS_A[2].text], custom: OWN_1 })
+    // Order assumption: selected candidateAnswers are listed in display order (they were clicked in that order too).
+    assert.deepEqual(answers.find((a) => a.id === 'q1'), { id: 'q1', selected: [CANDIDATE_ANSWERS_A[0].text, CANDIDATE_ANSWERS_A[2].text], custom: OWN_1 })
     const q2 = answers.find((a) => a.id === 'q2')
     assert.deepEqual([q2?.selected ?? [], q2?.custom], [[], OWN_2], 'own words alone answer q2')
     assert.ok(env.publishes[0].unpublished >= 1, 'unpublished on submit')
@@ -602,13 +602,13 @@ test('SC-11 [Decision submit] selected idea texts + own words per question go to
   } finally { net.restore() }
 })
 
-test('SC-12 [BVA toggle twice] an idea checked and unchecked again is not sent; a question with nothing is skipped', T, async () => {
+test('SC-12 [BVA toggle twice] an candidateAnswer checked and unchecked again is not sent; a question with nothing is skipped', T, async () => {
   const env = await boot()
-  const net = stubFetch({ improve: [askReply], stardea: [ideasReply(IDEAS_A)], answer: [doneReply(REWRITTEN)] })
+  const net = stubFetch({ improve: [askReply], completion: [candidateAnswersReply(CANDIDATE_ANSWERS_A)], answer: [doneReply(REWRITTEN)] })
   try {
     const live = await mountComposer(env)
     const p = await openPanel(env, live)
-    await p.press(p.stardea(0))
+    await p.press(p.completion(0))
     await p.toggle(0, 1)
     await p.toggle(0, 3)
     await p.toggle(0, 1)
@@ -616,7 +616,7 @@ test('SC-12 [BVA toggle twice] an idea checked and unchecked again is not sent; 
     await p.press(p.button('askSubmit'))
     const answers = net.to('answer')[0].body.answers
     const q1 = answers.find((a) => a.id === 'q1')
-    assert.deepEqual(q1?.selected, [IDEAS_A[3].text])
+    assert.deepEqual(q1?.selected, [CANDIDATE_ANSWERS_A[3].text])
     assert.equal((q1?.custom ?? '').trim(), '', 'no own words')
     assertSkippedOrAbsent(answers, 'q2')
     assert.deepEqual(live.written, [REWRITTEN])
@@ -625,11 +625,11 @@ test('SC-12 [BVA toggle twice] an idea checked and unchecked again is not sent; 
 
 test('SC-13 [EP skip] Skip posts answers: [] and the result replaces the draft', T, async () => {
   const env = await boot()
-  const net = stubFetch({ improve: [askReply], stardea: [ideasReply(IDEAS_A)], answer: [doneReply(FIRST_REWRITE)] })
+  const net = stubFetch({ improve: [askReply], completion: [candidateAnswersReply(CANDIDATE_ANSWERS_A)], answer: [doneReply(FIRST_REWRITE)] })
   try {
     const live = await mountComposer(env)
     const p = await openPanel(env, live)
-    await p.press(p.stardea(0))
+    await p.press(p.completion(0))
     await p.toggle(0, 0) // a selection made before Skip is not sent
     await p.press(p.button('askSkip'))
     assert.equal(net.to('answer').length, 1)
@@ -727,7 +727,7 @@ test('SC-17 [BVA tokens] the success bubble shows "<tokens> input(cached) - outp
 
 // ================================================================ locale
 
-test('SC-18 [EP en/zh] both locales carry the panel, Stardea and token copy', T, async () => {
+test('SC-18 [EP en/zh] both locales carry the panel, Completion and token copy', T, async () => {
   const env = await boot()
   const dict = env.locales[NS]
   assert.ok(dict !== undefined, 'the plugin registers its namespace')

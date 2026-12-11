@@ -3,16 +3,16 @@ export declare const PLUGIN_ID = "dsh-easy-prompt";
 export declare const API_PREFIX = "/dsh-easy-prompt/api";
 export declare const POST: Readonly<{
     improve: "improve";
-    stardea: "stardea";
+    completion: "completion";
     answer: "answer";
     cancel: "cancel";
-    suggest: "suggest";
+    inspiration: "inspiration";
 }>;
 export type PostEndpoint = typeof POST[keyof typeof POST];
-/** Reuse suggestions at this point in the conversation, or request additional ones. */
-export declare const SUGGEST_REQUEST: Readonly<{
+/** Reuse prompts at this point in the conversation, or request additional ones. */
+export declare const INSPIRATION_REQUEST: Readonly<{
     get: "get";
     more: "more";
 }>;
-export type SuggestRequest = typeof SUGGEST_REQUEST[keyof typeof SUGGEST_REQUEST];
+export type InspirationRequest = typeof INSPIRATION_REQUEST[keyof typeof INSPIRATION_REQUEST];
 export declare function apiPath(endpoint: PostEndpoint | 'config'): string;

@@ -10,7 +10,7 @@
 //  - BVA: a rewrite just over the positive ceiling and one at it; a very long rewrite
 //    under the default uncapped setting.
 //  - State: saved defaultMode `detailed`; invalid request mode falls back to it.
-//  - Semantic prompt checks: the four required instruction ideas, tolerant to edits.
+//  - Semantic prompt checks: the four required instruction candidateAnswers, tolerant to edits.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -508,7 +508,7 @@ test('DM-10 [EP client settings] three mode choices are listed and saved "detail
 
 // ================================================================ 9. vague-description follow-up rule
 
-test('DM-11 [EP prompt rule] vague qualitative descriptions become follow-up questions with a Stardea hint', async () => {
+test('DM-11 [EP prompt rule] vague qualitative descriptions become follow-up questions with a Completion hint', async () => {
   const detailed = await systemFor('detailed')
   const anyMatch = (patterns) => patterns.some((re) => re.test(detailed))
   const message = (what) => 'the detailed prompt must require ' + what + '; prompt excerpt: ' + detailed.slice(0, 600)
@@ -541,17 +541,17 @@ test('DM-11 [EP prompt rule] vague qualitative descriptions become follow-up que
   ]), message('that the operation must not be invented'))
 
   // 3. The question goes through the existing follow-up-question mechanism, and its text
-  //    points the user at Stardea (星念) for candidate answers.
+  //    points the user at the Complete button (补全) for candidate answers.
   assert.match(detailed, /<missing_info>/i, message('the <missing_info> follow-up block'))
   assert.match(detailed, /<question>/i, message('the <question> follow-up block'))
   assert.ok(anyMatch([
-    /(?:Stardea|星念)[\s\S]{0,240}(?:candidate answers?|候选(?:答案|回答)|ideas?)/i,
-    /(?:candidate answers?|候选(?:答案|回答)|ideas?)[\s\S]{0,240}(?:Stardea|星念)/i,
-  ]), message('a Stardea (星念) hint offering candidate answers'))
+    /(?:Complete button|补全)[\s\S]{0,240}(?:candidate answers?|候选(?:答案|回答)|candidateAnswers?)/i,
+    /(?:candidate answers?|候选(?:答案|回答)|candidateAnswers?)[\s\S]{0,240}(?:Complete button|补全)/i,
+  ]), message('a Complete (补全) hint offering candidate answers'))
   assert.ok(anyMatch([
-    /(?:Stardea|星念)[\s\S]{0,350}(?:<missing_info>|<question>)/i,
-    /(?:<missing_info>|<question>)[\s\S]{0,350}(?:Stardea|星念)/i,
-  ]), message('the Stardea hint inside the follow-up <missing_info>/<question> block'))
+    /(?:Complete button|补全)[\s\S]{0,350}(?:<missing_info>|<question>)/i,
+    /(?:<missing_info>|<question>)[\s\S]{0,350}(?:Complete button|补全)/i,
+  ]), message('the Complete hint inside the follow-up <missing_info>/<question> block'))
 
   // 4. Without follow-up questions (asking unavailable or ended) the phrase becomes a
   //    listed guess under the rewrite; the template no longer requires a (TBD: …) marker.
@@ -580,10 +580,10 @@ test('DM-11 [EP prompt rule] vague qualitative descriptions become follow-up que
       'the detailed template must not require a TBD marker: ' + line)
   }
 
-  // 5. Cheap specificity check: the cheaper modes do not carry the examples or the Stardea
+  // 5. Cheap specificity check: the cheaper modes do not carry the examples or the Complete
   //    hint (they may still carry their own generic "(TBD: ...)" fallback).
   const [standard, light] = await Promise.all([systemFor('standard'), systemFor('light')])
   for (const [mode, system] of [['standard', standard], ['light', light]]) {
-    assert.doesNotMatch(system, /柔和一些|更厚一些|Stardea|星念/i, mode + ' has no vague-description Stardea rule')
+    assert.doesNotMatch(system, /柔和一些|更厚一些|Complete button|补全/i, mode + ' has no vague-description Complete rule')
   }
 })

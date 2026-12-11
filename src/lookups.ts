@@ -1,6 +1,6 @@
 /**
  * Lookups the refinement model may run while it works: the conversation's earlier messages
- * (session-lookup.ts) and, for Stardea ideas, the web through DSH's configured search
+ * (session-lookup.ts) and, for Completion candidate answers, the web through DSH's configured search
  * service (`ctx.web`, the same seam the agent's own `web_search` tool uses).
  *
  * A round is one model response that calls tools; every call in it runs and its output
@@ -19,7 +19,7 @@ const LIMIT = Object.freeze({
   /**
    * Characters of lookup output one refinement keeps in total, so lookups cannot crowd out
    * the draft. The value the single `<session_lookup>` block was capped at before lookups
-   * became tool results; it now spans the whole conversation, Stardea requests included.
+   * became tool results; it now spans the whole conversation, Completion requests included.
    */
   totalChars: 30000,
 })
@@ -49,7 +49,7 @@ export interface LookupResult { readonly callId: string; readonly output: string
 
 /**
  * Lookup rounds one budget may still use. The rewrite steps of a refinement share one
- * budget; every Stardea request gets its own.
+ * budget; every Completion request gets its own.
  */
 export class RoundBudget {
   private used = 0

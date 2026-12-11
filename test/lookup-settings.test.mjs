@@ -8,8 +8,8 @@
 //    locale (en, zh); attachments (none, some, serializer rejects, service missing).
 //  - State transition: idle -> done -> Retry (capsule) and idle -> error -> Retry (bubble),
 //    each re-sending the attachments.
-// Migration (Stardea settings): the primitives stub gains a `Switch`; LS-09 now expects four
-// number inputs (questions, lookup rounds, Stardea ideas, Stardea rounds).
+// Migration (Completion settings): the primitives stub gains a `Switch`; LS-09 now expects four
+// number inputs (questions, lookup rounds, Completion candidateAnswers, Completion rounds).
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -182,7 +182,7 @@ async function mountSection(entry, options) {
 
 // ================================================================ settings section (G2)
 
-test('LS-09 [EP layout] the settings section renders four number inputs (two Stardea fields since 0.13)', async () => {
+test('LS-09 [EP layout] the settings section renders four number inputs (two Completion fields since 0.13)', async () => {
   const { numberInputs } = await mountSection(await bootWithSettings({ defaultMode: 'standard', modelSource: 'conversation' }))
   assert.equal(numberInputs().length, 4)
 })
@@ -486,7 +486,9 @@ test('LS shortcut recorder saves valid keys and clear, supports cancellation, an
   const options = { createNodeMock: (element) => element.props.onKeyDown === undefined ? null : { focus: () => { recordFocuses += 1 } } }
   const h = await mountSection(await bootWithSettings({}, (fields) => saved.push(fields)), options)
   const act = TestRenderer.act
-  const refine = () => h.renderer.root.findByProps({ role: 'group', 'aria-label': 'settingsShortcutRefine' })
+  const shortcutRow = (label) => h.renderer.root.findAllByProps({ className: 'dsep-set-shortcut' })
+    .find((row) => row.findByProps({ className: 'dsep-set-shortcut-label' }).children.includes(label))
+  const refine = () => shortcutRow('settingsShortcutRefine')
   const record = () => refine().find((node) => node.type === 'button' && typeof node.props.onKeyDown === 'function')
   const status = () => refine().findByProps({ role: 'status' }).children
   const key = (code, modifiers = {}) => {
@@ -501,7 +503,7 @@ test('LS shortcut recorder saves valid keys and clear, supports cancellation, an
   assert.deepEqual(status(), ['settingsShortcutInvalid'])
   assert.equal(h.store.getSnapshot().refineShortcut, 'Ctrl+P')
   await key('Escape')
-  assert.equal(record().props['aria-label'], 'settingsShortcutRefine · settingsShortcutRecord')
+  assert.equal(record().props['aria-label'], 'settingsShortcutRefine · settingsShortcutChange')
   await act(async () => record().props.onClick())
   await key('KeyK', { ctrlKey: true, isComposing: true })
   assert.equal(h.store.getSnapshot().refineShortcut, 'Ctrl+P')
@@ -525,7 +527,8 @@ test('LS shortcut recorder saves valid keys and clear, supports cancellation, an
 
   const disabled = await mountSection(await bootWithSettings(saved[1], (fields) => saved.push(fields)), options)
   assert.equal(disabled.store.getSnapshot().refineShortcut, '', 'a saved empty binding stays disabled after reload')
-  const restoredRefine = disabled.renderer.root.findByProps({ role: 'group', 'aria-label': 'settingsShortcutRefine' })
+  const restoredRefine = disabled.renderer.root.findAllByProps({ className: 'dsep-set-shortcut' })
+    .find((row) => row.findByProps({ className: 'dsep-set-shortcut-label' }).children.includes('settingsShortcutRefine'))
   const restore = restoredRefine.findAllByType('button').find((b) => b.children.includes('settingsShortcutRestore'))
   await act(async () => restore.props.onClick())
   assert.equal(recordFocuses, 2, 'restoring also returns focus to Record')
@@ -548,7 +551,7 @@ test('the shortcut panel stages distinct actions and blocks duplicate bindings',
     await act(() => record().props.onKeyDown({ ...nativeEvent, nativeEvent, preventDefault() {}, stopPropagation() {} }))
     await h.rerender()
   }
-  assert.deepEqual(rows().map((row) => row.props['aria-label']), ['settingsShortcutRefine', 'buttonSend', 'revert', 'retry', 'iterate'])
+  assert.deepEqual(rows().map((row) => row.findByProps({ className: 'dsep-set-shortcut-label' }).children[0]), ['settingsShortcutRefine', 'buttonSend', 'revert', 'retry', 'iterate'])
   assert.equal(h.store.getSnapshot().refineAndSendShortcut, 'Ctrl+Shift+P')
   assert.ok(send().findAllByType('span').some((node) => node.children.includes('Ctrl+Shift+P')))
   await bind('KeyK')
@@ -596,7 +599,8 @@ test('result shortcuts start empty, save recorded combinations, and clear like o
   const saved = []
   const h = await mountSection(await bootWithSettings({}, (fields) => saved.push(fields)))
   const act = TestRenderer.act
-  const controls = (label) => h.renderer.root.findByProps({ role: 'group', 'aria-label': label })
+  const controls = (label) => h.renderer.root.findAllByProps({ className: 'dsep-set-shortcut' })
+    .find((row) => row.findByProps({ className: 'dsep-set-shortcut-label' }).children.includes(label))
   const record = async (label, code) => {
     const button = controls(label).find((node) => node.type === 'button' && typeof node.props.onKeyDown === 'function')
     await act(() => button.props.onClick())
@@ -606,7 +610,7 @@ test('result shortcuts start empty, save recorded combinations, and clear like o
   }
   const shortcuts = [['revert', 'KeyU'], ['retry', 'KeyJ'], ['iterate', 'KeyI']]
   for (const [label] of shortcuts) {
-    assert.deepEqual(controls(label).findByType('span').children, ['settingsShortcutUnset'])
+    assert.deepEqual(controls(label).findByProps({ className: 'dsep-set-shortcut-unset' }).children, ['settingsShortcutUnset'])
   }
   await record('revert', 'KeyP')
   assert.equal(h.renderer.root.findByType('form').props['data-invalid'], 'true', 'a result binding cannot shadow Improve')
@@ -619,8 +623,9 @@ test('result shortcuts start empty, save recorded combinations, and clear like o
   await act(() => h.renderer.unmount())
 
   const reloaded = await mountSection(await bootWithSettings(saved[0], (fields) => saved.push(fields)))
-  const iterate = reloaded.renderer.root.findByProps({ role: 'group', 'aria-label': 'iterate' })
-  assert.deepEqual(iterate.findByType('span').children, ['Ctrl+I'])
+  const iterate = reloaded.renderer.root.findAllByProps({ className: 'dsep-set-shortcut' })
+    .find((row) => row.findByProps({ className: 'dsep-set-shortcut-label' }).children.includes('iterate'))
+  assert.deepEqual(iterate.findByProps({ className: 'dsep-set-sr-only' }).children, ['Ctrl+I'])
   const clear = iterate.findAllByType('button').find((button) => button.children.includes('settingsShortcutClear'))
   await act(() => clear.props.onClick())
   await act(() => reloaded.face.save())

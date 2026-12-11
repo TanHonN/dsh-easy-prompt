@@ -13,7 +13,7 @@
  */
 
 import React from 'react'
-import { DEFAULT_AUTO_SUGGEST, DEFAULT_MODE, DEFAULT_REFINE_AND_SEND, DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, MODE_VALUES, SHORTCUT_DEFAULTS, SHOW_SIDEBAR_REFINE_STATUS_FIELD, isOneOf, shortcutOf, type Mode, type ShortcutField } from '../settings-fields.js'
+import { DEFAULT_AUTO_INSPIRATION, DEFAULT_MODE, DEFAULT_REFINE_AND_SEND, DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, MODE_VALUES, SHORTCUT_DEFAULTS, SHOW_SIDEBAR_REFINE_STATUS_FIELD, isOneOf, shortcutOf, type Mode, type ShortcutField } from '../settings-fields.js'
 import { asRecord } from '../values.js'
 import { FIELD } from './settings.js'
 import { setSidebarRefineStatusEnabled } from './store.js'
@@ -116,8 +116,8 @@ export interface ModeState extends Readonly<Record<ShortcutField, string>> {
   readonly mode: Mode
   /** The host serves this plugin's settings and accepts writes; otherwise a slide changes nothing. */
   readonly switchable: boolean
-  /** The saved auto-suggest default, read from the same entry form as the mode. */
-  readonly autoSuggest: boolean
+  /** The saved auto-inspiration default, read from the same entry form as the mode. */
+  readonly autoInspiration: boolean
   readonly refineAndSend: boolean
   /** The profile records that the first-use window was shown or dismissed (see onboarding.ts). */
   readonly onboardingSeen: boolean
@@ -127,7 +127,7 @@ export interface ModeState extends Readonly<Record<ShortcutField, string>> {
 const NO_FORM: ModeState = Object.freeze({
   mode: DEFAULT_MODE,
   switchable: false,
-  autoSuggest: DEFAULT_AUTO_SUGGEST,
+  autoInspiration: DEFAULT_AUTO_INSPIRATION,
   ...SHORTCUT_DEFAULTS,
   refineAndSend: DEFAULT_REFINE_AND_SEND,
   onboardingSeen: false,
@@ -149,12 +149,12 @@ function refresh(): void {
     const showSidebarStatus = value[SHOW_SIDEBAR_REFINE_STATUS_FIELD]
     if (typeof showSidebarStatus === 'boolean') sidebarEnabled = showSidebarStatus
     const saved = value[FIELD.mode]
-    const auto = value[FIELD.autoSuggest]
+    const auto = value[FIELD.autoInspiration]
     const refineAndSend = value[FIELD.refineAndSend]
     next = {
       mode: pending !== null ? pending.mode : isOneOf(saved, MODE_VALUES) ? saved : DEFAULT_MODE,
       switchable: snapshot.status === FORM_READY && snapshot.writable === true,
-      autoSuggest: typeof auto === 'boolean' ? auto : DEFAULT_AUTO_SUGGEST,
+      autoInspiration: typeof auto === 'boolean' ? auto : DEFAULT_AUTO_INSPIRATION,
       refineShortcut: shortcutOf('refineShortcut', value.refineShortcut),
       refineAndSend: typeof refineAndSend === 'boolean' ? refineAndSend : DEFAULT_REFINE_AND_SEND,
       refineAndSendShortcut: shortcutOf('refineAndSendShortcut', value.refineAndSendShortcut),
@@ -165,7 +165,7 @@ function refresh(): void {
     }
   }
   setSidebarRefineStatusEnabled(sidebarEnabled)
-  if (next.mode === state.mode && next.switchable === state.switchable && next.autoSuggest === state.autoSuggest
+  if (next.mode === state.mode && next.switchable === state.switchable && next.autoInspiration === state.autoInspiration
     && next.refineShortcut === state.refineShortcut && next.refineAndSend === state.refineAndSend
     && next.refineAndSendShortcut === state.refineAndSendShortcut && next.revertShortcut === state.revertShortcut
     && next.retryShortcut === state.retryShortcut && next.iterateShortcut === state.iterateShortcut

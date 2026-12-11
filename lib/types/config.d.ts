@@ -20,14 +20,14 @@ export interface LiveSettings {
     readonly maxQuestions: number;
     /** Most rounds of session search/read the rewrite may run; 0 turns its lookups off. */
     readonly sessionLookupRounds: number;
-    /** Most new ideas one Stardea click returns. */
-    readonly stardeaIdeas: number;
-    /** Most lookup rounds one Stardea click may run; 0 proposes ideas without searching. */
-    readonly stardeaRounds: number;
-    /** Whether Stardea may search the web (through DSH's web search service). */
-    readonly stardeaWebSearch: boolean;
-    /** Whether next-step suggestions are generated after every agent reply, without a click. */
-    readonly autoSuggest: boolean;
+    /** Maximum new candidate answers returned by one Completion click. */
+    readonly completionAnswers: number;
+    /** Maximum lookup rounds per Completion click; 0 proposes answers without searching. */
+    readonly completionRounds: number;
+    /** Whether Completion may search the web (through DSH's web search service). */
+    readonly completionWebSearch: boolean;
+    /** Whether inspiration prompts are generated after every agent reply, without a click. */
+    readonly autoInspiration: boolean;
 }
 /** Light-mode length ceiling: the rewrite may reach this multiple of the draft. */
 export declare const DEFAULT_LIGHT_MAX_RATIO = 2;
@@ -78,10 +78,10 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     dedicatedReasoningEffort: z<string, string, "volatile-defined">;
     maxQuestions: z<number, number, "volatile-defined">;
     sessionLookupRounds: z<number, number, "volatile-defined">;
-    stardeaIdeas: z<number, number, "volatile-defined">;
-    stardeaRounds: z<number, number, "volatile-defined">;
-    stardeaWebSearch: z<boolean, boolean, "volatile-defined">;
-    autoSuggest: z<boolean, boolean, "volatile-defined">;
+    completionAnswers: z<number, number, "volatile-defined">;
+    completionRounds: z<number, number, "volatile-defined">;
+    completionWebSearch: z<boolean, boolean, "volatile-defined">;
+    autoInspiration: z<boolean, boolean, "volatile-defined">;
     showSidebarRefineStatus: z<boolean, boolean, "volatile-defined">;
     refineAndSend: z<boolean, boolean, "volatile-defined">;
     refineShortcut: z<string, string, "volatile-defined">;
@@ -113,10 +113,10 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     dedicatedReasoningEffort: z<string, string, "volatile-defined">;
     maxQuestions: z<number, number, "volatile-defined">;
     sessionLookupRounds: z<number, number, "volatile-defined">;
-    stardeaIdeas: z<number, number, "volatile-defined">;
-    stardeaRounds: z<number, number, "volatile-defined">;
-    stardeaWebSearch: z<boolean, boolean, "volatile-defined">;
-    autoSuggest: z<boolean, boolean, "volatile-defined">;
+    completionAnswers: z<number, number, "volatile-defined">;
+    completionRounds: z<number, number, "volatile-defined">;
+    completionWebSearch: z<boolean, boolean, "volatile-defined">;
+    autoInspiration: z<boolean, boolean, "volatile-defined">;
     showSidebarRefineStatus: z<boolean, boolean, "volatile-defined">;
     refineAndSend: z<boolean, boolean, "volatile-defined">;
     refineShortcut: z<string, string, "volatile-defined">;

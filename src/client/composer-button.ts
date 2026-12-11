@@ -8,8 +8,8 @@ import { claimOnboarding, dismissOnboarding } from './onboarding.js'
 import { applyRefine, cancelRefine, draftBaseline, draftMatches, failedIterate, iterateRefine, retryRefine, revertRefine, runImprove } from './refine.js'
 import { useComposerShortcut } from './shortcut.js'
 import { clear, isVisibleRefineSession, refineNavigationRevision, storeFor, type AttachmentSerializer, type DraftBaseline, type InputActionsFace } from './store.js'
-import { autoSuggest, clickSuggest, closeOnEdit, dismissSuggest, doubtSuggestions, retireSuggestions } from './suggest.js'
-import { SUGGEST_RAYS } from './styles.js'
+import { autoInspiration, clickInspiration, closeOnEdit, dismissInspiration, doubtInspiration, retireInspiration } from './inspiration.js'
+import { INSPIRATION_RAYS } from './styles.js'
 import { capsuleButton, keepComposerFocus, ModeIcon, SendIcon } from './ui-controls.js'
 import { useSessionState } from './use-session-state.js'
 
@@ -26,7 +26,7 @@ export interface SeatProps {
   serializeAttachments?: AttachmentSerializer
   /**
    * Selector hook over the session's lifecycle (ui-session); absent on older hosts, where the
-   * star cannot tell whether the agent is replying and suggestions are only made on demand.
+   * star cannot tell whether the agent is replying and prompts are only made on demand.
    */
   useSession?: (selector: (state: unknown) => unknown) => unknown
   t: TFn
@@ -59,11 +59,11 @@ function readAttachmentIds(props: SeatProps): readonly string[] {
 }
 
 /**
- * The Stardea rays the star wears on an empty composer, one arm per corner (styles.ts shows a short
- * dash of each as a ray, or a long one as an arm of the X while the suggestions are open).
+ * The Inspiration rays the star wears on an empty composer, one arm per corner (styles.ts shows a short
+ * dash of each as a ray, or a long one as an arm of the X while the prompts are open).
  */
-function SuggestRays(): React.ReactElement {
-  const { centre, tips, strokeWidth } = SUGGEST_RAYS
+function InspirationRays(): React.ReactElement {
+  const { centre, tips, strokeWidth } = INSPIRATION_RAYS
   return React.createElement('svg', { className: 'dsep-rays', viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' },
     ...tips.map(([x, y], index) => React.createElement('path', {
       key: index,
@@ -85,11 +85,11 @@ interface WrittenResult {
   navigationRevision: number
 }
 
-/** What the session's agent is doing, as far as next-step suggestions care. */
+/** What the session's agent is doing, as far as inspiration prompts care. */
 interface AgentActivity {
   /**
    * The agent is replying now, or a message just sent is on its way to it: there is no finished
-   * reply to suggest from yet.
+   * reply to base inspiration on yet.
    */
   readonly running: boolean
   /** Nothing was ever sent in this session. */
@@ -105,7 +105,7 @@ const SUBMISSION_IN_TRANSCRIPT = 'transcript'
 /**
  * A sent message the host accepted but whose turn has not been observed yet. The composer clears on
  * acceptance while `running` arrives later on a separate status stream; without this the star would
- * show the empty-composer (suggest) state for that gap after every send (user bug report).
+ * show the empty-composer (inspiration) state for that gap after every send (user bug report).
  */
 function hasSubmissionInFlight(state: unknown): boolean {
   const pending = (state as { pendingSubmissions?: unknown } | null)?.pendingSubmissions
@@ -127,10 +127,10 @@ function readActivity(props: SeatProps): AgentActivity {
  * and either cancels while busy. While the composer
  * still holds the refined text it renders as the Revert | Retry capsule instead.
  *
- * On an empty composer a click opens the next-step suggestions instead (suggest.ts), and a click
- * while they are open closes them. The mode glyph then wears the Stardea rays, and while the
- * suggestions are open it fades out and the rays close into an X (user decision). If the agent
- * has not finished a reply, the star opens an explanation instead of asking for suggestions.
+ * On an empty composer a click opens the inspiration prompts instead (inspiration.ts), and a click
+ * while they are open closes them. The mode glyph then wears the Inspiration rays, and while the
+ * prompts are open it fades out and the rays close into an X (user decision). If the agent
+ * has not finished a reply, the star opens an explanation instead of asking for prompts.
  */
 export function ImproveButton(props: SeatProps): React.ReactElement | null {
   const t = props.t
@@ -157,14 +157,14 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
   const state = sessionId !== undefined ? storeFor(sessionId) : null
   const busy = state !== null && state.phase === 'busy'
   const activity = readActivity(props)
-  // An empty composer (attachments do not count: a suggestion only fills in the text): a click
-  // works the next-step suggestions rather than a refine.
-  const suggestMode = !busy && draft.trim() === ''
+  // An empty composer (attachments do not count: a prompt only fills in the text): a click
+  // works the inspiration prompts rather than a refine.
+  const inspirationMode = !busy && draft.trim() === ''
   const actions = props.inputActions ?? null
   const pending = state?.phase === 'pending'
   const conflict = pending && !draftMatches(state.baseline, draft, revision, attachmentIds, actions)
 
-  // Sibling slots can use the mounted composer for suggestions and failure Retry. A
+  // Sibling slots can use the mounted composer for prompts and failure Retry. A
   // request that outlives this slot keeps its baseline, never these mutable input actions.
   React.useLayoutEffect(() => {
     if (state === null) return undefined
@@ -221,9 +221,9 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
   }, [state, sessionId, actions, pending, conflict, frozen, draft, revision, attachmentIds, canSend])
 
   // The star's click and configured shortcut share this action and its disabled check.
-  // On an empty composer the star asks for next-step suggestions, which need a finished reply.
+  // On an empty composer the star asks for inspiration prompts, which need a finished reply.
   const noReplyYet = activity.blank || activity.running
-  const isDisabled = pending || (!busy && (actions === null || (!suggestMode && blocked)))
+  const isDisabled = pending || (!busy && (actions === null || (!inspirationMode && blocked)))
 
   const sendDisabled = !modeState.refineAndSend || (!busy && (pending || !canSend))
   const onSend = (): void => {
@@ -253,43 +253,43 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     }
     if (busy) return
     if (draft.trim() === '') {
-      clickSuggest(sessionId, t, noReplyYet)
+      clickInspiration(sessionId, t, noReplyYet)
       return
     }
     runImprove(sessionId, draft, draftBaseline(draft, revision, attachmentIds, actions), t)
   }, [sessionId, actions, draft, revision, attachmentIds, t, slide.endsSlide, isDisabled, busy, noReplyYet])
 
-  // The suggestions belong to an empty composer: typing (or sending) closes them. Rechecked when the
+  // The prompts belong to an empty composer: typing (or sending) closes them. Rechecked when the
   // popover opens too: a reply that lands after the user started typing must not leave it open.
-  const suggestOpen = state !== null && state.suggest.open
-  React.useEffect(() => { if (sessionId !== undefined) closeOnEdit(sessionId, draft) }, [sessionId, draft, suggestOpen])
+  const inspirationOpen = state !== null && state.inspiration.open
+  React.useEffect(() => { if (sessionId !== undefined) closeOnEdit(sessionId, draft) }, [sessionId, draft, inspirationOpen])
 
-  // Back from another session: replies there went unseen, so the made suggestions wait for the host
-  // to confirm them. Declared before the auto-suggest effect so it runs first on mount.
-  React.useEffect(() => { if (sessionId !== undefined) doubtSuggestions(sessionId) }, [sessionId])
+  // Back from another session: replies there went unseen, so the made prompts wait for the host
+  // to confirm them. Declared before the auto-inspiration effect so it runs first on mount.
+  React.useEffect(() => { if (sessionId !== undefined) doubtInspiration(sessionId) }, [sessionId])
 
   // The explanation is no longer relevant once the reply is ready. Close it before the
-  // auto-suggest effect, so the ordinary setting still controls automatic generation.
+  // auto-inspiration effect, so the ordinary setting still controls automatic generation.
   React.useEffect(() => {
-    if (sessionId !== undefined && !noReplyYet && storeFor(sessionId).suggest.waitingForReply) dismissSuggest(sessionId)
+    if (sessionId !== undefined && !noReplyYet && storeFor(sessionId).inspiration.waitingForReply) dismissInspiration(sessionId)
   }, [sessionId, noReplyYet])
 
-  // Auto-suggest: whenever the session shows (it returns) and whenever the agent finishes a reply,
-  // fetch that reply's suggestions; the host made them already, or makes them once.
+  // Auto-inspiration: whenever the session shows (it returns) and whenever the agent finishes a reply,
+  // fetch that reply's prompts; the host made them already, or makes them once.
   const draftNow = React.useRef(draft)
   draftNow.current = draft
-  const auto = modeState.autoSuggest && !activity.blank
+  const auto = modeState.autoInspiration && !activity.blank
   React.useEffect(() => {
     if (sessionId === undefined || !auto || activity.running) return
-    void autoSuggest(sessionId, () => draftNow.current, t)
+    void autoInspiration(sessionId, () => draftNow.current, t)
   }, [sessionId, auto, activity.running, t])
-  // A message was sent and the agent is replying: the suggestions belong to the reply before it.
-  React.useEffect(() => { if (sessionId !== undefined && activity.running) retireSuggestions(sessionId) }, [sessionId, activity.running])
+  // A message was sent and the agent is replying: the prompts belong to the reply before it.
+  React.useEffect(() => { if (sessionId !== undefined && activity.running) retireInspiration(sessionId) }, [sessionId, activity.running])
 
   const action = busy
     ? t('buttonTitleBusy')
-    : suggestMode
-      ? suggestOpen ? t('suggestCloseTitle') : noReplyYet ? t('suggestWaitTitle') : t('suggestTitle')
+    : inspirationMode
+      ? inspirationOpen ? t('inspirationCloseTitle') : noReplyYet ? t('inspirationWaitTitle') : t('inspirationTitle')
       : commandOnly ? t('commandOnlyTitle') : split.command !== '' ? t('buttonTitleCommand') : t('buttonTitle')
   const title = modeState.switchable ? action + '\n' + t('starDragHint') : action
 
@@ -370,11 +370,11 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     'data-mode': modeState.mode,
     'data-split': modeState.refineAndSend ? 'true' : undefined,
     'data-send-busy': busy && state?.sendIntent?.eligible === true ? 'true' : undefined,
-    // The waiting explanation uses the same close glyph as the suggestions.
-    'data-suggest': suggestMode && !isDisabled ? (suggestOpen ? 'open' : noReplyYet ? undefined : 'ready') : undefined,
+    // The waiting explanation uses the same close glyph as the prompts.
+    'data-inspiration': inspirationMode && !isDisabled ? (inspirationOpen ? 'open' : noReplyYet ? undefined : 'ready') : undefined,
     // A draft the star can act on: its rim turns blue, so it reads as active in its other role
-    // (refine rather than next-step suggestions; user decision). Not while it is disabled.
-    'data-armed': !suggestMode && !isDisabled ? 'true' : undefined,
+    // (refine rather than inspiration prompts; user decision). Not while it is disabled.
+    'data-armed': !inspirationMode && !isDisabled ? 'true' : undefined,
     ...slide.handlers,
     onPointerDown: (event: React.PointerEvent<HTMLElement>): void => {
       const target = event.target as Element | undefined
@@ -386,14 +386,14 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     className: 'dsep-btn',
     onMouseDown: keepComposerFocus,
     disabled: isDisabled,
-    'aria-label': busy ? t('buttonTitleBusy') : suggestMode ? t('suggestAria') : t('buttonAria'),
-    'aria-expanded': suggestMode ? suggestOpen : undefined,
+    'aria-label': busy ? t('buttonTitleBusy') : inspirationMode ? t('inspirationAria') : t('buttonAria'),
+    'aria-expanded': inspirationMode ? inspirationOpen : undefined,
     'data-mode': modeState.mode,
     title,
     onClick,
   },
   ModeIcon('dsep-icon', modeState.mode),
-  SuggestRays(),
+  InspirationRays(),
   ),
   modeState.refineAndSend ? React.createElement('button', {
     type: 'button',

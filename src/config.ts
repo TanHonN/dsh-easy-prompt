@@ -8,9 +8,9 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import z from '@deepseek-ai/schemastery'
 import {
-  CONVERSATION_EFFORT_VALUES, DEFAULT_AUTO_SUGGEST, DEFAULT_CONVERSATION_EFFORT, DEFAULT_LOOKUP_ROUNDS, DEFAULT_MAX_QUESTIONS, DEFAULT_MODE, DEFAULT_MODEL_SOURCE, DEFAULT_REFINE_AND_SEND,
-  DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, DEFAULT_STARDEA_IDEAS, DEFAULT_STARDEA_ROUNDS, DEFAULT_STARDEA_WEB_SEARCH, MAX_LOOKUP_ROUNDS, MAX_STARDEA_IDEAS, MAX_STARDEA_ROUNDS,
-  MIN_LOOKUP_ROUNDS, MIN_MAX_QUESTIONS, MIN_STARDEA_IDEAS, MIN_STARDEA_ROUNDS, MODE_VALUES, MODEL_SOURCE_VALUES, REFINE_SHORTCUT_PATTERN, SHORTCUT_DEFAULTS, SHOW_SIDEBAR_REFINE_STATUS_FIELD, isOneOf, type ConversationEffort, type Mode, type ModelSource,
+  CONVERSATION_EFFORT_VALUES, DEFAULT_AUTO_INSPIRATION, DEFAULT_CONVERSATION_EFFORT, DEFAULT_LOOKUP_ROUNDS, DEFAULT_MAX_QUESTIONS, DEFAULT_MODE, DEFAULT_MODEL_SOURCE, DEFAULT_REFINE_AND_SEND,
+  DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, DEFAULT_COMPLETION_ANSWERS, DEFAULT_COMPLETION_ROUNDS, DEFAULT_COMPLETION_WEB_SEARCH, MAX_LOOKUP_ROUNDS, MAX_COMPLETION_ANSWERS, MAX_COMPLETION_ROUNDS,
+  MIN_LOOKUP_ROUNDS, MIN_MAX_QUESTIONS, MIN_COMPLETION_ANSWERS, MIN_COMPLETION_ROUNDS, MODE_VALUES, MODEL_SOURCE_VALUES, REFINE_SHORTCUT_PATTERN, SHORTCUT_DEFAULTS, SHOW_SIDEBAR_REFINE_STATUS_FIELD, isOneOf, type ConversationEffort, type Mode, type ModelSource,
 } from './settings-fields.js'
 import { asRecord, trimmedText } from './values.js'
 
@@ -30,14 +30,14 @@ export interface LiveSettings {
   readonly maxQuestions: number
   /** Most rounds of session search/read the rewrite may run; 0 turns its lookups off. */
   readonly sessionLookupRounds: number
-  /** Most new ideas one Stardea click returns. */
-  readonly stardeaIdeas: number
-  /** Most lookup rounds one Stardea click may run; 0 proposes ideas without searching. */
-  readonly stardeaRounds: number
-  /** Whether Stardea may search the web (through DSH's web search service). */
-  readonly stardeaWebSearch: boolean
-  /** Whether next-step suggestions are generated after every agent reply, without a click. */
-  readonly autoSuggest: boolean
+  /** Maximum new candidate answers returned by one Completion click. */
+  readonly completionAnswers: number
+  /** Maximum lookup rounds per Completion click; 0 proposes answers without searching. */
+  readonly completionRounds: number
+  /** Whether Completion may search the web (through DSH's web search service). */
+  readonly completionWebSearch: boolean
+  /** Whether inspiration prompts are generated after every agent reply, without a click. */
+  readonly autoInspiration: boolean
 }
 
 /** Light-mode length ceiling: the rewrite may reach this multiple of the draft. */
@@ -117,10 +117,10 @@ export const Config = z.object({
   dedicatedReasoningEffort: z.string().default('').volatile(),
   maxQuestions: z.natural().min(MIN_MAX_QUESTIONS).default(DEFAULT_MAX_QUESTIONS).volatile(),
   sessionLookupRounds: z.natural().max(MAX_LOOKUP_ROUNDS).default(DEFAULT_LOOKUP_ROUNDS).volatile(),
-  stardeaIdeas: z.natural().min(MIN_STARDEA_IDEAS).max(MAX_STARDEA_IDEAS).default(DEFAULT_STARDEA_IDEAS).volatile(),
-  stardeaRounds: z.natural().max(MAX_STARDEA_ROUNDS).default(DEFAULT_STARDEA_ROUNDS).volatile(),
-  stardeaWebSearch: z.boolean().default(DEFAULT_STARDEA_WEB_SEARCH).volatile(),
-  autoSuggest: z.boolean().default(DEFAULT_AUTO_SUGGEST).volatile(),
+  completionAnswers: z.natural().min(MIN_COMPLETION_ANSWERS).max(MAX_COMPLETION_ANSWERS).default(DEFAULT_COMPLETION_ANSWERS).volatile(),
+  completionRounds: z.natural().max(MAX_COMPLETION_ROUNDS).default(DEFAULT_COMPLETION_ROUNDS).volatile(),
+  completionWebSearch: z.boolean().default(DEFAULT_COMPLETION_WEB_SEARCH).volatile(),
+  autoInspiration: z.boolean().default(DEFAULT_AUTO_INSPIRATION).volatile(),
   [SHOW_SIDEBAR_REFINE_STATUS_FIELD]: z.boolean().default(DEFAULT_SHOW_SIDEBAR_REFINE_STATUS).volatile(),
   refineAndSend: z.boolean().default(DEFAULT_REFINE_AND_SEND).volatile(),
   refineShortcut: z.string().pattern(REFINE_SHORTCUT_PATTERN).default(SHORTCUT_DEFAULTS.refineShortcut).volatile(),
@@ -164,10 +164,10 @@ export function readLiveSettings(raw: unknown): LiveSettings {
     reasoningEffort: trimmedText(live(c.dedicatedReasoningEffort)),
     maxQuestions: wholeInRange(live(c.maxQuestions), MIN_MAX_QUESTIONS, Infinity, DEFAULT_MAX_QUESTIONS),
     sessionLookupRounds: wholeInRange(live(c.sessionLookupRounds), MIN_LOOKUP_ROUNDS, MAX_LOOKUP_ROUNDS, DEFAULT_LOOKUP_ROUNDS),
-    stardeaIdeas: wholeInRange(live(c.stardeaIdeas), MIN_STARDEA_IDEAS, MAX_STARDEA_IDEAS, DEFAULT_STARDEA_IDEAS),
-    stardeaRounds: wholeInRange(live(c.stardeaRounds), MIN_STARDEA_ROUNDS, MAX_STARDEA_ROUNDS, DEFAULT_STARDEA_ROUNDS),
-    stardeaWebSearch: flag(live(c.stardeaWebSearch), DEFAULT_STARDEA_WEB_SEARCH),
-    autoSuggest: flag(live(c.autoSuggest), DEFAULT_AUTO_SUGGEST),
+    completionAnswers: wholeInRange(live(c.completionAnswers), MIN_COMPLETION_ANSWERS, MAX_COMPLETION_ANSWERS, DEFAULT_COMPLETION_ANSWERS),
+    completionRounds: wholeInRange(live(c.completionRounds), MIN_COMPLETION_ROUNDS, MAX_COMPLETION_ROUNDS, DEFAULT_COMPLETION_ROUNDS),
+    completionWebSearch: flag(live(c.completionWebSearch), DEFAULT_COMPLETION_WEB_SEARCH),
+    autoInspiration: flag(live(c.autoInspiration), DEFAULT_AUTO_INSPIRATION),
   }
 }
 

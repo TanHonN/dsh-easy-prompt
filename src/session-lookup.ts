@@ -1,7 +1,7 @@
 /**
  * Session lookups: two small tools the refinement model may call when the draft depends
  * on something said earlier in the conversation that the attached context does not hold,
- * or while it looks for ideas to answer a follow-up question (Stardea).
+ * or while it finds candidate answers to a follow-up question (Completion).
  *
  * Only what the user typed and what the assistant replied is searchable, through the same
  * message filter as the smart-context path (`speakerOf` in history.ts): tool results and

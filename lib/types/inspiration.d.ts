@@ -1,34 +1,34 @@
 /**
- * Next-step suggestions: predictions of the message the user is most likely to type next, read
+ * Inspiration prompts for the message the user is most likely to type next, read
  * from the latest turns of the conversation and written in the user's voice. Offered while the
  * composer is empty, in every mode.
  *
- * One model call per generation, with the latest turns as context and no tools. Suggestions
+ * One model call per generation, with the latest turns as context and no tools. Inspiration
  * belong to one point of the conversation (its {@link conversationKey}):
  * asking again for the same point returns the ones already made, asking for more avoids all of
- * them, and a new agent reply starts afresh. {@link NextStepBook} keeps them per session, so the
+ * them, and a new agent reply starts afresh. {@link InspirationBook} keeps them per session, so the
  * automatic run after an agent reply and the user's click share one result.
  *
- * @module dsh-easy-prompt/next-steps
+ * @module dsh-easy-prompt/inspiration
  */
 import type { ResolvedConfig } from './config.js';
 import { type LlmFace, type Route } from './llm-call.js';
 import { type ImproveErr } from './orchestrate.js';
-/** Suggestions per request (user decision: two, one row of the popover's cards). */
-export declare const SUGGESTION_COUNT = 2;
-/** Suggestions for one point of a conversation. */
-export interface NextSteps {
+/** Inspiration per request (user decision: two, one row of the popover's cards). */
+export declare const INSPIRATION_PROMPT_COUNT = 2;
+/** Inspiration for one point of a conversation. */
+export interface Inspiration {
     /** The conversation point they were made for. */
     readonly key: string;
-    /** Every suggestion made for it, oldest first. */
-    readonly suggestions: readonly string[];
+    /** Every prompt made for it, oldest first. */
+    readonly prompts: readonly string[];
 }
 /** What a request returns. */
-export type NextStepsOutcome = {
+export type InspirationOutcome = {
     readonly ok: true;
-} & NextSteps | ImproveErr;
+} & Inspiration | ImproveErr;
 /** Everything one generation needs from the host. */
-export interface NextStepContext {
+export interface InspirationContext {
     readonly llm: LlmFace;
     readonly route: Route;
     readonly config: ResolvedConfig;
@@ -44,43 +44,43 @@ export interface NextStepContext {
  */
 export declare function conversationKey(messages: unknown): string;
 /**
- * Read the suggestions out of a model reply.
+ * Read the prompts out of a model reply.
  *
  * @param raw - the model reply.
- * @param avoid - suggestions already made; a repeat (ignoring case and spacing) is dropped.
- * @param max - most suggestions to keep.
- * @returns new, distinct, single-line suggestions in reply order.
+ * @param avoid - prompts already made; a repeat (ignoring case and spacing) is dropped.
+ * @param max - most prompts to keep.
+ * @returns new, distinct, single-line prompts in reply order.
  */
-export declare function parseSuggestions(raw: string, avoid: readonly string[], max: number): string[];
-/** Next-step suggestions per session, for one plugin instance. */
-export declare class NextStepBook {
+export declare function parseInspiration(raw: string, avoid: readonly string[], max: number): string[];
+/** Inspiration prompts per session, for one plugin instance. */
+export declare class InspirationBook {
     private readonly entries;
     private readonly stop;
     /**
-     * The suggestions made for the conversation's current point, or none.
+     * The prompts made for the conversation's current point, or none.
      *
      * @param sessionId - the session.
      * @param key - its current {@link conversationKey}.
      * @returns them, waiting for a generation still running; undefined when none were made.
      */
-    peek(sessionId: string, key: string): Promise<NextStepsOutcome | undefined>;
+    peek(sessionId: string, key: string): Promise<InspirationOutcome | undefined>;
     /**
-     * The suggestions for the conversation's current point. With `more`, or when none were made
+     * The prompts for the conversation's current point. With `more`, or when none were made
      * yet, the model is asked for new ones (avoiding every earlier one); otherwise the ones made
      * are returned as they are. Requests for one point share one generation.
      *
      * @param sessionId - the session.
      * @param context - what a generation needs; its messages decide the point.
-     * @param more - ask for new suggestions even when some exist.
+     * @param more - ask for new prompts even when some exist.
      * @param signal - the caller leaving; a shared generation keeps running for the others.
-     * @returns every suggestion for the point, or why there are none (earlier ones are kept).
+     * @returns every prompt for the point, or why there are none (earlier ones are kept).
      */
-    request(sessionId: string, context: NextStepContext, more: boolean, signal: AbortSignal): Promise<NextStepsOutcome>;
+    request(sessionId: string, context: InspirationContext, more: boolean, signal: AbortSignal): Promise<InspirationOutcome>;
     /**
-     * New suggestions for a "more" request. One that arrives while a generation for the same point
+     * New prompts for a "more" request. One that arrives while a generation for the same point
      * is running (the automatic one after an agent reply, or a first click) waits for it and then
      * makes its own, avoiding what that one made. Joining it instead answered the click with the
-     * running generation's suggestions, so the user saw the automatic ones in place of new ones.
+     * running generation's prompts, so the user saw the automatic ones in place of new ones.
      */
     private more;
     /** Abort every generation; the book is unusable afterwards. */

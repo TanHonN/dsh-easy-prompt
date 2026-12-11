@@ -34,21 +34,21 @@ export declare function attachmentsPrompt(): string;
 /** The instruction for the rewrite that folds the user's answers in. */
 export declare function answersPrompt(): string;
 /**
- * The instruction for Stardea idea requests, part of the system prompt whenever the user
+ * The instruction for Completion candidate-answer requests, part of the system prompt whenever the user
  * can be asked follow-up questions.
  *
- * @param maxIdeas - most ideas one request may return.
+ * @param maxCandidateAnswers - most candidate answers one request may return.
  * @param maxRounds - most lookup rounds one request may use.
  * @returns the prompt text.
  */
-export declare function stardeaPrompt(maxIdeas: number, maxRounds: number): string;
+export declare function completionPrompt(maxCandidateAnswers: number, maxRounds: number): string;
 /**
- * The system prompt of a next-step suggestion request.
+ * The system prompt for an Inspiration request.
  *
- * @param count - how many suggestions one request asks for.
+ * @param count - how many prompts one request asks for.
  * @returns the prompt text.
  */
-export declare function nextStepsPrompt(count: number): string;
+export declare function inspirationPrompt(count: number): string;
 /**
  * The user turn carrying the answers, sent after the first rewrite in the same conversation.
  *
@@ -78,15 +78,15 @@ export type FollowUpState = {
  */
 export declare function followUpStatus(state: FollowUpState): string;
 /**
- * The user turn asking for ideas for one follow-up question.
+ * The user turn asking for candidate answers for one follow-up question.
  *
  * @param questionId - the question's id.
  * @param question - the question text (model-written, escaped here).
- * @param more - whether ideas were already proposed for it.
- * @param maxIdeas - most ideas this request may return.
+ * @param more - whether candidate answers were already proposed for it.
+ * @param maxCandidateAnswers - maximum number of candidate answers this request may return.
  * @returns the turn text.
  */
-export declare function stardeaTurn(questionId: string, question: string, more: boolean, maxIdeas: number): string;
+export declare function completionTurn(questionId: string, question: string, more: boolean, maxCandidateAnswers: number): string;
 /**
  * Assemble the system prompt for one call.
  *

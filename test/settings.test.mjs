@@ -24,7 +24,7 @@ test('onboardingSeen is a volatile profile field defaulting to false, so the cli
 test('settings defaults: standard mode, conversation model, no dedicated route', () => {
   assert.deepEqual(readLiveSettings(Config({})), {
     mode: 'standard', modelSource: 'conversation', conversationReasoningEffort: 'follow', provider: '', model: '', reasoningEffort: '', maxQuestions: 5,
-    sessionLookupRounds: 3, stardeaIdeas: 4, stardeaRounds: 1, stardeaWebSearch: false, autoSuggest: false,
+    sessionLookupRounds: 3, completionAnswers: 4, completionRounds: 1, completionWebSearch: false, autoInspiration: false,
   })
 })
 

@@ -2,7 +2,7 @@
  * Refinements waiting for the user's answers to their follow-up questions.
  *
  * A refinement that asks questions spans several HTTP requests: `/improve` starts it and
- * returns the questions, `/stardea` asks for ideas while they are open, and `/answer`
+ * returns the questions, `/completion` requests candidate answers while they are open, and `/answer`
  * hands over the answers and returns the final result (`/cancel` ends it instead). The
  * refinement itself keeps running in between, awaiting the answers, so its conversation
  * (refine-chat.ts) and everything it looked up stay in memory for the later requests.
@@ -15,7 +15,7 @@
 import { randomUUID } from 'node:crypto'
 import { ERR, type AskUser, type FollowUpQuestion, type ImproveOutcome } from './orchestrate.js'
 import type { SeamAnswer } from './questions.js'
-import type { Stardea, StardeaOutcome } from './stardea.js'
+import type { Completion, CompletionOutcome } from './completion.js'
 import { errorMessage } from './values.js'
 
 /** What one request of a refinement gets back: its questions, or its final outcome. */
@@ -30,7 +30,7 @@ const MESSAGE = Object.freeze({
 })
 
 /** A request naming no open refinement. */
-export const NO_RUN: StardeaOutcome = Object.freeze({ ok: false, code: ERR.NO_RUN, message: MESSAGE.noRun })
+export const NO_RUN: CompletionOutcome = Object.freeze({ ok: false, code: ERR.NO_RUN, message: MESSAGE.noRun })
 
 /** A promise with its resolver (the project targets ES2023, before `Promise.withResolvers`). */
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
@@ -60,7 +60,7 @@ class Relay {
 interface OpenRun {
   readonly sessionId: string
   readonly relay: Relay
-  readonly stardea: Stardea
+  readonly completion: Completion
   /** Ends the refinement: aborts whatever it is doing. */
   readonly controller: AbortController
   readonly answer: (reply: SeamAnswer) => void
@@ -93,12 +93,12 @@ export class FollowUpDesk {
     let runId: string | undefined
     const release = follow(signal, controller)
 
-    const ask: AskUser = (questions, _signal, stardea) => new Promise<SeamAnswer>((resolve, reject) => {
+    const ask: AskUser = (questions, _signal, completion) => new Promise<SeamAnswer>((resolve, reject) => {
       // The starting request has its reply now; only /answer or /cancel may end the refinement.
       release()
       runId = randomUUID()
       this.runs.set(runId, {
-        sessionId, relay, stardea, controller,
+        sessionId, relay, completion, controller,
         answer: resolve,
         dismiss: () => { reject(new Error(MESSAGE.dismissed)) },
       })
@@ -117,15 +117,15 @@ export class FollowUpDesk {
   }
 
   /**
-   * Ask for ideas for one open question.
+   * Request candidate answers for one open question.
    *
    * @param runId - the refinement.
    * @param questionId - the question.
    * @param signal - cancels this request only.
    */
-  stardea(runId: string, questionId: string, signal: AbortSignal): Promise<StardeaOutcome> {
+  completion(runId: string, questionId: string, signal: AbortSignal): Promise<CompletionOutcome> {
     const run = this.runs.get(runId)
-    return run !== undefined ? run.stardea(questionId, signal) : Promise.resolve(NO_RUN)
+    return run !== undefined ? run.completion(questionId, signal) : Promise.resolve(NO_RUN)
   }
 
   /**

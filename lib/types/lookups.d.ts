@@ -1,6 +1,6 @@
 /**
  * Lookups the refinement model may run while it works: the conversation's earlier messages
- * (session-lookup.ts) and, for Stardea ideas, the web through DSH's configured search
+ * (session-lookup.ts) and, for Completion candidate answers, the web through DSH's configured search
  * service (`ctx.web`, the same seam the agent's own `web_search` tool uses).
  *
  * A round is one model response that calls tools; every call in it runs and its output
@@ -25,7 +25,7 @@ export interface LookupResult {
 }
 /**
  * Lookup rounds one budget may still use. The rewrite steps of a refinement share one
- * budget; every Stardea request gets its own.
+ * budget; every Completion request gets its own.
  */
 export declare class RoundBudget {
     private readonly max;

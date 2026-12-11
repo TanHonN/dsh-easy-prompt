@@ -12,7 +12,7 @@ questions, so:
   language as the draft.
 - Still write the full rewrite first, with "(TBD: ...)" where the information is missing.
 - Only the first rewrite may carry this block. Never add it to a rewrite that folds in answers, to a
-  repair, or to a reply with ideas.
+  repair, or to a reply with candidate answers.
 
 Format, exactly, at the very end of your output:
 

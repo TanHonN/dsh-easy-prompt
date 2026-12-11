@@ -140,7 +140,7 @@ test('RR-04 [EP] a non-POST improve answers 405 UNKNOWN', async () => {
 
 test('each command has an exact POST path and accepts one optional trailing slash', async () => {
   const { route } = mountPlugin(undefined)
-  for (const command of ['improve', 'answer', 'cancel', 'stardea', 'suggest']) {
+  for (const command of ['improve', 'answer', 'cancel', 'completion', 'inspiration']) {
     for (const suffix of ['', '/']) {
       const url = `${API}/${command}${suffix}`
       assert.equal((await request(route, 'GET', url)).status, 405, url)
@@ -345,7 +345,7 @@ test('RR-18 [BVA] maxQuestions: whole number >= 1, else 5', () => {
 })
 
 test('RR-19 [EP] null / non-object raw settings resolve to defaults', () => {
-  const expected = { mode: 'standard', modelSource: 'conversation', conversationReasoningEffort: 'follow', provider: '', model: '', reasoningEffort: '', maxQuestions: 5, sessionLookupRounds: 3, stardeaIdeas: 4, stardeaRounds: 1, stardeaWebSearch: false, autoSuggest: false }
+  const expected = { mode: 'standard', modelSource: 'conversation', conversationReasoningEffort: 'follow', provider: '', model: '', reasoningEffort: '', maxQuestions: 5, sessionLookupRounds: 3, completionAnswers: 4, completionRounds: 1, completionWebSearch: false, autoInspiration: false }
   for (const raw of [undefined, null, 'light']) assert.deepEqual(readLiveSettings(raw), expected, String(raw))
 })
 

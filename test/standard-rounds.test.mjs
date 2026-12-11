@@ -21,11 +21,11 @@ import { improveDraft } from '../lib/orchestrate.js'
 import { resolveConfig } from '../lib/config.js'
 import { buildSystemPrompt, modePrompt } from '../lib/prompts.js'
 import { AnswerMemory } from '../lib/answer-memory.js'
-import { loadBaseline, readBaselinePrompt } from './support/baseline.mjs'
+import { loadBaseline, normalizeBaselineFeatureNames, normalizePromptText, readBaselinePrompt } from './support/baseline.mjs'
 import {
   ANS, ASK_AGAIN, DRAFT, GUESS, LISTED, LIST_GUESSES, NO_MORE, ONE_PER_REPLY, PROHIBITION, Q, SKIPPED,
   answer, answerAll, asking, assertGuessTurn, assertOneQuestionPerCard, assertStripped, cancel, dismiss, endingNote,
-  firstUserText, ideasReply, lastUserText, makeRun, mountRoute, post, skip, statusOf, stubAsk, stubLlm, textOf,
+  firstUserText, candidateAnswersReply, lastUserText, makeRun, mountRoute, post, skip, statusOf, stubAsk, stubLlm, textOf,
 } from './support/rounds-harness.mjs'
 
 // ================================================================ fixtures
@@ -36,7 +36,7 @@ const AS = [...ANS, '需要兼容', '保留旧格式']
 const B = ['一', '二', '三', '四', '五', '六', '七'].map((n) => '第' + n + '稿：梳理模块职责，删除多余代码。')
 /** A hard fact the fidelity gate must keep once the user gave it as an answer. */
 const FACT = 'src/api/limit.ts'
-const IDEAS = ['保留全部对外接口', '只保留公开文档里的接口']
+const CANDIDATE_ANSWERS = ['保留全部对外接口', '只保留公开文档里的接口']
 
 const MODES = ['standard', 'detailed', 'light']
 /** Modes that ask one question per round; light keeps the single round. */
@@ -271,11 +271,12 @@ test('SR2-11 [Decision] mode x (answer | skip | close | unavailable): standard f
 /** One attempt of a scenario: model replies, card steps (a function of the run context) and input overrides. */
 const once = (script, cards = () => [], over = {}) => ({ script, cards, over })
 
-/** Picks the first Stardea idea for the card's question. */
-const stardeaThenAnswer = ({ ideas }) => async (questions, signal, stardea) => {
-  const found = await stardea(questions[0].id, signal)
-  ideas.push(found)
-  return { answers: [{ id: questions[0].id, selected: found.ok ? [found.ideas[0].text] : [], custom: '' }] }
+/** Picks the first Completion candidateAnswer for the card's question. */
+const completionThenAnswer = ({ candidateAnswers, build }) => async (questions, signal, completion) => {
+  const raw = await completion(questions[0].id, signal)
+  const found = build === BEFORE && raw.ok ? { ...raw, candidateAnswers: raw.ideas } : raw
+  candidateAnswers.push(found)
+  return { answers: [{ id: questions[0].id, selected: found.ok ? [found.candidateAnswers[0].text] : [], custom: '' }] }
 }
 
 /** Scripted refinements covering every follow-up state and the gates. */
@@ -300,7 +301,7 @@ const SCENARIOS = [
     ],
   },
   { name: 'an answered hard fact dropped, then repaired', attempts: [once([asking(B[0], QS[0]), B[1], B[1] + ' ' + FACT], () => [answer(FACT)], { maxQuestions: 1 })] },
-  { name: 'Stardea click', attempts: [once([asking(B[0], QS[0], QS[1]), ideasReply(IDEAS), B[1], B[2]], (ctx) => [stardeaThenAnswer(ctx), answer(AS[1])])] },
+  { name: 'Completion click', attempts: [once([asking(B[0], QS[0], QS[1]), candidateAnswersReply(CANDIDATE_ANSWERS), B[1], B[2]], (ctx) => [completionThenAnswer(ctx), answer(AS[1])])] },
   { name: 'over the length ceiling', raw: { standardMaxRatio: 2 }, attempts: [once(['x'.repeat(5000), 'y'.repeat(5000)])] },
   { name: 'acceptance criteria on', raw: { acceptanceCriteria: true }, attempts: [once([asking(B[0], QS[0]), B[1]], () => [answer(AS[0])])] },
 ]
@@ -335,31 +336,45 @@ function renumberIds(trace) {
   return walk(trace)
 }
 
-/** Play one scenario through one build: every request, card, outcome and Stardea result. */
+function baselineCompletionReply(step) {
+  const convert = (text) => text
+    .replace(/<candidate_answers>/gi, '<ideas>')
+    .replace(/<\/candidate_answers>/gi, '</ideas>')
+    .replace(/<candidate_answer(?=\s|>)/gi, '<idea')
+    .replace(/<\/candidate_answer>/gi, '</idea>')
+  if (typeof step === 'string') return convert(step)
+  if (step !== null && typeof step === 'object' && typeof step.text === 'string') return { ...step, text: convert(step.text) }
+  return step
+}
+
+/** Play one scenario through one build: every request, card, outcome and Completion result. */
 async function play(build, mode, scenario) {
   const memory = scenario.memo === true ? new build.AnswerMemory() : undefined
   const resolved = build.resolveConfig(scenario.raw ?? {})
   const config = build === BEFORE ? { ...resolved, ...SINCE_BEFORE } : resolved
-  const ideas = []
+  const candidateAnswers = []
   const attempts = []
   for (const attempt of scenario.attempts) {
     const controller = new AbortController()
-    const llm = stubLlm([...attempt.script])
-    const ask = attempt.noAsk === true ? null : stubAsk(attempt.cards({ controller, ideas }))
+    const script = attempt.script.map((step) => build === BEFORE ? baselineCompletionReply(step) : step)
+    const llm = stubLlm(script)
+    const ask = attempt.noAsk === true ? null : stubAsk(attempt.cards({ controller, candidateAnswers, build }))
     const out = await run({ llm, ask, controller, answers: memory, mode, improve: build.improveDraft, config, ...attempt.over })
     const outcome = settled(out)
     if (build === BEFORE && outcome.ok) outcome.meta.reasoning = { requested: 'follow' }
     const cards = ask === null ? null : ask.asked.map(card => card.map(question => (
       build === BEFORE && question.header === 'Smart prompt' ? { ...question, header: 'Easy Prompt' } : question
     )))
-    attempts.push({ calls: llm.calls, cards, outcome })
+    const calls = llm.calls.map((call) => ({ ...call, system: normalizePromptText(call.system) }))
+    attempts.push({ calls, cards, outcome })
   }
-  return renumberIds({ attempts, ideas })
+  const trace = { attempts, candidateAnswers }
+  return renumberIds(build === BEFORE ? normalizeBaselineFeatureNames(trace) : trace)
 }
 
 /** A trace without what the mode legitimately changes: the system prompt (mode template) and meta.mode. */
 const flowOf = (trace) => ({
-  ideas: trace.ideas,
+  candidateAnswers: trace.candidateAnswers,
   attempts: trace.attempts.map(({ calls, cards, outcome }) => ({
     calls: calls.map(({ system, ...request }) => request),
     cards,
@@ -489,10 +504,12 @@ const PROMPT_PARTITIONS = [
 test('SR2-18 [Differential R12] the standard system prompt differs from 1.0.1 only in the standard template', async () => {
   const MARK = '<standard template>'
   for (const [name, raw, over] of PROMPT_PARTITIONS) {
-    const now = await sentSystem(CURRENT, 'standard', raw, over)
-    const before = await sentSystem(BEFORE, 'standard', raw, over)
-    assert.ok(now.includes(CURRENT.modePrompt('standard')) && before.includes(BEFORE.modePrompt('standard')), name)
-    assert.equal(now.replace(CURRENT.modePrompt('standard'), MARK), before.replace(BEFORE.modePrompt('standard'), MARK), name)
+    const now = normalizePromptText(await sentSystem(CURRENT, 'standard', raw, over))
+    const before = normalizePromptText(await sentSystem(BEFORE, 'standard', raw, over))
+    const currentTemplate = normalizePromptText(CURRENT.modePrompt('standard'))
+    const baselineTemplate = normalizePromptText(BEFORE.modePrompt('standard'))
+    assert.ok(now.includes(currentTemplate) && before.includes(baselineTemplate), name)
+    assert.equal(now.replace(currentTemplate, MARK), before.replace(baselineTemplate, MARK), name)
   }
 })
 
@@ -520,20 +537,20 @@ test('SR2-19 [Differential R3 R12] standard user turns are 1.0.1\'s turns plus t
 // ================================================================ 10. detailed unchanged (R10)
 
 test('SR2-20 [R10] prompts/detailed.md is unchanged from 1.0.1', () => {
-  assert.equal(readFileSync(new URL('../prompts/detailed.md', import.meta.url), 'utf8'), readBaselinePrompt('detailed'))
+  assert.equal(normalizePromptText(readFileSync(new URL('../prompts/detailed.md', import.meta.url), 'utf8')), normalizePromptText(readBaselinePrompt('detailed')))
 })
 
 test('SR2-21 [R10] the detailed system prompt is identical to 1.0.1\'s in every partition', async () => {
-  assert.equal(CURRENT.modePrompt('detailed'), BEFORE.modePrompt('detailed'))
+  assert.equal(normalizePromptText(CURRENT.modePrompt('detailed')), normalizePromptText(BEFORE.modePrompt('detailed')))
   for (const [name, raw, over] of PROMPT_PARTITIONS) {
-    assert.equal(await sentSystem(CURRENT, 'detailed', raw, over), await sentSystem(BEFORE, 'detailed', raw, over), name)
-    assert.equal(CURRENT.buildSystemPrompt('detailed', CURRENT.resolveConfig(raw), ['<extra>']), BEFORE.buildSystemPrompt('detailed', BEFORE.resolveConfig(raw), ['<extra>']), name + ' (built)')
+    assert.equal(normalizePromptText(await sentSystem(CURRENT, 'detailed', raw, over)), normalizePromptText(await sentSystem(BEFORE, 'detailed', raw, over)), name)
+    assert.equal(normalizePromptText(CURRENT.buildSystemPrompt('detailed', CURRENT.resolveConfig(raw), ['<extra>'])), normalizePromptText(BEFORE.buildSystemPrompt('detailed', BEFORE.resolveConfig(raw), ['<extra>'])), name + ' (built)')
   }
 })
 
 test('SR2-22 [Differential R10] detailed sends exactly the requests 1.0.1 sent, shows the same cards and ends the same, in every scenario', async () => {
   for (const scenario of SCENARIOS) {
-    assert.deepEqual(await play(CURRENT, 'detailed', scenario), await play(BEFORE, 'detailed', scenario), scenario.name)
+    assert.deepEqual(await play(CURRENT, 'detailed', scenario), normalizeBaselineFeatureNames(await play(BEFORE, 'detailed', scenario)), scenario.name)
   }
 })
 
@@ -546,43 +563,43 @@ test('SR2-23 [R11] prompts/light.md is unchanged from 1.0.1', () => {
 test('SR2-24 [R11] the light system prompt is identical to 1.0.1\'s in every partition', async () => {
   assert.equal(CURRENT.modePrompt('light'), BEFORE.modePrompt('light'))
   for (const [name, raw, over] of PROMPT_PARTITIONS) {
-    assert.equal(await sentSystem(CURRENT, 'light', raw, over), await sentSystem(BEFORE, 'light', raw, over), name)
+    assert.equal(await sentSystem(CURRENT, 'light', raw, over), normalizeBaselineFeatureNames(await sentSystem(BEFORE, 'light', raw, over)), name)
   }
 })
 
 test('SR2-25 [Differential R11] light sends exactly the requests 1.0.1 sent, shows the same cards and ends the same, in every scenario', async () => {
   for (const scenario of SCENARIOS) {
-    assert.deepEqual(await play(CURRENT, 'light', scenario), await play(BEFORE, 'light', scenario), scenario.name)
+    assert.deepEqual(await play(CURRENT, 'light', scenario), normalizeBaselineFeatureNames(await play(BEFORE, 'light', scenario)), scenario.name)
   }
 })
 
 // ================================================================ 12. other features in standard rounds (R12)
 
-test('SR2-26 [EP Stardea] a click on the open question gets ideas in every round; a question not on the card or a finished run answers NO_RUN', async () => {
+test('SR2-26 [EP Completion] a click on the open question gets candidateAnswers in every round; a question not on the card or a finished run answers NO_RUN', async () => {
   const results = []
   let late
-  const click = (pick) => async (questions, signal, stardea) => {
-    late = stardea
-    const found = await stardea(questions[0].id, signal)
+  const click = (pick) => async (questions, signal, completion) => {
+    late = completion
+    const found = await completion(questions[0].id, signal)
     results.push(found)
-    results.push(await stardea(questions[0].id + '-not-on-card', signal))
-    return { answers: [{ id: questions[0].id, selected: [found.ideas[pick].text], custom: '' }] }
+    results.push(await completion(questions[0].id + '-not-on-card', signal))
+    return { answers: [{ id: questions[0].id, selected: [found.candidateAnswers[pick].text], custom: '' }] }
   }
-  const llm = stubLlm([asking(B[0], QS[0], QS[1]), ideasReply(IDEAS), asking(B[1], QS[2]), ideasReply(['补齐单元测试']), B[2]])
+  const llm = stubLlm([asking(B[0], QS[0], QS[1]), candidateAnswersReply(CANDIDATE_ANSWERS), asking(B[1], QS[2]), candidateAnswersReply(['补齐单元测试']), B[2]])
   const ask = stubAsk([click(0), click(0)])
   const out = await run({ llm, ask })
   assertOneQuestionPerCard(ask, [QS[0], QS[2]])
   assert.deepEqual(results.map((r) => r.ok), [true, false, true, false])
-  assert.deepEqual(results[0].ideas.map((i) => i.text), IDEAS)
-  assert.deepEqual(results[2].ideas.map((i) => i.text), ['补齐单元测试'])
+  assert.deepEqual(results[0].candidateAnswers.map((i) => i.text), CANDIDATE_ANSWERS)
+  assert.deepEqual(results[2].candidateAnswers.map((i) => i.text), ['补齐单元测试'])
   for (const missing of [results[1], results[3]]) assert.equal(missing.code, 'NO_RUN')
   assert.equal(llm.calls.length, 5, 'rewrite, click, rewrite, click, rewrite: no call for a question not on the card')
   assert.ok(lastUserText(llm.calls[1]).includes(QS[0]), 'the first click asks about the first card\'s question')
   assert.ok(lastUserText(llm.calls[3]).includes(QS[2]), 'the second click asks about the second card\'s question')
-  assert.ok(userAnswers(lastUserText(llm.calls[2])).includes(IDEAS[0]), 'the picked idea is the answer')
+  assert.ok(userAnswers(lastUserText(llm.calls[2])).includes(CANDIDATE_ANSWERS[0]), 'the picked candidateAnswer is the answer')
   assertStripped(out, B[2])
   const after = await late(QS[0], new AbortController().signal)
-  assert.equal(after.code, 'NO_RUN', 'Stardea after the refinement finished')
+  assert.equal(after.code, 'NO_RUN', 'Completion after the refinement finished')
   assert.equal(llm.calls.length, 5)
 })
 

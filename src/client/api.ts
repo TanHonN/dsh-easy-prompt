@@ -9,7 +9,7 @@ import { apiPath, type PostEndpoint } from '../api-routes.js'
 import type { Meta } from './store.js'
 export { POST as ENDPOINT, type PostEndpoint as Endpoint } from '../api-routes.js'
 
-/** One question's answer as `/answer` takes it: the ticked idea texts plus the user's own words. */
+/** One question's answer as `/answer` takes it: the selected candidate-answer texts plus the user's own words. */
 export interface AnswerBody {
   id: string
   selected: string[]
@@ -27,10 +27,10 @@ export interface ApiResponse {
   text?: string
   meta?: Meta
   ask?: unknown
-  ideas?: unknown
-  /** `/suggest`: every suggestion made for the conversation's current point. */
-  suggestions?: unknown
-  /** `/suggest`: identity of that point; a new agent reply changes it. */
+  candidateAnswers?: unknown
+  /** `/inspiration`: every prompt made for the conversation's current point. */
+  prompts?: unknown
+  /** `/inspiration`: identity of that point; a new agent reply changes it. */
   key?: unknown
 }
 

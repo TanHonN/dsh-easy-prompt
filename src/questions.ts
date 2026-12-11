@@ -61,7 +61,7 @@ export interface AnsweredQuestion {
 
 /**
  * An answer batch, in the shape of DSH's ask-user seam (`@deepseek-ai/dsh-user-questions`),
- * which the follow-up panel's answers keep: `selected` holds the picked idea texts.
+ * which the follow-up panel's answers keep: `selected` holds the picked candidate-answer texts.
  */
 export interface SeamAnswer {
   readonly answers?: readonly { readonly id?: unknown; readonly selected?: unknown; readonly custom?: unknown }[]
@@ -73,8 +73,8 @@ const PART_BULLET = '- '
 /**
  * Pair the asked questions with the user's answers, dropping skipped ones.
  *
- * An answer may combine ideas the user picked with their own words (Stardea): every part is
- * kept, picked ideas first. One part is used as it is; several are listed one per line.
+ * An answer may combine candidate answers the user picked with their own words (Completion): every part is
+ * kept, picked candidate answers first. One part is used as it is; several are listed one per line.
  *
  * @param questions - questions in ask order.
  * @param answer - the answer UI's reply.

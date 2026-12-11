@@ -71,7 +71,7 @@
 //  SH-01 the chord sends the star click's request and writes the same draft
 //  SH-02 one Shift, a released pair, reverse order, and a second chord
 //  SH-03 an outside target or no target does nothing
-//  SH-04 the chord does what a click does: suggestions when empty, refine with a body, nothing when disabled
+//  SH-04 the chord does what a click does: prompts when empty, refine with a body, nothing when disabled
 //  SH-05 a key between the Shifts suppresses the chord; a key before them does not
 //  SH-06 Ctrl / Alt / Meta held with both Shifts never refines
 //  SH-07 an IME composition suppresses the chord; blur clears a held Shift
@@ -119,7 +119,7 @@ const DRAFT = '把那个接口加上限流'
 const REFINED = '为登录接口增加按 IP 的限流，每分钟 60 次。'
 const META = { mode: 'standard', model: 'p/m', ratio: 1.4, ratioLabel: '1.4x', elapsedMs: 2100, anchors: { total: 0, kept: 0, reinjected: 0 }, note: '', contextUsed: 'none' }
 const IMPROVE_URL = '/dsh-easy-prompt/api/improve'
-const SUGGEST_URL = '/dsh-easy-prompt/api/suggest'
+const INSPIRATION_URL = '/dsh-easy-prompt/api/inspiration'
 /** Availability states in which switching is impossible (S1). */
 const NOT_SWITCHABLE = [
   { name: 'no configForms service', form: undefined, shows: 'standard' },
@@ -442,7 +442,7 @@ function stubFetch({ hold = false } = {}) {
   }
   return {
     improves: () => sent.filter((s) => s.url === IMPROVE_URL),
-    suggests: () => sent.filter((s) => s.url === SUGGEST_URL),
+    inspirationRequests: () => sent.filter((s) => s.url === INSPIRATION_URL),
     restore: () => { globalThis.fetch = original },
   }
 }
@@ -1464,17 +1464,17 @@ slideTest('SH-03 [Scope] the chord outside the composer does nothing', async () 
   })
 })
 
-slideTest('SH-04 [EP draft] the chord does what a click does: suggestions when empty, a refine with a body, nothing when disabled', async () => {
-  // An empty or whitespace composer turns the star into the next-step suggestions button, so the
-  // chord opens the suggestions there. Before a finished reply, it opens the waiting message
+slideTest('SH-04 [EP draft] the chord does what a click does: prompts when empty, a refine with a body, nothing when disabled', async () => {
+  // An empty or whitespace composer turns the star into the inspiration prompts button, so the
+  // chord opens the prompts there. Before a finished reply, it opens the waiting message
   // without a request. A bare command keeps the star disabled.
   const AGENT_REPLYING = { running: true, blank: false }
   const rows = [
-    { name: 'empty', draft: '', improves: 0, suggests: 1, disabled: false },
-    { name: 'whitespace', draft: '   ', improves: 0, suggests: 1, disabled: false },
-    { name: 'empty while the agent replies', draft: '', session: AGENT_REPLYING, improves: 0, suggests: 0, disabled: false },
-    { name: 'bare command', draft: '/bugfix', improves: 0, suggests: 0, disabled: true },
-    { name: 'command with a body', draft: '/bugfix 把登录接口改快一点', improves: 1, suggests: 0, disabled: false },
+    { name: 'empty', draft: '', improves: 0, inspirationRequests: 1, disabled: false },
+    { name: 'whitespace', draft: '   ', improves: 0, inspirationRequests: 1, disabled: false },
+    { name: 'empty while the agent replies', draft: '', session: AGENT_REPLYING, improves: 0, inspirationRequests: 0, disabled: false },
+    { name: 'bare command', draft: '/bugfix', improves: 0, inspirationRequests: 0, disabled: true },
+    { name: 'command with a body', draft: '/bugfix 把登录接口改快一点', improves: 1, inspirationRequests: 0, disabled: false },
   ]
   for (const row of rows) {
     await withFetch(async (net) => {
@@ -1482,8 +1482,8 @@ slideTest('SH-04 [EP draft] the chord does what a click does: suggestions when e
       assert.equal(live.star().props.disabled, row.disabled, row.name + ': the star disabled state matches')
       await chord(live.env, composerEditor())
       assert.equal(net.improves().length, row.improves, row.name + ': refine requests')
-      assert.equal(net.suggests().length, row.suggests, row.name + ': suggestion requests')
-      if (row.suggests > 0 || row.session === AGENT_REPLYING) assert.equal(live.root().props['data-suggest'], 'open', row.name + ': the panel opened, as on a click')
+      assert.equal(net.inspirationRequests().length, row.inspirationRequests, row.name + ': prompt requests')
+      if (row.inspirationRequests > 0 || row.session === AGENT_REPLYING) assert.equal(live.root().props['data-inspiration'], 'open', row.name + ': the panel opened, as on a click')
     })
   }
 })

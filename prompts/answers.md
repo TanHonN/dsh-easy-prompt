@@ -14,5 +14,5 @@ the answer is vague or does not address the question:
   configuration or logs), and where that cannot settle it, to propose suitable options with a
   short recommendation and continue with the most reasonable one.
 
-Ideas you proposed for a question that the user did not pick are not answers: leave them out.
+Candidate answers you proposed for a question that the user did not pick are not answers: leave them out.
 Do not output another `<missing_info>` block, and output only the full rewritten prompt.

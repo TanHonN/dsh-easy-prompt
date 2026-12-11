@@ -23,8 +23,8 @@
  * `.dsep-ask` — the follow-up panel in the composer seat, framed like the host's own
  * question card (same seat padding, card radius, surface and elevation tokens)
  *   `.dsep-ask-original` — the draft being refined, read-only and scrollable
- *   `.dsep-ask-q` — one question: `.dsep-stardea` (pop/burst on click), `.dsep-idea` checkboxes,
- *   `.dsep-ask-error` (last Stardea note), `.dsep-ask-own` (own words)
+ *   `.dsep-ask-q` — one question: `.dsep-completion` (pop/burst on click), `.dsep-candidate-answer` checkboxes,
+ *   `.dsep-ask-error` (last Completion note), `.dsep-ask-own` (own words)
  *
  * @module dsh-easy-prompt/client/styles
  */
@@ -86,17 +86,17 @@ const PEN_WRITE = '1.4s ease-in-out infinite'
 /** One strike of the Light glyph while a rewrite runs: a fast flash, then a short pause. */
 const BOLT_STRIKE = '.9s ease-out infinite'
 /**
- * The Stardea rays on the star while the composer is empty, and the X they close into while the
- * suggestions panel is open (user decision). Each ray is one arm drawn from the glyph's centre
+ * The Inspiration rays on the star while the composer is empty, and the X they close into while the
+ * prompts panel is open (user decision). Each ray is one arm drawn from the glyph's centre
  * (8, 8) to a corner tip, on the 16x16 glyph grid, and only a dash of it shows: a short dash near
  * the tip for a ray, a longer one from the centre for an arm of the X. A dash transition (supported
  * by every engine, unlike a path-shape transition) slides each ray inwards into its arm.
  */
-export const SUGGEST_RAYS = Object.freeze({
-  /** Where each arm ends: the corner tips of the Stardea glyph's rays. */
+export const INSPIRATION_RAYS = Object.freeze({
+  /** Where each arm ends: the corner tips of the Inspiration glyph's rays. */
   tips: Object.freeze([[13.6, 2.4], [2.4, 2.4], [13.6, 13.6], [2.4, 13.6]] as const),
   centre: 8,
-  /** A ray: where its dash starts along the arm, and its length (the Stardea glyph's rays). */
+  /** A ray: where its dash starts along the arm, and its length (the Inspiration glyph's rays). */
   rayStart: 5.94,
   rayLength: 1.98,
   /** An arm of the X: its length from the centre (an X about as wide as the panel's close icon). */
@@ -110,26 +110,26 @@ export const SUGGEST_RAYS = Object.freeze({
  * The ray layer's box: larger than the 14px mode glyph, so the rays sit outside it (they would
  * cross the Detailed page glyph's corner otherwise); the X it closes into stays icon-sized.
  */
-const SUGGEST_RAYS_BOX = '22px'
+const INSPIRATION_RAYS_BOX = '22px'
 /** The icon fading out and the rays closing into an X (and back). */
-const SUGGEST_RAYS_MORPH = '260ms cubic-bezier(.2,.8,.2,1)'
-/** Suggestion cards per row (user decision: two side by side), and below what panel width one column is used. */
-export const SUGGEST_COLUMNS = 2
-const SUGGEST_ONE_COLUMN_BELOW = '420px'
-/** A card's least height: two lines of a one-sentence suggestion, so the row reads as even boxes. */
-const SUGGEST_CARD_MIN_HEIGHT = '64px'
+const INSPIRATION_RAYS_MORPH = '260ms cubic-bezier(.2,.8,.2,1)'
+/** Inspiration cards per row (user decision: two side by side), and below what panel width one column is used. */
+export const INSPIRATION_COLUMNS = 2
+const INSPIRATION_ONE_COLUMN_BELOW = '420px'
+/** A card's least height: two lines of a one-sentence prompt, so the row reads as even boxes. */
+const INSPIRATION_CARD_MIN_HEIGHT = '64px'
 /** Panel height cap: grows a row per click, then scrolls, so the composer never takes most of the view. */
-const SUGGEST_MAX_HEIGHT = 'min(40vh,360px)'
+const INSPIRATION_MAX_HEIGHT = 'min(40vh,360px)'
 /**
  * The dock geometry the host's own queue panel uses (dsh-client-ui-conversation): its inset from the
  * card's sides, and how far it tucks under the card's top edge, so both docks line up the same way.
  */
-const SUGGEST_DOCK_INSET = 'var(--dsh-composer-dock-inset,8px)'
-const SUGGEST_TUCK = '3px'
+const INSPIRATION_DOCK_INSET = 'var(--dsh-composer-dock-inset,8px)'
+const INSPIRATION_TUCK = '3px'
 /** The dock panel's top corners: the host's large radius, as on its queue panel. */
-const SUGGEST_RADIUS = 'var(--dsw-radius-lg,12px)'
-/** Length of one Stardea pop/burst; short enough to never delay reading the new ideas. */
-const STARDEA_POP = '420ms cubic-bezier(.2,.8,.2,1) both'
+const INSPIRATION_RADIUS = 'var(--dsw-radius-lg,12px)'
+/** Length of one Inspiration pop/burst; short enough to never delay reading the new candidate answers. */
+const SPARKLE_POP = '420ms cubic-bezier(.2,.8,.2,1) both'
 
 export const css = [
   /* ---------- the capsule ---------- */
@@ -157,19 +157,19 @@ export const css = [
   '.dsep-icon{width:14px;height:14px;flex:none;display:block}',
   '.dsep-capsule-icon{display:block;flex:none}',
 
-  /* ---------- empty composer: Stardea rays around the mode glyph; an X while the suggestions are open ---------- */
+  /* ---------- empty composer: inspiration rays around the mode glyph; an X while the prompts are open ---------- */
   // The ray layer is always mounted, so appearing and closing into an X are transitions. It is hidden
-  // unless the composer is empty (data-suggest), so a draft shows the star exactly as before.
+  // unless the composer is empty (data-inspiration), so a draft shows the star exactly as before.
   '.dsep-btn{position:relative}',
-  '.dsep-rays{position:absolute;left:50%;top:50%;width:' + SUGGEST_RAYS_BOX + ';height:' + SUGGEST_RAYS_BOX + ';',
-  'transform:translate(-50%,-50%);overflow:visible;pointer-events:none;opacity:0;transition:opacity ' + SUGGEST_RAYS_MORPH + '}',
-  '.dsep-ray{stroke-dasharray:' + String(SUGGEST_RAYS.rayLength) + ' ' + String(SUGGEST_RAYS.gap) + ';stroke-dashoffset:' + String(-SUGGEST_RAYS.rayStart) + ';',
-  'transition:stroke-dasharray ' + SUGGEST_RAYS_MORPH + ',stroke-dashoffset ' + SUGGEST_RAYS_MORPH + '}',
-  '.dsep-root[data-suggest] .dsep-rays{opacity:1}',
-  '.dsep-icon{transition:opacity ' + SUGGEST_RAYS_MORPH + ',transform ' + SUGGEST_RAYS_MORPH + '}',
+  '.dsep-rays{position:absolute;left:50%;top:50%;width:' + INSPIRATION_RAYS_BOX + ';height:' + INSPIRATION_RAYS_BOX + ';',
+  'transform:translate(-50%,-50%);overflow:visible;pointer-events:none;opacity:0;transition:opacity ' + INSPIRATION_RAYS_MORPH + '}',
+  '.dsep-ray{stroke-dasharray:' + String(INSPIRATION_RAYS.rayLength) + ' ' + String(INSPIRATION_RAYS.gap) + ';stroke-dashoffset:' + String(-INSPIRATION_RAYS.rayStart) + ';',
+  'transition:stroke-dasharray ' + INSPIRATION_RAYS_MORPH + ',stroke-dashoffset ' + INSPIRATION_RAYS_MORPH + '}',
+  '.dsep-root[data-inspiration] .dsep-rays{opacity:1}',
+  '.dsep-icon{transition:opacity ' + INSPIRATION_RAYS_MORPH + ',transform ' + INSPIRATION_RAYS_MORPH + '}',
   // Open: the mode glyph fades out and the rays slide in and lengthen into the arms of an X.
-  '.dsep-root[data-suggest="open"] .dsep-icon{opacity:0;transform:scale(.6)}',
-  '.dsep-root[data-suggest="open"] .dsep-ray{stroke-dasharray:' + String(SUGGEST_RAYS.crossLength) + ' ' + String(SUGGEST_RAYS.gap) + ';stroke-dashoffset:0}',
+  '.dsep-root[data-inspiration="open"] .dsep-icon{opacity:0;transform:scale(.6)}',
+  '.dsep-root[data-inspiration="open"] .dsep-ray{stroke-dasharray:' + String(INSPIRATION_RAYS.crossLength) + ' ' + String(INSPIRATION_RAYS.gap) + ';stroke-dashoffset:0}',
 
   // The star takes horizontal touch slides (the mode bar) and leaves vertical ones to the page.
   // Only the star carries data-mode; the Revert | Retry capsule does not switch modes.
@@ -238,32 +238,81 @@ export const css = [
   '.dsep-bar-retry:hover{background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
   '.dsep-bar-retry:focus-visible{box-shadow:' + FOCUS_RING + '}',
 
-  /* ---------- settings section (Plugins page), host tokens only ---------- */
-  '.dsep-set-row{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:12px 0}',
+  /* ---------- settings page: grouped sections and shortcut rows ---------- */
+  '.dsep-settings{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;width:100%;box-sizing:border-box}',
+  '.dsep-set-section{min-width:0;box-sizing:border-box;padding:14px 16px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-base)}',
+  '.dsep-set-section-head{padding:0 0 9px;border-bottom:.5px solid var(--dsw-alias-border-l2)}',
+  '.dsep-set-section-title{margin:0;font-size:14px;font-weight:600;line-height:20px;color:var(--dsw-alias-label-primary)}',
+  '.dsep-set-section-hint{margin:2px 0 0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-set-section-body{display:grid;gap:0;min-width:0}',
+  '.dsep-set-row{display:flex;align-items:center;justify-content:space-between;gap:16px;min-width:0;padding:12px 0}',
   '.dsep-set-row+.dsep-set-row{border-top:.5px solid var(--dsw-alias-border-l2)}',
   '.dsep-set-text{flex:1;min-width:0}',
   '.dsep-set-label{font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary)}',
   '.dsep-set-hint{margin:2px 0 0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}',
-  '.dsep-set-control{flex:none}',
-  '.dsep-set-dedicated{display:grid;gap:10px;padding:0 0 12px}',
-  '.dsep-set-field{display:grid;gap:4px}',
+  '.dsep-set-control{flex:none;max-width:60%}',
+  '.dsep-set-dedicated{display:grid;gap:10px;padding:12px 0 12px 4px;border-top:.5px solid var(--dsw-alias-border-l2)}',
+  '.dsep-set-field{display:grid;gap:4px;min-width:0}',
   '.dsep-set-select,.dsep-set-number{height:32px;padding:0 8px;font:inherit;font-size:13px;color:var(--dsw-alias-label-primary);',
   'background:var(--dsw-alias-bg-base);border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md)}',
-  '.dsep-set-number{width:72px}',
+  '.dsep-set-select{width:100%;max-width:420px;box-sizing:border-box}',
+  '.dsep-set-number{width:72px;box-sizing:border-box}',
   '.dsep-set-number[aria-invalid="true"]{border-color:var(--dsw-alias-state-error-primary)}',
   '.dsep-set-error{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-state-error-primary)}',
   '.dsep-set-link{padding:0;border:0;background:0 0;font:inherit;color:var(--dsw-alias-state-business-primary);cursor:pointer}',
   '.dsep-set-tip{margin-top:4px}',
-  '.dsep-set-shortcuts{display:grid;gap:8px}',
-  '.dsep-set-shortcut{text-align:end;font-size:12px;max-width:220px}',
-  '.dsep-set-shortcut-label{font-weight:600;margin-bottom:4px}',
-  '.dsep-set-shortcut[aria-disabled="true"]{color:var(--dsw-alias-label-tertiary)}',
-  '.dsep-set-shortcut-controls{display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap}',
-  '.dsep-set-shortcut-button{min-height:28px;padding:4px 8px;font:inherit;color:var(--dsw-alias-label-primary);cursor:pointer;',
+  '.dsep-set-subgroup+.dsep-set-subgroup{margin-top:12px;padding-top:12px;border-top:.5px solid var(--dsw-alias-border-l2)}',
+  '.dsep-set-subgroup-head{padding:0 0 2px}',
+  '.dsep-set-subgroup-title{margin:0;font-size:12px;font-weight:600;line-height:18px;color:var(--dsw-alias-label-secondary)}',
+  '.dsep-set-subgroup-body{min-width:0}',
+  '.dsep-set-shortcut{position:relative;display:grid;grid-template-columns:minmax(8rem,1fr) minmax(0,1fr) auto;align-items:center;gap:12px;min-width:0;padding:9px 10px;',
+  'border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,8px);background:var(--dsw-alias-bg-base)}',
+  '.dsep-set-shortcut+.dsep-set-shortcut{margin-top:6px}',
+  '.dsep-set-shortcut[data-disabled="true"]{background:var(--dsw-alias-bg-elevated,var(--dsw-alias-bg-base))}',
+  '.dsep-set-shortcut-label{min-width:0;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary)}',
+  '.dsep-set-shortcut-keycaps{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0;overflow:visible}',
+  '.dsep-set-key-group{display:inline-flex;align-items:center;gap:5px;flex:none}',
+  '.dsep-set-shortcut-keycaps kbd{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;padding:0 7px;box-sizing:border-box;',
+  'border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-sm,4px);background:var(--dsw-alias-bg-elevated,var(--dsw-alias-bg-base));',
+  'color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1;white-space:nowrap}',
+  '.dsep-set-key-plus{font-size:11px;color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-set-shortcut-unset{font-size:12px;color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-set-shortcut-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;min-width:0}',
+  '.dsep-set-shortcut-capture{font-size:16px;line-height:1;color:var(--dsw-alias-state-business-primary)}',
+  '.dsep-set-shortcut-button,.dsep-set-shortcut-more{min-height:28px;padding:4px 9px;font:inherit;font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary);cursor:pointer;',
   'background:var(--dsw-alias-bg-base);border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md)}',
-  '.dsep-set-shortcut-button:hover:not(:disabled){background:' + HOVER_BG + '}',
-  '.dsep-set-shortcut-button:focus-visible{outline:none;box-shadow:' + FOCUS_RING + '}',
+  '.dsep-set-shortcut-record{min-width:54px}',
+  '.dsep-set-shortcut-button:hover:not(:disabled),.dsep-set-shortcut-more:hover:not([aria-disabled="true"]){background:' + HOVER_BG + '}',
+  '.dsep-set-shortcut-button:focus-visible,.dsep-set-shortcut-more:focus-visible{outline:none;box-shadow:' + FOCUS_RING + '}',
   '.dsep-set-shortcut-button:disabled{cursor:default;color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-set-shortcut[data-disabled="true"] .dsep-set-shortcut-keycaps,.dsep-set-shortcut[data-disabled="true"] .dsep-set-shortcut-unset{opacity:.55}',
+  '.dsep-set-shortcut-disabled{grid-column:1/-1;margin-top:-6px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-set-shortcut-status{grid-column:1/-1;min-height:0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-set-shortcut-status:empty{display:none}',
+  '.dsep-set-shortcut[data-invalid="true"] .dsep-set-shortcut-status{color:var(--dsw-alias-state-error-primary)}',
+  '.dsep-set-shortcut-menu{position:relative;flex:none}',
+  '.dsep-set-shortcut-more{display:grid;place-items:center;width:30px;height:28px;padding:0;font-size:18px;line-height:1;list-style:none}',
+  '.dsep-set-shortcut-more::-webkit-details-marker{display:none}',
+  '.dsep-set-shortcut-more[aria-disabled="true"]{cursor:default;color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-set-shortcut-menu-items{position:absolute;z-index:5;top:calc(100% + 4px);right:0;display:grid;gap:2px;min-width:140px;padding:4px;',
+  'border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,8px);background:var(--dsw-alias-bg-elevated,var(--dsw-alias-bg-base));',
+  'box-shadow:' + BUBBLE_SHADOW + '}',
+  '.dsep-set-shortcut-menu-item{min-height:30px;padding:5px 8px;border:0;border-radius:var(--dsw-radius-sm,4px);background:transparent;',
+  'color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;text-align:start;cursor:pointer}',
+  '.dsep-set-shortcut-menu-item:hover:not(:disabled){background:' + HOVER_BG + '}',
+  '.dsep-set-shortcut-menu-item:focus-visible{outline:none;box-shadow:' + FOCUS_RING + '}',
+  '.dsep-set-shortcut-menu-item:disabled{cursor:default;color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-set-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}',
+  '@media (max-width:560px){',
+  '.dsep-set-section{padding:12px}',
+  '.dsep-set-row{align-items:flex-start;flex-direction:column;gap:8px}',
+  '.dsep-set-control{max-width:100%;align-self:stretch}',
+  '.dsep-set-control select{max-width:100%}',
+  '.dsep-set-shortcut{grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:8px}',
+  '.dsep-set-shortcut-label{grid-column:1/-1}',
+  '.dsep-set-shortcut-keycaps{grid-column:1}',
+  '.dsep-set-shortcut-actions{grid-column:2;gap:4px}',
+  '}',
 
   /* ---------- first-use window (composer overlay, by the star) ---------- */
   // Same anchor as the status bubble, pinned to the right edge where the star sits. It floats over
@@ -295,40 +344,40 @@ export const css = [
   '.dsep-onboard-ok:hover{background:var(--dsw-alias-button-primary-hover,' + PRIMARY_FILL + ')}',
   '.dsep-onboard-close:focus-visible,.dsep-onboard-ok:focus-visible{box-shadow:' + FOCUS_RING + '}',
 
-  /* ---------- next-step suggestions (composer dock, above the card) ---------- */
+  /* ---------- inspiration prompts (composer dock, above the card) ---------- */
   // In the composer's own flow, like the host's message queue (conversation.input.dock): the same
   // width and inset as that queue panel, and tucked under the card's top edge, so it reads as part of
   // the composer. It takes layout space, so it pushes the transcript up instead of covering it.
-  // Two suggestion cards per row, each click on the star adding a row below; long lists scroll inside.
-  '.dsep-suggest{position:relative;flex:none;box-sizing:border-box;align-self:center;',
-  'width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 2 * ' + SUGGEST_DOCK_INSET + ');',
-  'max-width:calc(var(--dsh-composer-card-max-width,100%) - 2 * ' + SUGGEST_DOCK_INSET + ');',
-  'margin:0 auto calc(0px - var(--dsh-composer-stack-gap,6px) - ' + SUGGEST_TUCK + ');',
-  'max-height:' + SUGGEST_MAX_HEIGHT + ';display:flex;flex-direction:column;padding:10px 10px calc(10px + ' + SUGGEST_TUCK + ');',
-  'border:.5px solid var(--dsw-alias-border-l1,var(--dsw-alias-border-l2));border-bottom:none;border-radius:' + SUGGEST_RADIUS + ' ' + SUGGEST_RADIUS + ' 0 0;',
+  // Two prompt cards per row, each click on the star adding a row below; long lists scroll inside.
+  '.dsep-inspiration{position:relative;flex:none;box-sizing:border-box;align-self:center;',
+  'width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 2 * ' + INSPIRATION_DOCK_INSET + ');',
+  'max-width:calc(var(--dsh-composer-card-max-width,100%) - 2 * ' + INSPIRATION_DOCK_INSET + ');',
+  'margin:0 auto calc(0px - var(--dsh-composer-stack-gap,6px) - ' + INSPIRATION_TUCK + ');',
+  'max-height:' + INSPIRATION_MAX_HEIGHT + ';display:flex;flex-direction:column;padding:10px 10px calc(10px + ' + INSPIRATION_TUCK + ');',
+  'border:.5px solid var(--dsw-alias-border-l1,var(--dsw-alias-border-l2));border-bottom:none;border-radius:' + INSPIRATION_RADIUS + ' ' + INSPIRATION_RADIUS + ' 0 0;',
   'background:var(--dsw-specific-menu,var(--dsw-alias-bg-elevated,var(--dsw-alias-bg-base)));',
   'color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;animation:dsep-bar-in 200ms cubic-bezier(.2,.8,.2,1) both}',
-  '.dsep-suggest *{box-sizing:border-box}',
-  '.dsep-suggest-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 2px 8px 4px}',
-  '.dsep-suggest-title{margin:0;font-size:12px;font-weight:500;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
-  '.dsep-suggest-list{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:0;list-style:none;',
-  'display:grid;grid-template-columns:repeat(' + String(SUGGEST_COLUMNS) + ',minmax(0,1fr));gap:8px}',
+  '.dsep-inspiration *{box-sizing:border-box}',
+  '.dsep-inspiration-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 2px 8px 4px}',
+  '.dsep-inspiration-title{margin:0;font-size:12px;font-weight:500;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-inspiration-list{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:0;list-style:none;',
+  'display:grid;grid-template-columns:repeat(' + String(INSPIRATION_COLUMNS) + ',minmax(0,1fr));gap:8px}',
   // One column when the composer is narrower than two readable cards.
-  '@container (max-width:' + SUGGEST_ONE_COLUMN_BELOW + '){.dsep-suggest-list{grid-template-columns:minmax(0,1fr)}}',
-  '.dsep-suggest{container-type:inline-size}',
-  '.dsep-suggest-item{display:flex;align-items:flex-start;width:100%;height:100%;min-height:' + SUGGEST_CARD_MIN_HEIGHT + ';padding:10px 12px;',
+  '@container (max-width:' + INSPIRATION_ONE_COLUMN_BELOW + '){.dsep-inspiration-list{grid-template-columns:minmax(0,1fr)}}',
+  '.dsep-inspiration{container-type:inline-size}',
+  '.dsep-inspiration-item{display:flex;align-items:flex-start;width:100%;height:100%;min-height:' + INSPIRATION_CARD_MIN_HEIGHT + ';padding:10px 12px;',
   'border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,12px);outline:none;background:var(--dsw-alias-bg-base);',
   'color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;text-align:left;overflow-wrap:anywhere;cursor:pointer;',
   'transition:background-color .12s,border-color .12s}',
-  '.dsep-suggest-item:hover{background:' + HOVER_BG + ';border-color:var(--dsw-alias-border-l4,var(--dsw-alias-border-l2))}',
-  '.dsep-suggest-item:focus-visible{box-shadow:' + FOCUS_RING + '}',
-  // The note on the left, the Stardea "more" button on the right (the follow-up panel's Stardea style).
-  '.dsep-suggest-foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 0 4px}',
-  '.dsep-suggest-note{margin:0;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
-  '.dsep-suggest-note[data-kind="error"]{color:var(--dsw-alias-state-error-primary)}',
+  '.dsep-inspiration-item:hover{background:' + HOVER_BG + ';border-color:var(--dsw-alias-border-l4,var(--dsw-alias-border-l2))}',
+  '.dsep-inspiration-item:focus-visible{box-shadow:' + FOCUS_RING + '}',
+  // The note on the left, the Completion "more" button on the right (the follow-up panel's Completion style).
+  '.dsep-inspiration-foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 0 4px}',
+  '.dsep-inspiration-note{margin:0;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-inspiration-note[data-kind="error"]{color:var(--dsw-alias-state-error-primary)}',
   // Placeholder cards while a row is on the way.
-  '.dsep-suggest-item[data-loading="true"]{cursor:progress;background:' + HOVER_BG + ';border-style:dashed;animation:dsep-suggest-pulse 1.2s ease-in-out infinite}',
-  '@keyframes dsep-suggest-pulse{0%,100%{opacity:.55}50%{opacity:1}}',
+  '.dsep-inspiration-item[data-loading="true"]{cursor:progress;background:' + HOVER_BG + ';border-style:dashed;animation:dsep-inspiration-pulse 1.2s ease-in-out infinite}',
+  '@keyframes dsep-inspiration-pulse{0%,100%{opacity:.55}50%{opacity:1}}',
 
   /* ---------- follow-up panel (composer seat) ---------- */
   // Same seat frame as the host's question card, so swapping the composer for the panel
@@ -352,12 +401,12 @@ export const css = [
   '.dsep-ask-q{flex:none;display:flex;flex-direction:column;gap:6px;padding-top:12px;border-top:.5px solid var(--dsw-alias-border-l2)}',
   '.dsep-ask-q-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}',
   '.dsep-ask-q-text{margin:0;flex:1;min-width:0;font-weight:500;overflow-wrap:anywhere}',
-  '.dsep-ideas{display:flex;flex-direction:column;gap:1px}',
-  '.dsep-idea{display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border-radius:var(--dsw-radius-md);cursor:pointer;transition:background-color .12s}',
-  '.dsep-idea:hover{background:' + HOVER_BG + '}',
-  '.dsep-idea-check{flex:none;width:14px;height:14px;margin:4px 0 0;accent-color:var(--dsw-alias-state-business-primary);cursor:pointer}',
-  '.dsep-idea-text{flex:1;min-width:0;overflow-wrap:anywhere}',
-  '.dsep-idea-source{flex:none;padding:0 6px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;',
+  '.dsep-candidate-answers{display:flex;flex-direction:column;gap:1px}',
+  '.dsep-candidate-answer{display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border-radius:var(--dsw-radius-md);cursor:pointer;transition:background-color .12s}',
+  '.dsep-candidate-answer:hover{background:' + HOVER_BG + '}',
+  '.dsep-candidate-answer-check{flex:none;width:14px;height:14px;margin:4px 0 0;accent-color:var(--dsw-alias-state-business-primary);cursor:pointer}',
+  '.dsep-candidate-answer-text{flex:1;min-width:0;overflow-wrap:anywhere}',
+  '.dsep-candidate-answer-source{flex:none;padding:0 6px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;',
   'font-size:11px;line-height:18px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}',
   '.dsep-ask-error{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
   '.dsep-ask-error[data-kind="error"]{color:var(--dsw-alias-state-error-primary)}',
@@ -372,23 +421,23 @@ export const css = [
   '.dsep-ask-skip:hover{background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
   '.dsep-ask-submit{border-color:transparent;background:' + PRIMARY_FILL + ';color:' + PRIMARY_LABEL + ';font-weight:500}',
   '.dsep-ask-submit:hover{background:var(--dsw-alias-button-primary-hover,' + PRIMARY_FILL + ')}',
-  '.dsep-ask-close:focus-visible,.dsep-ask-btn:focus-visible,.dsep-stardea:focus-visible{box-shadow:' + FOCUS_RING + '}',
-  '.dsep-ask-original:focus-visible,.dsep-idea-check:focus-visible,.dsep-ask-card:focus-visible{outline:' + FOCUS_OUTLINE + ';outline-offset:2px}',
+  '.dsep-ask-close:focus-visible,.dsep-ask-btn:focus-visible,.dsep-completion:focus-visible,.dsep-inspiration-more:focus-visible{box-shadow:' + FOCUS_RING + '}',
+  '.dsep-ask-original:focus-visible,.dsep-candidate-answer-check:focus-visible,.dsep-ask-card:focus-visible{outline:' + FOCUS_OUTLINE + ';outline-offset:2px}',
   '.dsep-ask-card:focus-visible{outline-offset:-2px}',
 
-  /* ---------- the Stardea button: a star with burst rays that pops on every click ---------- */
-  '.dsep-stardea{flex:none;display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px 0 8px;box-sizing:border-box;',
+  /* ---------- the Completion and Inspiration buttons share a star glyph with burst rays that pops on every click ---------- */
+  '.dsep-completion,.dsep-inspiration-more{flex:none;display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px 0 8px;box-sizing:border-box;',
   'border:1px solid var(--dsw-alias-border-l2);border-radius:999px;outline:none;background:transparent;',
   'color:var(--dsw-alias-state-business-primary);font:inherit;font-size:12px;line-height:1;white-space:nowrap;cursor:pointer;transition:background-color .15s}',
-  '.dsep-stardea:hover:not(:disabled){background:' + HOVER_BG + '}',
-  '.dsep-stardea:disabled{cursor:progress}',
-  '.dsep-stardea-glyph{width:16px;height:16px;flex:none;display:block;overflow:visible}',
+  '.dsep-completion:hover:not(:disabled),.dsep-inspiration-more:hover:not(:disabled){background:' + HOVER_BG + '}',
+  '.dsep-completion:disabled,.dsep-inspiration-more:disabled{cursor:progress}',
+  '.dsep-sparkle-glyph{width:16px;height:16px;flex:none;display:block;overflow:visible}',
   // SVG transforms resolve against the 16x16 view box by default, so (8, 8) is the glyph's centre.
-  '.dsep-stardea-star,.dsep-stardea-rays{transform-origin:8px 8px}',
-  '.dsep-stardea-glyph[data-pop="true"] .dsep-stardea-star{animation:dsep-stardea-pop ' + STARDEA_POP + '}',
-  '.dsep-stardea-glyph[data-pop="true"] .dsep-stardea-rays{animation:dsep-stardea-burst ' + STARDEA_POP + '}',
-  // While its ideas are on the way the glyph turns like the composer star does while busy.
-  '.dsep-stardea[data-busy="true"] .dsep-stardea-glyph{animation:dsep-icon-spin .8s linear infinite}',
+  '.dsep-sparkle-star,.dsep-sparkle-rays{transform-origin:8px 8px}',
+  '.dsep-sparkle-glyph[data-pop="true"] .dsep-sparkle-star{animation:dsep-sparkle-pop ' + SPARKLE_POP + '}',
+  '.dsep-sparkle-glyph[data-pop="true"] .dsep-sparkle-rays{animation:dsep-sparkle-burst ' + SPARKLE_POP + '}',
+  // While candidate answers are on the way, the glyph turns like the composer star does while busy.
+  '.dsep-completion[data-busy="true"] .dsep-sparkle-glyph,.dsep-inspiration-more[data-busy="true"] .dsep-sparkle-glyph{animation:dsep-icon-spin .8s linear infinite}',
 
   /* ---------- keyframes ---------- */
   '@keyframes dsep-icon-spin{to{transform:rotate(360deg)}}',
@@ -403,13 +452,13 @@ export const css = [
   '@keyframes dsep-slide-in{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}',
   '@keyframes dsep-bar-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}',
   '@keyframes dsep-bar-out{from{opacity:1;transform:none}to{opacity:0;transform:translateY(6px)}}',
-  '@keyframes dsep-stardea-pop{0%{transform:scale(.6)}45%{transform:scale(1.3)}100%{transform:scale(1)}}',
-  '@keyframes dsep-stardea-burst{0%{opacity:0;transform:scale(.4)}45%{opacity:1;transform:scale(1.35)}100%{opacity:1;transform:scale(1)}}',
+  '@keyframes dsep-sparkle-pop{0%{transform:scale(.6)}45%{transform:scale(1.3)}100%{transform:scale(1)}}',
+  '@keyframes dsep-sparkle-burst{0%{opacity:0;transform:scale(.4)}45%{opacity:1;transform:scale(1.35)}100%{opacity:1;transform:scale(1)}}',
 
   /* ---------- motion preferences ---------- */
   '@media (prefers-reduced-motion: reduce){',
-  '.dsep-icon,.dsep-slide,.dsep-slide-thumb,.dsep-slide-seg,.dsep-btn,.dsep-send,.dsep-revert,.dsep-retry,.dsep-iterate,.dsep-apply,.dsep-bar,.dsep-bar-retry,.dsep-idea,.dsep-ask-btn,.dsep-stardea,.dsep-onboard,',
-  '.dsep-root,.dsep-rays,.dsep-ray,.dsep-suggest,.dsep-suggest-item,.dsep-suggest-item[data-loading="true"],',
-  '.dsep-sidebar-sparkle,.dsep-stardea-glyph,.dsep-stardea-star,.dsep-stardea-rays,.dsep-glyph-pen,.dsep-glyph-ink{animation:none!important;transition-duration:.01ms!important}',
+  '.dsep-icon,.dsep-slide,.dsep-slide-thumb,.dsep-slide-seg,.dsep-btn,.dsep-send,.dsep-revert,.dsep-retry,.dsep-iterate,.dsep-apply,.dsep-bar,.dsep-bar-retry,.dsep-candidate-answer,.dsep-ask-btn,.dsep-completion,.dsep-inspiration-more,.dsep-onboard,',
+  '.dsep-root,.dsep-rays,.dsep-ray,.dsep-inspiration,.dsep-inspiration-item,.dsep-inspiration-item[data-loading="true"],',
+  '.dsep-sidebar-sparkle,.dsep-sparkle-glyph,.dsep-sparkle-star,.dsep-sparkle-rays,.dsep-glyph-pen,.dsep-glyph-ink{animation:none!important;transition-duration:.01ms!important}',
   '}',
 ].join('\n')

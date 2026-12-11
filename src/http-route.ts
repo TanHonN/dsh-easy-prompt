@@ -1,14 +1,14 @@
 /** HTTP boundary: JSON framing, command validation and request cancellation. */
-import { API_PREFIX, POST, SUGGEST_REQUEST, apiPath, type PostEndpoint } from './api-routes.js'
+import { API_PREFIX, POST, INSPIRATION_REQUEST, apiPath, type PostEndpoint } from './api-routes.js'
 import { NO_RUN, type Exchange, type FollowUpDesk } from './follow-up.js'
-import type { NextStepsOutcome } from './next-steps.js'
+import type { InspirationOutcome } from './inspiration.js'
 import { ERR } from './orchestrate.js'
 import type { SeamAnswer } from './questions.js'
 import { isOneOf } from './settings-fields.js'
 import { asRecord, errorMessage, trimmedText } from './values.js'
 
 const POST_ENDPOINTS = Object.values(POST)
-const SUGGEST_REQUESTS = Object.values(SUGGEST_REQUEST)
+const INSPIRATION_REQUESTS = Object.values(INSPIRATION_REQUEST)
 
 function matches(url: string, endpoint: PostEndpoint | 'config'): boolean {
   const path = apiPath(endpoint)
@@ -80,8 +80,8 @@ interface RouteOperations {
   publicConfig(): unknown
   maxImageBytes(): number | undefined
   startRefine(input: Record<string, unknown>, signal: AbortSignal): Promise<Exchange>
-  desk: Pick<FollowUpDesk, 'answer' | 'cancel' | 'stardea'>
-  suggest(sessionId: string, more: boolean, signal: AbortSignal): Promise<NextStepsOutcome>
+  desk: Pick<FollowUpDesk, 'answer' | 'cancel' | 'completion'>
+  inspiration(sessionId: string, more: boolean, signal: AbortSignal): Promise<InspirationOutcome>
   warn(message: string): void
 }
 
@@ -140,11 +140,11 @@ export function createHttpRoute(ops: RouteOperations) {
             reply(exchangePayload(exchange, started))
             return
           }
-          case POST.stardea: {
+          case POST.completion: {
             const runId = trimmedText(input.runId)
             const questionId = trimmedText(input.questionId)
-            if (runId === '' || questionId === '') { reply(badBody(BAD_BODY_MESSAGE.stardea)); return }
-            reply(await ops.desk.stardea(runId, questionId, controller.signal))
+            if (runId === '' || questionId === '') { reply(badBody(BAD_BODY_MESSAGE.completion)); return }
+            reply(await ops.desk.completion(runId, questionId, controller.signal))
             return
           }
           case POST.answer: {
@@ -156,11 +156,11 @@ export function createHttpRoute(ops: RouteOperations) {
             reply(next !== undefined ? exchangePayload(await next, started) : NO_RUN)
             return
           }
-          case POST.suggest: {
+          case POST.inspiration: {
             const sessionId = trimmedText(input.sessionId)
-            if (sessionId === '' || !isOneOf(input.request, SUGGEST_REQUESTS)) { reply(badBody(BAD_BODY_MESSAGE.suggest)); return }
-            const outcome = await ops.suggest(sessionId, input.request === SUGGEST_REQUEST.more, controller.signal)
-            if (!outcome.ok && outcome.code !== ERR.ABORTED) ops.warn('suggest ' + outcome.code + ': ' + outcome.message)
+            if (sessionId === '' || !isOneOf(input.request, INSPIRATION_REQUESTS)) { reply(badBody(BAD_BODY_MESSAGE.inspiration)); return }
+            const outcome = await ops.inspiration(sessionId, input.request === INSPIRATION_REQUEST.more, controller.signal)
+            if (!outcome.ok && outcome.code !== ERR.ABORTED) ops.warn('inspiration ' + outcome.code + ': ' + outcome.message)
             reply(outcome)
             return
           }
@@ -182,10 +182,10 @@ export function createHttpRoute(ops: RouteOperations) {
 
 /** What a follow-up request body is missing. */
 const BAD_BODY_MESSAGE = Object.freeze({
-  stardea: 'runId and questionId are required',
+  completion: 'runId and questionId are required',
   answer: 'runId and an answers array are required',
   cancel: 'runId is required',
-  suggest: 'sessionId and a request of "get" or "more" are required',
+  inspiration: 'sessionId and a request of "get" or "more" are required',
 })
 
 function badBody(message: string): { ok: false; code: string; message: string } {

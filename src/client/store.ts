@@ -42,7 +42,7 @@ export interface Meta {
   /** Session lookup rounds used; absent from hosts older than this client. */
   lookups?: number
   /**
-   * Token use summed over every model call of the refine (Stardea calls included):
+   * Token use summed over every model call of the refine (Completion calls included):
    * cache-miss input, cache-hit input, output. Absent when no call reported usage.
    */
   usage?: { input: number; cached: number; output: number }
@@ -50,16 +50,16 @@ export interface Meta {
 }
 
 /**
- * One Stardea candidate answer. `source` is 'web' | 'conversation' | 'proposal' today; kept
- * as a string so an idea from a newer host still shows (just without a source tag).
+ * One Completion candidate answer. `source` is 'web' | 'conversation' | 'proposal' today; kept
+ * as a string so a candidate answer from a newer host still shows (just without a source tag).
  */
-export interface Idea {
+export interface CandidateAnswer {
   id: string
   text: string
   source: string
 }
 
-/** Inline note under a question: a failed Stardea click, or one that found nothing new. */
+/** Inline note under a question: a failed Completion click, or one that found nothing new. */
 export interface AskNotice {
   kind: 'error' | 'info'
   text: string
@@ -69,54 +69,54 @@ export interface AskNotice {
 export interface AskQuestion {
   readonly id: string
   readonly question: string
-  /** Stardea ideas in arrival order; every click appends. */
-  readonly ideas: Idea[]
-  /** Ids of the ticked ideas. */
+  /** Completion candidate answers arrive in order; every click appends. */
+  readonly candidateAnswers: CandidateAnswer[]
+  /** Ids of the checked candidate answers. */
   readonly selected: Set<string>
   /** The user's own words. */
   custom: string
-  /** A Stardea request for this question is in flight. */
+  /** A Completion request for this question is in flight. */
   pending: boolean
-  /** Note left by the last Stardea click; cleared when the next one starts. */
+  /** Note left by the last Completion click; cleared when the next one starts. */
   notice: AskNotice | null
 }
 
 /**
- * Follow-up questions the host is waiting on. The panel's drafts (ideas, ticks, own words)
+ * Follow-up questions the host is waiting on. The panel's drafts (candidate answers, ticks, own words)
  * live here rather than in the panel component: switching sessions unmounts the panel, and
- * Stardea ideas cost model calls, so a remount must find them again.
+ * Completion candidate answers cost model calls, so a remount must find them again.
  */
 export interface AskRun {
   readonly runId: string
   readonly questions: readonly AskQuestion[]
   /**
-   * Aborts this run's Stardea requests when the panel closes: their ideas would have nowhere
+   * Aborts this run's Completion requests when the panel closes: the candidate answers would have nowhere
    * to show, and the host should not keep extending the refine's conversation for them.
    */
-  readonly stardea: AbortController
+  readonly completion: AbortController
   /** Withdraws the panel from the composer seat; set once it is published, safe to call twice. */
   unpublish: () => void
 }
 
 /**
- * Next-step suggestions for an empty composer. They outlive the popover: closing it keeps them,
+ * Inspiration prompts for an empty composer. They outlive the popover: closing it keeps them,
  * and the next click on the star shows them again without asking the model (user decision).
  */
-export interface SuggestState {
-  /** Every suggestion made for the conversation's current point, oldest first. */
-  suggestions: readonly string[]
+export interface InspirationState {
+  /** Every prompt made for the conversation's current point, oldest first. */
+  prompts: readonly string[]
   /** That point's identity, as the host reported it; '' before any reply. */
   key: string
   /**
-   * Whether `suggestions` are known to belong to the conversation's present point: set by a host
+   * Whether `prompts` are known to belong to the conversation's present point: set by a host
    * reply, cleared when a new turn starts or the composer mounts again (the conversation may have
    * moved on unseen). Until then the popover hides them and shows placeholders, so the previous
-   * round's suggestions never flash before the new ones (user bug report).
+   * round's prompts never flash before the new ones (user bug report).
    */
   current: boolean
   /** Whether the popover shows. */
   open: boolean
-  /** The panel was opened before the agent had a finished reply to suggest from. */
+  /** The panel was opened before the agent had finished a reply to base inspiration on. */
   waitingForReply: boolean
   /** The point whose popover the user closed: automatic runs do not reopen it. */
   dismissedKey: string
@@ -124,7 +124,7 @@ export interface SuggestState {
   controller: AbortController | null
   /**
    * Whether that request may generate: true for "more", or while nothing current is shown. A reopen
-   * that only re-reads the made suggestions shows no progress, so it does not flicker.
+   * that only re-reads the made prompts shows no progress, so it does not flicker.
    */
   generating: boolean
   /** Why the last request gave nothing new, shown in the popover; null when it did. */
@@ -191,8 +191,8 @@ export interface SessionState {
    * for the answers); the draft they are about is `backup`.
    */
   ask: AskRun | null
-  /** Next-step suggestions (independent of the refine phase above). */
-  suggest: SuggestState
+  /** Inspiration prompts (independent of the refine phase above). */
+  inspiration: InspirationState
 }
 
 const states = new Map<string, SessionState>()
@@ -212,7 +212,7 @@ let sidebarRefineStatusEnabled: boolean = DEFAULT_SHOW_SIDEBAR_REFINE_STATUS
 
 function fresh(): SessionState {
   return { phase: 'idle', unreadRefine: false, baseline: null, sendIntent: null, backup: '', mode: null, trail: [], enhanced: '', meta: null, error: null, controller: null, actions: null, attachmentIds: [], serialize: null, doneBubbleOwner: null, ask: null,
-    suggest: { suggestions: [], key: '', current: false, open: false, waitingForReply: false, dismissedKey: '', controller: null, generating: false, error: null } }
+    inspiration: { prompts: [], key: '', current: false, open: false, waitingForReply: false, dismissedKey: '', controller: null, generating: false, error: null } }
 }
 
 /** State for one session, created on first use. */
@@ -287,7 +287,7 @@ export function closeAsk(sessionId: string): void {
   const state = storeFor(sessionId)
   if (state.ask === null) return
   state.ask.unpublish()
-  state.ask.stardea.abort()
+  state.ask.completion.abort()
   state.ask = null
 }
 

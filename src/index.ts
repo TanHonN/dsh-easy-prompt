@@ -8,7 +8,7 @@ import { readAttachments, type AttachmentServices } from './attachments.js'
 import { FollowUpDesk, type Exchange } from './follow-up.js'
 import { liveMessages } from './history.js'
 import { hostSessions } from './host-sessions.js'
-import { NextStepBook, type NextStepsOutcome } from './next-steps.js'
+import { InspirationBook, type InspirationOutcome } from './inspiration.js'
 import type { WebFace } from './lookups.js'
 import { isOneOf } from './settings-fields.js'
 import { errorMessage } from './values.js'
@@ -104,36 +104,36 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     return typeof web?.search === 'function' ? { search: (request, signal) => web.search!(request, signal) } : undefined
   }
 
-  // Next-step suggestions per session; one generation per point of a conversation.
-  const nextSteps = new NextStepBook()
-  ctx.effect(() => () => { nextSteps.dispose() }, 'dsh-easy-prompt: next-step suggestions')
+  // Inspiration prompts per session; one generation per point of a conversation.
+  const inspirationBook = new InspirationBook()
+  ctx.effect(() => () => { inspirationBook.dispose() }, 'dsh-easy-prompt: inspiration prompts')
 
   /**
-   * Next-step suggestions for one session. `more` asks for new ones; otherwise the ones made for
+   * Inspiration prompts for one session. `more` asks for new ones; otherwise the ones made for
    * the conversation's current point come back, generated once when there are none.
    */
-  async function suggest(sessionId: string, more: boolean, signal: AbortSignal): Promise<NextStepsOutcome> {
+  async function inspiration(sessionId: string, more: boolean, signal: AbortSignal): Promise<InspirationOutcome> {
     const settings = readLiveSettings(rawConfig)
     const target = modelFor(deps(settings), sessionId)
     if (!target.ok) return target
     let messages: unknown = []
     // Same source as the refinement's context: a broken session store reads as no conversation.
     try { messages = liveMessages(sessions(), sessionId) } catch { messages = [] }
-    return nextSteps.request(sessionId, { llm: target.llm, route: target.route, config, messages }, more, signal)
+    return inspirationBook.request(sessionId, { llm: target.llm, route: target.route, config, messages }, more, signal)
   }
 
-  // Auto-suggest (settings page): generate after every completed agent reply, whether or not the
-  // user is looking, so the suggestions are ready when the session is next shown. Subagent
+  // Auto-inspiration (settings page): generate after every completed agent reply, whether or not the
+  // user is looking, so the prompts are ready when the session is next shown. Subagent
   // sessions are skipped: nobody types into their composer.
   ctx.on('session/event' as never, ((session: { id?: unknown; header?: { origin?: unknown } }, event: { type?: unknown; data?: { reason?: { kind?: unknown } } }) => {
     if (event?.type !== TURN_END || event.data?.reason?.kind !== TURN_COMPLETED) return
     if (typeof session?.id !== 'string' || session.header?.origin === SUBAGENT_ORIGIN) return
-    if (!readLiveSettings(rawConfig).autoSuggest) return
+    if (!readLiveSettings(rawConfig).autoInspiration) return
     const sessionId = session.id
-    void suggest(sessionId, false, new AbortController().signal).then((outcome) => {
-      if (!outcome.ok && config.logFailures) log?.warn?.(LOG_PREFIX + 'auto-suggest ' + outcome.code + ': ' + outcome.message)
+    void inspiration(sessionId, false, new AbortController().signal).then((outcome) => {
+      if (!outcome.ok && config.logFailures) log?.warn?.(LOG_PREFIX + 'auto-inspiration ' + outcome.code + ': ' + outcome.message)
     }, (error: unknown) => {
-      if (config.logFailures) log?.warn?.(LOG_PREFIX + 'auto-suggest: ' + errorMessage(error))
+      if (config.logFailures) log?.warn?.(LOG_PREFIX + 'auto-inspiration: ' + errorMessage(error))
     })
   }) as never)
 
@@ -170,7 +170,7 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
       smartContext: config.smartContext,
     }),
     maxImageBytes: () => (service('attachments') as AttachmentStoreFace | undefined)?.imageLimits?.maxMessageImageBytes,
-    startRefine, desk, suggest,
+    startRefine, desk, inspiration,
     warn: (message) => { if (config.logFailures) log?.warn?.(LOG_PREFIX + message) },
   })), 'dsh-easy-prompt: improve api')
 
@@ -195,9 +195,9 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
         conversationReasoningEffort: settings.conversationReasoningEffort,
         maxQuestions: settings.maxQuestions,
         lookupRounds: settings.sessionLookupRounds,
-        stardeaIdeas: settings.stardeaIdeas,
-        stardeaRounds: settings.stardeaRounds,
-        stardeaWebSearch: settings.stardeaWebSearch,
+        completionAnswers: settings.completionAnswers,
+        completionRounds: settings.completionRounds,
+        completionWebSearch: settings.completionWebSearch,
       },
     ))
   }

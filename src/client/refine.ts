@@ -11,7 +11,7 @@ import { splitCommand } from '../command.js'
 import type { TFn } from './locales.js'
 import { ENDPOINT, isAbort, postJson, type AnswerBody, type ApiResponse, type Endpoint } from './api.js'
 import { isOneOf, MODE_VALUES, type Mode } from '../settings-fields.js'
-import { clear, closeAsk, notify, recordRefineSuccess, storeFor, type AskNotice, type AskQuestion, type AskRun, type DraftBaseline, type Idea, type InputActionsFace, type SendIntent } from './store.js'
+import { clear, closeAsk, notify, recordRefineSuccess, storeFor, type AskNotice, type AskQuestion, type AskRun, type DraftBaseline, type CandidateAnswer, type InputActionsFace, type SendIntent } from './store.js'
 
 /** `kind` of the pending interaction the follow-up panel is published as. */
 export const FOLLOW_UP_KIND = 'dsh-easy-prompt-follow-up'
@@ -97,12 +97,12 @@ function parseAsk(value: unknown): { runId: string; questions: { id: string; que
   return valid.length > 0 ? { runId, questions: valid } : null
 }
 
-/** The well-formed ideas of a `/stardea` reply. */
-function parseIdeas(value: readonly unknown[]): Idea[] {
+/** Well-formed candidate answers from a `/completion` reply. */
+function parseCandidateAnswers(value: readonly unknown[]): CandidateAnswer[] {
   return value.flatMap((item) => {
-    const idea = item as { id?: unknown; text?: unknown; source?: unknown } | null
-    return typeof idea === 'object' && idea !== null && typeof idea.id === 'string' && typeof idea.text === 'string' && idea.text !== ''
-      ? [{ id: idea.id, text: idea.text, source: typeof idea.source === 'string' ? idea.source : '' }]
+    const candidateAnswer = item as { id?: unknown; text?: unknown; source?: unknown } | null
+    return typeof candidateAnswer === 'object' && candidateAnswer !== null && typeof candidateAnswer.id === 'string' && typeof candidateAnswer.text === 'string' && candidateAnswer.text !== ''
+      ? [{ id: candidateAnswer.id, text: candidateAnswer.text, source: typeof candidateAnswer.source === 'string' ? candidateAnswer.source : '' }]
       : []
   })
 }
@@ -131,8 +131,8 @@ function openAsk(sessionId: string, reply: { runId: string; questions: { id: str
   }
   const run: AskRun = {
     runId: reply.runId,
-    questions: reply.questions.map(({ id, question }) => ({ id, question, ideas: [], selected: new Set<string>(), custom: '', pending: false, notice: null })),
-    stardea: new AbortController(),
+    questions: reply.questions.map(({ id, question }) => ({ id, question, candidateAnswers: [], selected: new Set<string>(), custom: '', pending: false, notice: null })),
+    completion: new AbortController(),
     unpublish: () => {},
   }
   const state = storeFor(sessionId)
@@ -389,19 +389,19 @@ export function cancelRefine(sessionId: string, t: TFn): void {
   }
 }
 
-/** Every question's answer: its ticked idea texts (in list order) and own words; blank questions are left out. */
+/** Every question's answer: its selected candidate-answer text in list order, plus the user's own words. Blank questions are omitted. */
 function answersOf(run: AskRun): AnswerBody[] {
   return run.questions.flatMap((question) => {
-    const selected = question.ideas.filter((idea) => question.selected.has(idea.id)).map((idea) => idea.text)
+    const selected = question.candidateAnswers.filter((candidateAnswer) => question.selected.has(candidateAnswer.id)).map((candidateAnswer) => candidateAnswer.text)
     const custom = question.custom.trim()
     if (selected.length === 0 && custom === '') return []
     return [{ id: question.id, selected, ...(custom !== '' ? { custom } : {}) }]
   })
 }
 
-/** Tick or untick one idea of an open question. */
-export function toggleIdea(sessionId: string, question: AskQuestion, ideaId: string): void {
-  if (!question.selected.delete(ideaId)) question.selected.add(ideaId)
+/** Select or clear one candidate answer for an open question. */
+export function toggleCandidateAnswer(sessionId: string, question: AskQuestion, candidateAnswerId: string): void {
+  if (!question.selected.delete(candidateAnswerId)) question.selected.add(candidateAnswerId)
   notify(sessionId)
 }
 
@@ -439,14 +439,14 @@ export function skipAsk(sessionId: string, t: TFn): void {
 }
 
 /**
- * Ask the host for more ideas for one open question and append them after the existing ones.
- * A failure, or a reply with nothing new, leaves a note under the question and keeps its ideas.
+ * Request more candidate answers for one open question and append them to the existing list.
+ * On failure or an empty response, show a note and keep the current answers.
  *
  * @param sessionId - the session whose panel shows the question.
  * @param question - the question, as held by the open run.
  * @param t - localized copy lookup.
  */
-export async function requestIdeas(sessionId: string, question: AskQuestion, t: TFn): Promise<void> {
+export async function requestCandidateAnswers(sessionId: string, question: AskQuestion, t: TFn): Promise<void> {
   const run = storeFor(sessionId).ask
   if (run === null || question.pending || !run.questions.includes(question)) return
   question.pending = true
@@ -454,18 +454,18 @@ export async function requestIdeas(sessionId: string, question: AskQuestion, t: 
   notify(sessionId)
   let notice: AskNotice | null = null
   try {
-    const data = await postJson(ENDPOINT.stardea, { runId: run.runId, questionId: question.id }, run.stardea.signal)
-    if (data.ok === true && Array.isArray(data.ideas)) {
-      // Ideas are keyed by id (list keys, ticks), so an id seen before is never added twice.
-      const known = new Set(question.ideas.map((idea) => idea.id))
-      const before = question.ideas.length
-      for (const idea of parseIdeas(data.ideas)) {
-        if (known.has(idea.id)) continue
-        known.add(idea.id)
-        question.ideas.push(idea)
+    const data = await postJson(ENDPOINT.completion, { runId: run.runId, questionId: question.id }, run.completion.signal)
+    if (data.ok === true && Array.isArray(data.candidateAnswers)) {
+      // Candidate answers use ids as list keys and checkbox values; do not add an id twice.
+      const known = new Set(question.candidateAnswers.map((candidateAnswer) => candidateAnswer.id))
+      const before = question.candidateAnswers.length
+      for (const candidateAnswer of parseCandidateAnswers(data.candidateAnswers)) {
+        if (known.has(candidateAnswer.id)) continue
+        known.add(candidateAnswer.id)
+        question.candidateAnswers.push(candidateAnswer)
       }
-      // The host drops ideas that repeat earlier ones, so a click can come back empty.
-      if (question.ideas.length === before) notice = { kind: 'info', text: t('stardeaNoMore') }
+      // The host drops answers that repeat earlier ones, so a request may return an empty list.
+      if (question.candidateAnswers.length === before) notice = { kind: 'info', text: t('completionNoMore') }
     } else {
       notice = { kind: 'error', text: failureText(data, t) }
     }

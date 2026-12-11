@@ -47,29 +47,29 @@ export const DEFAULT_LOOKUP_ROUNDS = 3
  */
 export const MAX_LOOKUP_ROUNDS = 10
 
-/** Fewest ideas one Stardea click may suggest. */
-export const MIN_STARDEA_IDEAS = 1
-/** Default ideas per Stardea click: the count Stardea shipped with (user-chosen). */
-export const DEFAULT_STARDEA_IDEAS = 4
-/** Most ideas per Stardea click (user-chosen): every idea lengthens the reply the user waits on. */
-export const MAX_STARDEA_IDEAS = 8
+/** Fewest candidate answers one Completion click may return. */
+export const MIN_COMPLETION_ANSWERS = 1
+/** Default number of candidate answers per Completion click (user-chosen). */
+export const DEFAULT_COMPLETION_ANSWERS = 4
+/** Maximum candidate answers per Completion click (user-chosen): each one lengthens the reply. */
+export const MAX_COMPLETION_ANSWERS = 8
 
-/** Fewest lookup rounds per Stardea click; 0 means ideas without any search. */
-export const MIN_STARDEA_ROUNDS = 0
-/** Default lookup rounds per Stardea click (user-chosen): one round keeps a click quick. */
-export const DEFAULT_STARDEA_ROUNDS = 1
-/** Most lookup rounds per Stardea click (user-chosen); each round is one more model call per click. */
-export const MAX_STARDEA_ROUNDS = 10
+/** Minimum lookup rounds per Completion click; 0 means answers without search. */
+export const MIN_COMPLETION_ROUNDS = 0
+/** Default lookup rounds per Completion click (user-chosen): one round keeps a click quick. */
+export const DEFAULT_COMPLETION_ROUNDS = 1
+/** Most lookup rounds per Completion click (user-chosen); each round is one more model call per click. */
+export const MAX_COMPLETION_ROUNDS = 10
 
-/** Whether Stardea may search the web when nothing is saved (user-chosen: off). */
-export const DEFAULT_STARDEA_WEB_SEARCH = false
+/** Whether Completion may search the web when nothing is saved (user-chosen: off). */
+export const DEFAULT_COMPLETION_WEB_SEARCH = false
 
 /**
- * Whether next-step suggestions run on their own after every agent reply when nothing is saved.
+ * Whether inspiration prompts run on their own after every agent reply when nothing is saved.
  * Off: the user makes it the default on the settings page (user decision), since it costs one
  * model call per agent reply.
  */
-export const DEFAULT_AUTO_SUGGEST = false
+export const DEFAULT_AUTO_INSPIRATION = false
 
 /** Keep sidebar rewrite indicators visible unless explicitly turned off. */
 export const DEFAULT_SHOW_SIDEBAR_REFINE_STATUS = true
