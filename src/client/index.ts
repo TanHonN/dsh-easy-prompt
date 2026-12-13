@@ -28,6 +28,7 @@ import { ImproveButton } from './composer-button.js'
 import { OnboardingWindow } from './mode-views.js'
 import { SidebarRefineActivity, StatusBar } from './status-views.js'
 import { InspirationPopover } from './inspiration-panel.js'
+import { DraftListPanel } from './draft-list.js'
 import { FollowUpPanel } from './follow-up.js'
 import { hostModule } from './host-modules.js'
 import { NS, en, zh, type TFn } from './locales.js'
@@ -51,6 +52,26 @@ interface ConfigFormsFace {
   get(entryId: string): unknown
   whileServed(namespaces: readonly string[], register: () => () => void): () => void
 }
+interface SessionInputFace {
+  readonly state: { getSnapshot(): { draft: string; phase: string; draftRev: number; attachmentIds: readonly string[] } }
+  setDraft(text: string): void
+  beginCommand(claim: object, span: { start: number; end: number; draftRev: number }): boolean
+  insertReference(reference: object, span: { start: number; end: number; draftRev: number }): boolean
+  submit(mode?: 'queue' | 'steer', source?: 'click' | 'enter'): void
+  focus(): void
+  notify(level: 'info' | 'error', text: string): void
+}
+type SessionScopeFace = object
+interface SessionsFace { scope(sessionId: string): SessionScopeFace | undefined }
+interface InputTriggersFace {
+  sessionOf(context: SessionScopeFace): { resolveClaim(token: string, signal: AbortSignal): Promise<object | undefined> }
+}
+interface ConversationFace {
+  serializeDraftAttachments?: (ids: readonly string[]) => Promise<{ attachments?: readonly unknown[] }>
+  input?: { for(context: SessionScopeFace): SessionInputFace }
+}
+interface InputServiceBridge { sessionInput?: SessionInputFace; inputTriggers?: ReturnType<InputTriggersFace['sessionOf']> }
+
 interface RemoteFace {
   $on?: (event: string, listener: () => void) => () => void
 }
@@ -230,9 +251,17 @@ function loadPrimitives(): Primitives | undefined {
 
 type SlotProps = Record<string, unknown> & { sessionId?: string }
 
-/** The slice of the host `conversation` service (`@deepseek-ai/dsh-client-ui-conversation`) used here. */
-interface ConversationFace {
-  serializeDraftAttachments?: (ids: readonly string[]) => Promise<{ attachments?: readonly unknown[] }>
+/** Resolve session services through the scope the composer already owns. */
+function inputBridge(ctx: ClientContext, sessionId: string): InputServiceBridge {
+  const scoped = (ctx.get?.('sessions') as SessionsFace | undefined)?.scope(sessionId)
+  if (scoped === undefined) return {}
+  const conversation = ctx.get?.('conversation') as ConversationFace | undefined
+  const sessionInput = conversation?.input?.for(scoped)
+  const inputTriggers = (ctx.get?.('inputTriggers') as InputTriggersFace | undefined)?.sessionOf(scoped)
+  return {
+    ...(sessionInput === undefined ? {} : { sessionInput }),
+    ...(inputTriggers === undefined ? {} : { inputTriggers }),
+  }
 }
 
 /**
@@ -293,6 +322,12 @@ export function apply(ctx: ClientContext): void {
       return React.createElement(StatusBar, { key: sessionId, sessionId, t })
     },
     'status bar', 'status bar')
+
+  // Session drafts are previews and actions; the one native composer remains the only editor.
+  registerSlotEntry(ctx, { name: SLOT.dock, id: 'dsh-easy-prompt-drafts', order: 35, locale: NS,
+    inject: (sessionId) => ({ sessionId, ...inputBridge(ctx, sessionId) }),
+  }, (slotProps) => React.createElement(DraftListPanel, Object.assign({}, slotProps, { t }) as never),
+  'draft list', 'draft list')
 
   // In the composer, above its card: the inspiration prompts. A dock entry rather than an overlay
   // (user decision): the panel must push the messages up, not cover them. The chat view follows the

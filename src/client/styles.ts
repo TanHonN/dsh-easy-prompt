@@ -344,6 +344,27 @@ export const css = [
   '.dsep-onboard-ok:hover{background:var(--dsw-alias-button-primary-hover,' + PRIMARY_FILL + ')}',
   '.dsep-onboard-close:focus-visible,.dsep-onboard-ok:focus-visible{box-shadow:' + FOCUS_RING + '}',
 
+  /* ---------- session draft previews (composer dock) ---------- */
+  '.dsep-drafts{position:relative;flex:none;box-sizing:border-box;align-self:center;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px));',
+  'max-width:var(--dsh-composer-card-max-width,100%);margin:0 auto 4px;padding:0 8px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
+  '.dsep-drafts-head{display:flex;align-items:center;min-height:20px;padding:0 4px 2px}',
+  '.dsep-drafts-title{color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:500}',
+  '.dsep-drafts-list{display:flex;flex-direction:column;gap:2px;max-height:142px;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:0;list-style:none}',
+  '.dsep-draft-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;min-width:0;padding:3px 4px;border-left:2px solid transparent;border-radius:var(--dsw-radius-sm,4px)}',
+  '.dsep-draft-row[data-active="true"]{border-left-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-bg-l1,var(--dsw-alias-bg-base))}',
+  '.dsep-draft-preview{display:flex;align-items:center;gap:7px;min-width:0}',
+  '.dsep-draft-index{flex:none;width:14px;color:var(--dsw-alias-label-tertiary);font-size:11px;text-align:center}',
+  '.dsep-draft-text{min-width:0;max-height:36px;overflow:hidden;color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}',
+  '.dsep-draft-row[data-empty="true"] .dsep-draft-text{color:var(--dsw-alias-label-tertiary);font-style:italic}',
+  '.dsep-draft-active{flex:none;color:var(--dsw-alias-state-business-primary);font-size:10px;white-space:nowrap}',
+  '.dsep-draft-actions{display:flex;align-items:center;justify-content:flex-end;gap:2px}',
+  '.dsep-draft-action{flex:none;min-height:26px;padding:3px 5px;border:0;border-radius:var(--dsw-radius-sm,4px);outline:none;background:transparent;',
+  'color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:16px;white-space:nowrap;cursor:pointer}',
+  '.dsep-draft-action:hover:not(:disabled){background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
+  '.dsep-draft-action:focus-visible{box-shadow:' + FOCUS_RING + '}',
+  '.dsep-draft-action:disabled{color:var(--dsw-alias-label-quaternary,var(--dsw-alias-label-tertiary));cursor:default}',
+  '@media (max-width:560px){.dsep-drafts{padding:0 4px}.dsep-draft-row{grid-template-columns:minmax(0,1fr);gap:2px}.dsep-draft-actions{justify-content:flex-end}.dsep-draft-action{min-height:24px}}',
+
   /* ---------- inspiration prompts (composer dock, above the card) ---------- */
   // In the composer's own flow, like the host's message queue (conversation.input.dock): the same
   // width and inset as that queue panel, and tucked under the card's top edge, so it reads as part of

@@ -187,6 +187,24 @@ test('LS-09 [EP layout] the settings section renders four number inputs (two Com
   assert.equal(numberInputs().length, 4)
 })
 
+test('the multi-draft switch defaults off and stages changes until Save', async () => {
+  const saved = []
+  const h = await mountSection(await bootWithSettings({}, (fields) => saved.push(fields)))
+  const toggle = () => h.renderer.root.findByProps({ role: 'switch', 'aria-label': 'settingsMultiDrafts' })
+  assert.equal(toggle().props['aria-checked'], false)
+  await TestRenderer.act(async () => toggle().props.onClick())
+  await h.rerender()
+  assert.equal(toggle().props['aria-checked'], true)
+  assert.deepEqual(saved, [])
+  await TestRenderer.act(async () => h.face.discard())
+  await h.rerender()
+  assert.equal(toggle().props['aria-checked'], false)
+  await TestRenderer.act(async () => toggle().props.onClick())
+  await TestRenderer.act(async () => h.face.save())
+  assert.deepEqual(saved, [{ multiDraftsEnabled: true }])
+  await TestRenderer.act(async () => h.renderer.unmount())
+})
+
 test('LS-10 [EP lookup field] the second number input is the lookup-round field: placeholder 3, min 0, max 10', async () => {
   const { numberInputs } = await mountSection(await bootWithSettings({ defaultMode: 'standard', modelSource: 'conversation' }))
   const field = numberInputs()[1]
@@ -256,7 +274,7 @@ test('LS-18 [EP en/zh] both locales carry the lookup-round and attachment copy',
   const dict = locales['dsh-easy-prompt']
   assert.ok(dict !== undefined, 'the plugin registers its locale namespace')
   for (const lang of ['en', 'zh']) {
-    for (const key of ['settingsLookupRounds', 'settingsLookupRoundsHint', 'err_ATTACHMENTS']) {
+    for (const key of ['settingsLookupRounds', 'settingsLookupRoundsHint', 'settingsMultiDrafts', 'settingsMultiDraftsHint', 'err_ATTACHMENTS']) {
       assert.ok(typeof dict[lang]?.[key] === 'string' && dict[lang][key].length > 0, lang + '.' + key)
     }
   }

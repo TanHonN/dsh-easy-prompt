@@ -13,7 +13,7 @@
  */
 
 import React from 'react'
-import { DEFAULT_AUTO_INSPIRATION, DEFAULT_MODE, DEFAULT_REFINE_AND_SEND, DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, MODE_VALUES, SHORTCUT_DEFAULTS, SHOW_SIDEBAR_REFINE_STATUS_FIELD, isOneOf, shortcutOf, type Mode, type ShortcutField } from '../settings-fields.js'
+import { DEFAULT_AUTO_INSPIRATION, DEFAULT_MODE, DEFAULT_MULTI_DRAFTS_ENABLED, DEFAULT_REFINE_AND_SEND, DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, MODE_VALUES, SHORTCUT_DEFAULTS, SHOW_SIDEBAR_REFINE_STATUS_FIELD, isOneOf, shortcutOf, type Mode, type ShortcutField } from '../settings-fields.js'
 import { asRecord } from '../values.js'
 import { FIELD } from './settings.js'
 import { setSidebarRefineStatusEnabled } from './store.js'
@@ -118,6 +118,7 @@ export interface ModeState extends Readonly<Record<ShortcutField, string>> {
   readonly switchable: boolean
   /** The saved auto-inspiration default, read from the same entry form as the mode. */
   readonly autoInspiration: boolean
+  readonly multiDraftsEnabled: boolean
   readonly refineAndSend: boolean
   /** The profile records that the first-use window was shown or dismissed (see onboarding.ts). */
   readonly onboardingSeen: boolean
@@ -128,6 +129,7 @@ const NO_FORM: ModeState = Object.freeze({
   mode: DEFAULT_MODE,
   switchable: false,
   autoInspiration: DEFAULT_AUTO_INSPIRATION,
+  multiDraftsEnabled: DEFAULT_MULTI_DRAFTS_ENABLED,
   ...SHORTCUT_DEFAULTS,
   refineAndSend: DEFAULT_REFINE_AND_SEND,
   onboardingSeen: false,
@@ -150,11 +152,13 @@ function refresh(): void {
     if (typeof showSidebarStatus === 'boolean') sidebarEnabled = showSidebarStatus
     const saved = value[FIELD.mode]
     const auto = value[FIELD.autoInspiration]
+    const multiDraftsEnabled = value[FIELD.multiDraftsEnabled]
     const refineAndSend = value[FIELD.refineAndSend]
     next = {
       mode: pending !== null ? pending.mode : isOneOf(saved, MODE_VALUES) ? saved : DEFAULT_MODE,
       switchable: snapshot.status === FORM_READY && snapshot.writable === true,
       autoInspiration: typeof auto === 'boolean' ? auto : DEFAULT_AUTO_INSPIRATION,
+      multiDraftsEnabled: typeof multiDraftsEnabled === 'boolean' ? multiDraftsEnabled : DEFAULT_MULTI_DRAFTS_ENABLED,
       refineShortcut: shortcutOf('refineShortcut', value.refineShortcut),
       refineAndSend: typeof refineAndSend === 'boolean' ? refineAndSend : DEFAULT_REFINE_AND_SEND,
       refineAndSendShortcut: shortcutOf('refineAndSendShortcut', value.refineAndSendShortcut),
@@ -166,6 +170,7 @@ function refresh(): void {
   }
   setSidebarRefineStatusEnabled(sidebarEnabled)
   if (next.mode === state.mode && next.switchable === state.switchable && next.autoInspiration === state.autoInspiration
+    && next.multiDraftsEnabled === state.multiDraftsEnabled
     && next.refineShortcut === state.refineShortcut && next.refineAndSend === state.refineAndSend
     && next.refineAndSendShortcut === state.refineAndSendShortcut && next.revertShortcut === state.revertShortcut
     && next.retryShortcut === state.retryShortcut && next.iterateShortcut === state.iterateShortcut

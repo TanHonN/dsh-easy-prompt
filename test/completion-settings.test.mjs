@@ -568,15 +568,15 @@ test('SS-31 [EP boolean spec] format and parse of the completionWebSearch spec',
   for (const v of ['TRUE', 'yes', '1', ' true']) assert.equal(web.parse(v), undefined, JSON.stringify(v))
 })
 
-test('SS-32 [EP layout] four number inputs with the right bounds and placeholders, and four Switches', async () => {
+test('SS-32 [EP layout] four number inputs with the right bounds and placeholders, and five Switches', async () => {
   const { entry } = await bootSection()
   const { numberInputs, switches } = await mountSection(entry)
   const inputs = numberInputs()
   assert.equal(inputs.length, 4)
   const spec = inputs.map((n) => [n.props.placeholder, n.props.min === undefined ? undefined : Number(n.props.min), n.props.max === undefined ? undefined : Number(n.props.max)])
   assert.deepEqual(spec, [['5', 1, undefined], ['3', 0, 10], ['4', 1, 8], ['1', 0, 10]])
-  assert.equal(switches().length, 4)
-  assert.deepEqual(switches().map((sw) => sw.props['aria-label']), ['settingsRefineAndSend', 'settingsCompletionWeb', 'settingsAutoInspiration', 'settingsSidebarRefineStatus'])
+  assert.equal(switches().length, 5)
+  assert.deepEqual(switches().map((sw) => sw.props['aria-label']), ['settingsRefineAndSend', 'settingsCompletionWeb', 'settingsAutoInspiration', 'settingsMultiDrafts', 'settingsSidebarRefineStatus'])
 })
 
 test('sidebar status defaults on and stages a boolean until save or discard', async () => {
@@ -806,17 +806,17 @@ test('SS-46 [EP primitives] each required primitive missing or null: no settings
   }
 })
 
-test('SS-47 [EP row order] rows: method, model (+ dedicated picker), questions, lookup rounds, Completion candidateAnswers, Completion rounds, Completion web, auto-inspiration, sidebar status, improve and send, shortcuts', async () => {
+test('SS-47 [EP row order] rows: method, model (+ dedicated picker), questions, lookup rounds, Completion candidateAnswers, Completion rounds, Completion web, auto-inspiration, multi-draft, sidebar status, improve and send, shortcuts', async () => {
   const { entry } = await bootSection({ value: { defaultMode: 'standard', modelSource: 'dedicated' } })
   const { renderer } = await mountSection(entry)
   const text = JSON.stringify(renderer.toJSON())
-  const labels = ['settingsMode', 'settingsModel', 'settingsRefineAndSend', 'settingsShortcut', 'settingsMaxQuestions', 'settingsLookupRounds', 'settingsCompletionCandidateAnswers', 'settingsCompletionRounds', 'settingsCompletionWeb', 'settingsAutoInspiration', 'settingsSidebarRefineStatus']
+  const labels = ['settingsMode', 'settingsModel', 'settingsRefineAndSend', 'settingsShortcut', 'settingsMaxQuestions', 'settingsLookupRounds', 'settingsCompletionCandidateAnswers', 'settingsCompletionRounds', 'settingsCompletionWeb', 'settingsAutoInspiration', 'settingsMultiDrafts', 'settingsSidebarRefineStatus']
   const at = labels.map((l) => text.indexOf('"' + l + '"'))
   assert.ok(at.every((i) => i >= 0), 'every row label is shown: ' + JSON.stringify(at))
   for (let i = 1; i < at.length; i += 1) assert.ok(at[i - 1] < at[i], labels[i - 1] + ' before ' + labels[i])
   const kinds = renderer.root.findAll((n) => n.type === 'select' || (n.type === 'input' && n.props.type === 'number') || (n.type === 'button' && n.props.role === 'switch'))
     .map((n) => (n.type === 'select' ? 'select' : n.type === 'input' ? 'number' : 'switch'))
-  assert.deepEqual(kinds, ['select', 'switch', 'number', 'number', 'number', 'number', 'switch', 'switch', 'switch'], 'the Improve and send switch stays with completion settings; follow-up switches follow their numeric fields')
+  assert.deepEqual(kinds, ['select', 'switch', 'number', 'number', 'number', 'number', 'switch', 'switch', 'switch', 'switch'], 'the Improve and send switch stays with completion settings; follow-up switches follow their numeric fields')
 })
 
 test('SS-48 [State switch] saved on: onChange(false) stages "false", onChange(true) stages "true", discard returns to the saved on', async () => {
