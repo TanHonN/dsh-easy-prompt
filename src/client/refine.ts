@@ -11,6 +11,7 @@ import { splitCommand } from '../command.js'
 import type { TFn } from './locales.js'
 import { ENDPOINT, isAbort, postJson, type AnswerBody, type ApiResponse, type Endpoint } from './api.js'
 import { isOneOf, MODE_VALUES, type Mode } from '../settings-fields.js'
+import { refineAndSendEnabled } from './mode.js'
 import { clear, closeAsk, notify, recordRefineSuccess, storeFor, type AskNotice, type AskQuestion, type AskRun, type DraftBaseline, type CandidateAnswer, type InputActionsFace, type SendIntent } from './store.js'
 
 /** `kind` of the pending interaction the follow-up panel is published as. */
@@ -150,6 +151,58 @@ function openAsk(sessionId: string, reply: { runId: string; questions: { id: str
   notify(sessionId)
 }
 
+/** Generated slashes and quoted blocks keep native composer behavior; do not auto-submit them. */
+export function isPlainMessage(text: string): boolean {
+  const trimmed = text.trimStart()
+  return trimmed !== '' && !trimmed.startsWith('/') && !/^[ \t]*>/mu.test(text)
+}
+
+/**
+ * A detached session has no mounted component to apply its completed send. Resolve the original
+ * session's action face through the baseline's weak owner reference, then require its text revision
+ * to remain unchanged. The public face cannot read detached attachments, so submit intentionally
+ * uses that Session's current attachment list and normal queue behavior.
+ */
+function submitDetachedResult(sessionId: string): void {
+  const state = storeFor(sessionId)
+  const intent = state.sendIntent
+  const baseline = state.baseline
+  if (state.phase !== 'pending' || state.actions !== null || intent === null || !intent.eligible) return
+  if (!refineAndSendEnabled()) {
+    intent.eligible = false
+    return
+  }
+  if (!isPlainMessage(state.enhanced)) {
+    intent.eligible = false
+    return
+  }
+  if (baseline === null) {
+    intent.eligible = false
+    return
+  }
+  const actions = baseline.owner?.deref()
+  if (actions === undefined) {
+    intent.eligible = false
+    return
+  }
+  const revision = actions.captureInsertion?.().draftRev
+  if (revision === undefined || baseline.revision !== revision) {
+    intent.eligible = false
+    return
+  }
+
+  const enhanced = state.enhanced
+  intent.eligible = false
+  state.phase = 'done'
+  state.baseline = null
+  state.sendIntent = null
+  state.error = null
+  actions.setDraft(enhanced)
+  notify(sessionId)
+  // The action is session-scoped. The host queues it in that same Session, or ignores it if disposed.
+  actions.submit?.()
+}
+
 /** Apply one refine reply: `/improve` and `/answer` answer in the same shapes. */
 function settle(sessionId: string, data: ApiResponse, t: TFn): void {
   if (data.ok === true && typeof data.text === 'string' && data.text !== '') {
@@ -160,6 +213,7 @@ function settle(sessionId: string, data: ApiResponse, t: TFn): void {
     latest.controller = null
     recordRefineSuccess(sessionId)
     notify(sessionId)
+    submitDetachedResult(sessionId)
     return
   }
   const ask = data.ok === true ? parseAsk(data.ask) : null

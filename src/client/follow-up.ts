@@ -15,7 +15,7 @@ import { useModeState } from './mode.js'
 import { SparkleGlyph, StrokeIcon } from './ui-controls.js'
 import { useSessionState } from './use-session-state.js'
 import { asFollowUp, cancelRefine, requestCandidateAnswers, setOwnWords, skipAsk, submitAsk, toggleCandidateAnswer } from './refine.js'
-import { refineNavigationRevision, storeFor, type AskQuestion, type CandidateAnswer } from './store.js'
+import { storeFor, type AskQuestion, type CandidateAnswer } from './store.js'
 
 /** Locale key of each candidate answer source's tag; an answer from an unknown source shows no tag. */
 const SOURCE_TAG_KEY: Readonly<Record<string, string>> = Object.freeze({
@@ -120,7 +120,7 @@ export function FollowUpPanel(props: { matched?: unknown; t: TFn }): React.React
   // The store is the authority: an interaction whose run already ended renders nothing.
   if (run === null || run.runId !== interaction.key) return null
   const sendIntent = state.sendIntent
-  const willSend = refineAndSend && sendIntent?.eligible === true && sendIntent.navigationRevision === refineNavigationRevision(sessionId)
+  const willSend = refineAndSend && sendIntent?.eligible === true
 
   return React.createElement('div', { className: 'dsep-ask' },
     React.createElement('section', { ref: card, className: 'dsep-ask-card', 'aria-labelledby': titleId, tabIndex: -1 },

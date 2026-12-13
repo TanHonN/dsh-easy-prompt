@@ -16,7 +16,7 @@ import React from 'react'
 import { DEFAULT_AUTO_INSPIRATION, DEFAULT_MODE, DEFAULT_REFINE_AND_SEND, DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, MODE_VALUES, SHORTCUT_DEFAULTS, SHOW_SIDEBAR_REFINE_STATUS_FIELD, isOneOf, shortcutOf, type Mode, type ShortcutField } from '../settings-fields.js'
 import { asRecord } from '../values.js'
 import { FIELD } from './settings.js'
-import { setSidebarRefineStatusEnabled } from './store.js'
+import { revokeAllSendIntents, setSidebarRefineStatusEnabled } from './store.js'
 
 /**
  * The modes as the star lays them out, left to right (user decision). Not MODE_VALUES, which is
@@ -170,11 +170,15 @@ function refresh(): void {
     && next.refineAndSendShortcut === state.refineAndSendShortcut && next.revertShortcut === state.revertShortcut
     && next.retryShortcut === state.retryShortcut && next.iterateShortcut === state.iterateShortcut
     && next.onboardingSeen === state.onboardingSeen) return
+  if (next.refineAndSend === false && state.refineAndSend) revokeAllSendIntents()
   state = next
   for (const listener of listeners) {
     try { listener() } catch { /* one bad subscriber must not stop the rest */ }
   }
 }
+
+/** Current saved preference, also used by session-owned completions after their UI unmounts. */
+export function refineAndSendEnabled(): boolean { return state.refineAndSend }
 
 /**
  * Hand the switch this plugin's host entry form.

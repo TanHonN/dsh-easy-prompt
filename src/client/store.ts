@@ -142,9 +142,8 @@ export interface RefineVersion {
   mode: Mode | null
 }
 
-/** The plane authorized one send for this run, subject to the original draft and navigation. */
+/** The plane authorized one send for this run; its target shell is weakly held by the baseline. */
 export interface SendIntent {
-  readonly navigationRevision: number
   eligible: boolean
 }
 
@@ -201,6 +200,18 @@ const listeners = new Map<string, Set<() => void>>()
 let visibleRefineSession: string | null | undefined
 let navigationRevision = 0
 
+/** Revoke outstanding one-shot sends when the saved feature setting is turned off. */
+export function revokeAllSendIntents(): void {
+  for (const state of states.values()) {
+    if (state.sendIntent !== null) state.sendIntent.eligible = false
+  }
+}
+
+/** Preserve a send on A→B navigation; revoke it on same-session remount or leaving the session surface. */
+export function shouldRevokeSendIntentOnUnmount(sessionId: string | undefined): boolean {
+  return sessionId === undefined || typeof visibleRefineSession !== 'string' || visibleRefineSession === sessionId
+}
+
 /** Changes even when the user leaves and returns before a rewrite settles. */
 export function refineNavigationRevision(sessionId: string): number | undefined {
   return visibleRefineSession === undefined || visibleRefineSession === sessionId ? navigationRevision : undefined
@@ -242,6 +253,12 @@ export function setSidebarRefineStatusEnabled(enabled: boolean): void {
 /** A visible session has been visited, regardless of how the host navigated to it. */
 export function setVisibleRefineSession(sessionId: string | null | undefined): void {
   if (visibleRefineSession !== sessionId) navigationRevision += 1
+  const previous = visibleRefineSession
+  if (typeof previous === 'string' && sessionId === null) {
+    // A global panel or empty main area takes the composer away from this run.
+    const state = states.get(previous)
+    if (state !== undefined && state.sendIntent !== null) state.sendIntent.eligible = false
+  }
   visibleRefineSession = sessionId
   if (typeof sessionId !== 'string') return
   const state = states.get(sessionId)

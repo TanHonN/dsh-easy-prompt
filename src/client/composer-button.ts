@@ -5,9 +5,9 @@ import type { TFn } from './locales.js'
 import { useModeSlide, useModeState } from './mode.js'
 import { SlideBar } from './mode-views.js'
 import { claimOnboarding, dismissOnboarding } from './onboarding.js'
-import { applyRefine, cancelRefine, draftBaseline, draftMatches, failedIterate, iterateRefine, retryRefine, revertRefine, runImprove } from './refine.js'
+import { applyRefine, cancelRefine, draftBaseline, draftMatches, failedIterate, isPlainMessage, iterateRefine, retryRefine, revertRefine, runImprove } from './refine.js'
 import { useComposerShortcut } from './shortcut.js'
-import { clear, isVisibleRefineSession, refineNavigationRevision, storeFor, type AttachmentSerializer, type DraftBaseline, type InputActionsFace } from './store.js'
+import { clear, refineNavigationRevision, shouldRevokeSendIntentOnUnmount, storeFor, type AttachmentSerializer, type DraftBaseline, type InputActionsFace } from './store.js'
 import { autoInspiration, clickInspiration, closeOnEdit, dismissInspiration, doubtInspiration, retireInspiration } from './inspiration.js'
 import { INSPIRATION_RAYS } from './styles.js'
 import { capsuleButton, keepComposerFocus, ModeIcon, SendIcon } from './ui-controls.js'
@@ -71,12 +71,6 @@ function InspirationRays(): React.ReactElement {
       d: 'M' + String(centre) + ' ' + String(centre) + 'L' + String(x) + ' ' + String(y),
       fill: 'none', stroke: 'currentColor', strokeWidth: String(strokeWidth), strokeLinecap: 'round',
     })))
-}
-
-/** Native submit can run a leading slash command. Quoted and reference content may have editor semantics that a plain-text rewrite cannot preserve. */
-function isPlainMessage(text: string): boolean {
-  const trimmed = text.trimStart()
-  return trimmed !== '' && !trimmed.startsWith('/') && !/^[ \t]*>/mu.test(text)
 }
 
 /** A result that was written and still needs confirmation from the mounted input snapshot. */
@@ -184,9 +178,9 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     && revision !== undefined && typeof actions?.captureInsertion === 'function' && typeof actions.submit === 'function'
   React.useLayoutEffect(() => () => {
     written.current = null
-    // The follow-up panel temporarily replaces the input for this same run.
-    if (state?.sendIntent != null && state.baseline?.owner?.deref() === actions
-      && (state.ask === null || sessionId === undefined || !isVisibleRefineSession(sessionId))) {
+    // Navigating to another session preserves this one-shot send; leaving the session surface revokes it.
+    if (state?.sendIntent != null && state.baseline?.owner?.deref() === actions && state.ask === null
+      && shouldRevokeSendIntentOnUnmount(sessionId)) {
       state.sendIntent.eligible = false
     }
   }, [state, actions, sessionId])
@@ -205,7 +199,7 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     }
 
     const intent = state.sendIntent
-    if (intent !== null && (intent.navigationRevision !== navigationRevision || !canSend
+    if (intent !== null && (!canSend
       || state.baseline?.owner?.deref() !== actions || !draftMatches(state.baseline, draft, revision, attachmentIds, actions))) {
       intent.eligible = false
     }
@@ -227,17 +221,16 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
 
   const sendDisabled = !modeState.refineAndSend || (!busy && (pending || !canSend))
   const onSend = (): void => {
-    if (sendDisabled || sessionId === undefined || state === null) return
+    if (sendDisabled || sessionId === undefined || state === null || actions === null || revision === undefined) return
     if (state.phase === 'busy') {
       cancelRefine(sessionId, t)
       return
     }
     if (busy || actions?.captureInsertion?.().draftRev !== revision) return
-    const navigationRevision = refineNavigationRevision(sessionId)
-    if (navigationRevision === undefined) return
     dismissOnboarding()
-    runImprove(sessionId, draft, draftBaseline(draft, revision, attachmentIds, actions), t, {
-      sendIntent: { navigationRevision, eligible: true },
+    const baseline = draftBaseline(draft, revision, attachmentIds, actions)
+    runImprove(sessionId, draft, baseline, t, {
+      sendIntent: { eligible: true },
     })
   }
 

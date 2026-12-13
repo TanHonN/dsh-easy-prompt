@@ -182,6 +182,7 @@ function host(env, { running = false, publishDraft = true, clearOnSubmit = false
           if (publishDraft) updates.set(shell.revision)
         },
         submit: () => {
+          if (shell.disposed) return
           submissions.push({ sid, text: draftOf(sid), attachmentIds: [...(attachments.get(sid) ?? [])], running })
           if (clearOnSubmit) shell.actions.setDraft('')
         },
@@ -1062,7 +1063,7 @@ test('a failed plane rewrite and its successful Retry never send either draft', 
   } finally { await h.unmountAll(); net.restore(); env.dispose() }
 })
 
-for (const conflict of ['edited and restored text', 'reordered attachments', 'frozen composer', 'remounted composer', 'visited another session', 'opened another main panel']) {
+for (const conflict of ['edited and restored text', 'reordered attachments', 'frozen composer', 'remounted composer', 'opened another main panel']) {
   test(`a plane rewrite loses its send authorization after ${conflict}`, async () => {
     const env = await bootClient({ navigation: true })
     const net = stubFetch(['hold'])
@@ -1077,7 +1078,6 @@ for (const conflict of ['edited and restored text', 'reordered attachments', 'fr
         case 'reordered attachments': h.attachments.set(A, ['two', 'one']); break
         case 'frozen composer': h.phases.set(A, 'sending'); break
         case 'remounted composer': await h.unmountAll(); await h.open(A); break
-        case 'visited another session': await act(() => { env.current.set({ key: B }); env.current.set({ key: A }) }); break
         case 'opened another main panel': await act(() => { env.panelInfo.set({ activePanelId: 'settings' }); env.panelInfo.set({ activePanelId: null }) }); break
       }
       await h.rerenderButton(A)
@@ -1097,6 +1097,148 @@ for (const conflict of ['edited and restored text', 'reordered attachments', 'fr
     } finally { await h.unmountAll(); net.restore(); env.dispose() }
   })
 }
+
+test('a plane send stays bound to A and submits there after navigation to B', async () => {
+  const env = await bootClient({ navigation: true })
+  const net = stubFetch(['hold'])
+  const h = host(env)
+  try {
+    await act(() => env.current.set({ key: A }))
+    await h.open(A)
+    await h.click('dsep-send')
+    await act(() => env.current.set({ key: B }))
+    await h.navigate.rerender.leave()
+    await act(() => net.held[0](okReply()()))
+    await flush()
+
+    assert.deepEqual(h.submissions, [{ sid: A, text: REWRITTEN, attachmentIds: [], running: false }])
+    assert.equal(h.draftOf(A), REWRITTEN)
+    assert.equal(h.draftOf(B), ORIGINAL)
+
+    await act(() => env.current.set({ key: A }))
+    await h.navigate.rerender.back(A)
+    assert.equal(h.draftOf(A), REWRITTEN, 'returning to A shows its sent prompt')
+    assert.equal(h.active('pending').length, 0, 'the result is no longer waiting to be applied')
+    assert.equal(h.submissions.length, 1, 'returning does not submit twice')
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+test('turning refine-and-send off while A is away revokes intent even if it is reenabled before completion', async () => {
+  const env = await bootClient({ navigation: true, settings: {} })
+  const net = stubFetch(['hold'])
+  const h = host(env)
+  try {
+    await act(() => env.current.set({ key: A }))
+    await h.open(A)
+    await h.click('dsep-send')
+    await act(() => env.current.set({ key: B }))
+    await h.navigate.rerender.leave()
+    const snapshot = env.config.getSnapshot()
+    await act(() => env.config.set({ ...snapshot, value: { ...snapshot.value, refineAndSend: false } }))
+    const disabled = env.config.getSnapshot()
+    await act(() => env.config.set({ ...disabled, value: { ...disabled.value, refineAndSend: true } }))
+    await act(() => net.held[0](okReply()()))
+    await flush()
+
+    assert.equal(h.draftOf(A), ORIGINAL)
+    assert.deepEqual(h.submissions, [])
+    await act(() => env.current.set({ key: A }))
+    await h.navigate.rerender.back(A)
+    assert.equal(h.draftOf(A), REWRITTEN)
+    assert.deepEqual(h.submissions, [])
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+test('editing A while away prevents detached send and leaves the rewrite for explicit apply', async () => {
+  const env = await bootClient({ navigation: true })
+  const net = stubFetch(['hold'])
+  const h = host(env)
+  try {
+    await act(() => env.current.set({ key: A }))
+    await h.open(A)
+    await h.click('dsep-send')
+    await act(() => env.current.set({ key: B }))
+    await h.navigate.rerender.leave()
+    h.edit(A, 'edited while hidden')
+    await act(() => net.held[0](okReply()()))
+    await flush()
+
+    assert.equal(h.draftOf(A), 'edited while hidden')
+    assert.deepEqual(h.submissions, [])
+
+    await act(() => env.current.set({ key: A }))
+    await h.navigate.rerender.back(A)
+    assert.equal(h.capsule('dsep-apply').length, 1, 'the changed hidden draft requires explicit Apply')
+    assert.deepEqual(h.submissions, [])
+    await act(() => h.capsule('dsep-apply')[0].props.onClick())
+    assert.equal(h.draftOf(A), REWRITTEN)
+    assert.deepEqual(h.submissions, [], 'explicit Apply does not inherit the send intent')
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+test('a plane send submits A with its attachments immediately after navigation to B', async () => {
+  const env = await bootClient({ navigation: true })
+  const net = stubFetch(['hold'])
+  const h = host(env)
+  try {
+    await act(() => env.current.set({ key: A }))
+    h.attachments.set(A, ['image-a'])
+    await h.open(A)
+    await h.click('dsep-send')
+    await act(() => env.current.set({ key: B }))
+    await h.navigate.rerender.leave()
+    await act(() => net.held[0](okReply()()))
+    await flush()
+
+    assert.deepEqual(h.submissions, [{ sid: A, text: REWRITTEN, attachmentIds: ['image-a'], running: false }])
+    assert.equal(h.draftOf(A), REWRITTEN)
+    assert.equal(h.draftOf(B), ORIGINAL)
+
+    await act(() => env.current.set({ key: A }))
+    await h.navigate.rerender.back(A)
+    assert.equal(h.draftOf(A), REWRITTEN, 'returning to A shows its sent prompt')
+    assert.equal(h.active('pending').length, 0, 'the result is no longer waiting to be applied')
+    assert.equal(h.submissions.length, 1, 'returning does not submit twice')
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+test('a detached plane send uses A current attachments if they change outside the composer', async () => {
+  const env = await bootClient({ navigation: true })
+  const net = stubFetch(['hold'])
+  const h = host(env)
+  try {
+    await act(() => env.current.set({ key: A }))
+    h.attachments.set(A, ['image-a'])
+    await h.open(A)
+    await h.click('dsep-send')
+    await act(() => env.current.set({ key: B }))
+    await h.navigate.rerender.leave()
+    h.attachments.set(A, ['image-b'])
+    await act(() => net.held[0](okReply()()))
+    await flush()
+
+    assert.deepEqual(net.sent[0].attachments, [{ id: 'image-a' }], 'Completion used the original attachment list')
+    assert.equal(h.draftOf(A), REWRITTEN)
+    assert.deepEqual(h.submissions, [{ sid: A, text: REWRITTEN, attachmentIds: ['image-b'], running: false }], 'submit uses A current attachment list')
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+test('a disposed target session is not submitted when its detached result settles', async () => {
+  const env = await bootClient({ navigation: true })
+  const net = stubFetch(['hold'])
+  const h = host(env)
+  try {
+    await act(() => env.current.set({ key: A }))
+    await h.open(A)
+    await h.click('dsep-send')
+    await act(() => env.current.set({ key: B }))
+    await h.navigate.rerender.leave()
+    h.dispose(A)
+    await act(() => net.held[0](okReply()()))
+    await flush()
+    assert.deepEqual(h.submissions, [], 'DSH ignores submit on the disposed Session shell')
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
 
 test('the plane checks the written draft again before invoking native submit', async () => {
   const env = await bootClient()
@@ -1130,8 +1272,8 @@ for (const outcome of ['answer', 'skip', 'cancel', 'navigate']) {
       if (outcome === 'navigate') await act(() => { env.current.set({ key: B }); env.current.set({ key: A }) })
       await act(() => { panel = TestRenderer.create(React.createElement(env.questionPanel, { matched, t })) })
       const button = (suffix) => panel.root.findAllByType('button').find((b) => b.props.className.endsWith(suffix))
-      assert.equal(button('dsep-ask-submit').children[0], outcome === 'navigate' ? 'askSubmit' : 'askSubmitSend')
-      assert.equal(button('dsep-ask-skip').children[0], outcome === 'navigate' ? 'askSkip' : 'askSkipSend')
+      assert.equal(button('dsep-ask-submit').children[0], 'askSubmitSend')
+      assert.equal(button('dsep-ask-skip').children[0], 'askSkipSend')
       assert.deepEqual(h.submissions, [])
       if (outcome === 'answer') await act(() => panel.root.findByType('textarea').props.onChange({ target: { value: 'Login' } }))
       const control = outcome === 'cancel' ? 'dsep-ask-close' : outcome === 'skip' ? 'dsep-ask-skip' : 'dsep-ask-submit'
@@ -1144,7 +1286,7 @@ for (const outcome of ['answer', 'skip', 'cancel', 'navigate']) {
         assert.deepEqual(net.sent[1].answers, outcome === 'answer' ? [{ id: 'q1', selected: [], custom: 'Login' }] : [])
         assert.equal(h.draftOf(A), REWRITTEN)
       }
-      assert.equal(h.submissions.length, outcome === 'answer' || outcome === 'skip' ? 1 : 0)
+      assert.equal(h.submissions.length, outcome === 'answer' || outcome === 'skip' || outcome === 'navigate' ? 1 : 0)
     } finally { await h.unmountAll(); await act(() => panel?.unmount()); net.restore(); env.dispose() }
   })
 }
