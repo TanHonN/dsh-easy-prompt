@@ -71,6 +71,9 @@ export const DEFAULT_COMPLETION_WEB_SEARCH = false
  */
 export const DEFAULT_AUTO_INSPIRATION = false
 
+/** Whether the multi-draft list is available when nothing is saved (user-chosen: off). */
+export const DEFAULT_MULTI_DRAFTS_ENABLED = false
+
 /** Keep sidebar rewrite indicators visible unless explicitly turned off. */
 export const DEFAULT_SHOW_SIDEBAR_REFINE_STATUS = true
 export const SHOW_SIDEBAR_REFINE_STATUS_FIELD = 'showSidebarRefineStatus'

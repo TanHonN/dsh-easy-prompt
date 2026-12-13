@@ -15,7 +15,7 @@
 
 import React from 'react'
 import {
-  BOTH_SHIFT_SHORTCUT, CONVERSATION_EFFORT_VALUES, DEFAULT_AUTO_INSPIRATION, DEFAULT_CONVERSATION_EFFORT, DEFAULT_LOOKUP_ROUNDS, DEFAULT_MAX_QUESTIONS, DEFAULT_MODE, DEFAULT_MODEL_SOURCE, DEFAULT_REFINE_AND_SEND,
+  BOTH_SHIFT_SHORTCUT, CONVERSATION_EFFORT_VALUES, DEFAULT_AUTO_INSPIRATION, DEFAULT_CONVERSATION_EFFORT, DEFAULT_LOOKUP_ROUNDS, DEFAULT_MAX_QUESTIONS, DEFAULT_MODE, DEFAULT_MODEL_SOURCE, DEFAULT_MULTI_DRAFTS_ENABLED, DEFAULT_REFINE_AND_SEND,
   DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, DEFAULT_COMPLETION_ANSWERS, DEFAULT_COMPLETION_ROUNDS, DEFAULT_COMPLETION_WEB_SEARCH, MAX_LOOKUP_ROUNDS, MAX_COMPLETION_ANSWERS, MAX_COMPLETION_ROUNDS,
   MIN_LOOKUP_ROUNDS, MIN_MAX_QUESTIONS, MIN_COMPLETION_ANSWERS, MIN_COMPLETION_ROUNDS, MODE_VALUES, MODEL_SOURCE_VALUES, REFINE_SHORTCUT_PATTERN, SHORTCUT_DEFAULTS, SHOW_SIDEBAR_REFINE_STATUS_FIELD, isOneOf, shortcutOf, type ConversationEffort, type Mode, type ModelSource as Source, type ShortcutField,
 } from '../settings-fields.js'
@@ -43,6 +43,7 @@ export const FIELD = {
   completionRounds: 'completionRounds',
   completionWeb: 'completionWebSearch',
   autoInspiration: 'autoInspiration',
+  multiDraftsEnabled: 'multiDraftsEnabled',
   refineAndSend: 'refineAndSend',
   /** The first-use window was shown or dismissed (see onboarding.ts); no settings-page row. */
   onboardingSeen: 'onboardingSeen',
@@ -182,6 +183,8 @@ export interface SettingsState extends Shell, Record<ShortcutField, string> {
   completionWebSearch: boolean
   /** Whether inspiration prompts run on their own after each agent reply, as staged. */
   autoInspiration: boolean
+  /** Whether the multi-draft list is shown, as staged. */
+  multiDraftsEnabled: boolean
   showSidebarRefineStatus: boolean
   refineAndSend: boolean
   catalog: { status: 'idle' | 'loading' | 'ready' | 'error'; groups: readonly CatalogGroup[] }
@@ -224,6 +227,7 @@ export function settingsSection(
     ...NUMBER_KEYS.map((key) => primitives.settingsNumberField(NUMBER_FIELDS[key].field)),
     settingsFlagField(FIELD.completionWeb),
     settingsFlagField(FIELD.autoInspiration),
+    settingsFlagField(FIELD.multiDraftsEnabled),
     settingsFlagField(SHOW_SIDEBAR_REFINE_STATUS_FIELD),
     settingsFlagField(FIELD.refineAndSend),
     ...SHORTCUT_ROWS.map(({ field }) => ({
@@ -259,6 +263,7 @@ export function settingsSection(
       ...numbers,
       completionWebSearch: flagOf(form.field(FIELD.completionWeb).text, DEFAULT_COMPLETION_WEB_SEARCH),
       autoInspiration: flagOf(form.field(FIELD.autoInspiration).text, DEFAULT_AUTO_INSPIRATION),
+      multiDraftsEnabled: flagOf(form.field(FIELD.multiDraftsEnabled).text, DEFAULT_MULTI_DRAFTS_ENABLED),
       showSidebarRefineStatus: flagOf(form.field(SHOW_SIDEBAR_REFINE_STATUS_FIELD).text, DEFAULT_SHOW_SIDEBAR_REFINE_STATUS),
       refineAndSend,
       ...shortcuts,
@@ -322,6 +327,7 @@ export function settingsSection(
     setCompletionRounds: (text) => { base.edit(FIELD.completionRounds, text) },
     setCompletionWebSearch: (on) => { base.edit(FIELD.completionWeb, on ? FLAG_TEXT.on : FLAG_TEXT.off) },
     setAutoInspiration: (on) => { base.edit(FIELD.autoInspiration, on ? FLAG_TEXT.on : FLAG_TEXT.off) },
+    setMultiDraftsEnabled: (on) => { base.edit(FIELD.multiDraftsEnabled, on ? FLAG_TEXT.on : FLAG_TEXT.off) },
     setShowSidebarRefineStatus: (on) => { base.edit(SHOW_SIDEBAR_REFINE_STATUS_FIELD, on ? FLAG_TEXT.on : FLAG_TEXT.off) },
     setRefineAndSend: (on) => { base.edit(FIELD.refineAndSend, on ? FLAG_TEXT.on : FLAG_TEXT.off) },
     setShortcut: (field, shortcut) => { base.edit(field, shortcutOf(field, shortcut)) },
@@ -353,6 +359,7 @@ export interface SettingsActions {
   setCompletionRounds(text: string): void
   setCompletionWebSearch(on: boolean): void
   setAutoInspiration(on: boolean): void
+  setMultiDraftsEnabled(on: boolean): void
   setShowSidebarRefineStatus(on: boolean): void
   setRefineAndSend(on: boolean): void
   setShortcut(field: ShortcutField, shortcut: string): void
@@ -592,6 +599,11 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
       subgroup('result-shortcuts', 'settingsShortcutResultGroup', 'settingsShortcutResultHint',
         shortcutRow(SHORTCUT_ROWS[2]), shortcutRow(SHORTCUT_ROWS[3]), shortcutRow(SHORTCUT_ROWS[4])),
       shortcutConflict(state, state.refineAndSend) ? React.createElement('p', { className: 'dsep-set-error', role: 'alert' }, t('settingsShortcutConflict')) : null)
+    const multiDraftsRow = row(t('settingsMultiDrafts'), t('settingsMultiDraftsHint'),
+      React.createElement(Switch, {
+        checked: state.multiDraftsEnabled, label: t('settingsMultiDrafts'), disabled,
+        onChange: props.setMultiDraftsEnabled,
+      }))
 
     return React.createElement(SettingsForm, {
       labels: {
@@ -617,9 +629,10 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
       section('display', 'settingsGroupDisplay', 'settingsGroupDisplayHint',
         row(t('settingsAutoInspiration'), t('settingsAutoInspirationHint'),
           React.createElement(Switch, {
-            checked: state.autoInspiration, label: t('settingsAutoInspiration'), disabled,
-            onChange: (next) => { props.setAutoInspiration(next) },
-          })),
+              checked: state.autoInspiration, label: t('settingsAutoInspiration'), disabled,
+              onChange: (next) => { props.setAutoInspiration(next) },
+            })),
+        multiDraftsRow,
         row(t('settingsSidebarRefineStatus'), undefined,
           React.createElement(Switch, {
             checked: state.showSidebarRefineStatus, label: t('settingsSidebarRefineStatus'), disabled,

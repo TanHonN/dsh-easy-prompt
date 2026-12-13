@@ -42,7 +42,7 @@ async function loadClientModule() {
 /** Copy a real locale registration would provide; anything absent is "unregistered". */
 const DICT = { err_LENGTH_EXCEEDED: '已保留原文（本地化文案）' }
 
-function fakeCtx({ sidebarSlot = true } = {}) {
+function fakeCtx({ sidebarSlot = true, services = {} } = {}) {
   const registered = []
   const ctx = {
     slots: {
@@ -59,7 +59,7 @@ function fakeCtx({ sidebarSlot = true } = {}) {
       bind() { return (key) => (DICT[key] !== undefined ? DICT[key] : key) },
     },
     effect(fn) { return fn() },
-    get() { return undefined },
+    get(name) { return services[name] },
   }
   return { ctx, registered }
 }
@@ -90,7 +90,11 @@ async function boot(options) {
   const { id, module } = await loadClientModule()
   const { ctx, registered } = fakeCtx(options)
   await TestRenderer.act(async () => { module.apply(ctx) })
-  return { id, module, registered, button: registered[0].component, bar: registered[1].component, popover: registered[2].component }
+  return {
+    id, module, registered,
+    button: registered[0].component, bar: registered[1].component,
+    draftList: registered[2].component, popover: registered[3].component,
+  }
 }
 
 /** A canned successful host reply. */
@@ -112,12 +116,17 @@ test('the built bundle registers the composer entries and a passive sidebar row 
   const { id, module, registered } = await boot()
   assert.equal(id, 'dsh-easy-prompt')
   assert.deepEqual(module.inject, ['slots', 'locale'])
-  assert.equal(registered.length, 4)
-  // The prompts sit in the composer's dock, not its overlay: they push the transcript up (user decision).
-  const [button, bar, dock, sidebar] = registered
-  assert.deepEqual([button, bar, dock].map((r) => r.options.name), ['conversation.input.right', 'conversation.input.overlay', 'conversation.input.dock'])
-  assert.deepEqual([button, bar, dock].map((r) => r.options.id), ['dsh-easy-prompt-button', 'dsh-easy-prompt-bar', 'dsh-easy-prompt-inspiration'])
-  for (const entry of [button, bar, dock]) {
+  assert.equal(registered.length, 5)
+  // The draft list and inspiration panel take space in the composer dock; the drafts appear first.
+  const [button, bar, drafts, inspiration, sidebar] = registered
+  assert.deepEqual([button, bar, drafts, inspiration].map((r) => r.options.name), [
+    'conversation.input.right', 'conversation.input.overlay', 'conversation.input.dock', 'conversation.input.dock',
+  ])
+  assert.deepEqual([button, bar, drafts, inspiration].map((r) => r.options.id), [
+    'dsh-easy-prompt-button', 'dsh-easy-prompt-bar', 'dsh-easy-prompt-drafts', 'dsh-easy-prompt-inspiration',
+  ])
+  assert.equal(drafts.options.order, 35, 'draft previews render above the inspiration dock')
+  for (const entry of [button, bar, drafts, inspiration]) {
     assert.equal(entry.options.locale, 'dsh-easy-prompt', 'every entry is localizable')
     assert.equal(entry.options.inject('s9').sessionId, 's9', 'the session id reaches the component')
   }
@@ -128,9 +137,29 @@ test('the built bundle registers the composer entries and a passive sidebar row 
   assert.equal(sidebar.options.inject, undefined, 'uses the row owner props, not a session binding')
 })
 
+test('the draft dock borrows the live session scope for public input services', async () => {
+  const scoped = {}
+  const sessionInput = { state: { getSnapshot: () => ({ draft: '', phase: 'plain', draftRev: 0, attachmentIds: [] }) } }
+  const inputTriggers = { resolveClaim: async () => undefined }
+  const services = {
+    sessions: { scope: (id) => { assert.equal(id, 's9'); return scoped } },
+    conversation: { input: { for: (context) => { assert.equal(context, scoped); return sessionInput } } },
+    inputTriggers: { sessionOf: (context) => { assert.equal(context, scoped); return inputTriggers } },
+  }
+  const { registered } = await boot({ services })
+  const draftEntry = registered.find((entry) => entry.options.id === 'dsh-easy-prompt-drafts')
+  assert.ok(draftEntry)
+  const injected = draftEntry.options.inject('s9')
+  assert.equal(injected.sessionId, 's9')
+  assert.equal(injected.sessionInput, sessionInput)
+  assert.equal(injected.inputTriggers, inputTriggers)
+})
+
 test('a host without a sidebar row slot still registers all composer entries', async () => {
   const { registered } = await boot({ sidebarSlot: false })
-  assert.deepEqual(registered.map((r) => r.options.id), ['dsh-easy-prompt-button', 'dsh-easy-prompt-bar', 'dsh-easy-prompt-inspiration'])
+  assert.deepEqual(registered.map((r) => r.options.id), [
+    'dsh-easy-prompt-button', 'dsh-easy-prompt-bar', 'dsh-easy-prompt-drafts', 'dsh-easy-prompt-inspiration',
+  ])
 })
 
 test('the button renders enabled with a draft, enabled for inspiration on an empty composer, and disabled on a bare slash command', async () => {

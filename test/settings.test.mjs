@@ -7,10 +7,16 @@ import { improveDraft } from '../lib/orchestrate.js'
 // The plugin settings page (DSH 0.2+) edits only `.volatile()` Config fields.
 test('the settings-page fields are volatile, everything else stays file-only', () => {
   const resolved = Config({})
-  for (const field of ['defaultMode', 'modelSource', 'conversationReasoningEffort', 'provider', 'model', 'dedicatedReasoningEffort', 'maxQuestions', 'refineShortcut']) {
+  for (const field of ['defaultMode', 'modelSource', 'conversationReasoningEffort', 'provider', 'model', 'dedicatedReasoningEffort', 'maxQuestions', 'refineShortcut', 'multiDraftsEnabled']) {
     assert.equal(typeof resolved[field]?.get, 'function', field + ' is a live settings field')
   }
   assert.equal(typeof resolved.timeoutMs, 'number', 'tuning fields are not on the settings page')
+})
+
+test('multi-draft setting is volatile and defaults off', () => {
+  assert.equal(Config({}).multiDraftsEnabled.get(), false)
+  assert.equal(Config({ multiDraftsEnabled: true }).multiDraftsEnabled.get(), true)
+  assert.throws(() => Config({ multiDraftsEnabled: 'yes' }), 'only a boolean')
 })
 
 test('onboardingSeen is a volatile profile field defaulting to false, so the client can record the first-use window', () => {

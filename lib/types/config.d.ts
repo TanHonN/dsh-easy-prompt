@@ -82,6 +82,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     completionRounds: z<number, number, "volatile-defined">;
     completionWebSearch: z<boolean, boolean, "volatile-defined">;
     autoInspiration: z<boolean, boolean, "volatile-defined">;
+    multiDraftsEnabled: z<boolean, boolean, "volatile-defined">;
     showSidebarRefineStatus: z<boolean, boolean, "volatile-defined">;
     refineAndSend: z<boolean, boolean, "volatile-defined">;
     refineShortcut: z<string, string, "volatile-defined">;
@@ -117,6 +118,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     completionRounds: z<number, number, "volatile-defined">;
     completionWebSearch: z<boolean, boolean, "volatile-defined">;
     autoInspiration: z<boolean, boolean, "volatile-defined">;
+    multiDraftsEnabled: z<boolean, boolean, "volatile-defined">;
     showSidebarRefineStatus: z<boolean, boolean, "volatile-defined">;
     refineAndSend: z<boolean, boolean, "volatile-defined">;
     refineShortcut: z<string, string, "volatile-defined">;
