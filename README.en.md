@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [Report an issue](https://github.com/TanHonN/dsh-easy-prompt/issues)
 
-A DeepSeek Harness (DSH) plugin that turns a rough composer draft into a clearer, actionable prompt. Click **✦** next to the composer to rewrite the draft, or use the paper plane to improve and send it.
+A DeepSeek Harness (DSH) plugin that turns a rough composer draft into a clearer, actionable prompt. Use the main button next to the composer to rewrite the draft; its icon follows the selected mode or Inspiration state. The paper plane improves and sends it.
 
 ## Install
 
@@ -12,25 +12,26 @@ In DSH Desktop, open **Plugins → Add plugin** and enter the absolute path to a
 dsh plugin --profile web add /absolute/path/to/dsh-easy-prompt-0.1.0.tgz
 ```
 
-Check that the plugin is enabled in the target profile. After a restart, **✦** appears next to the composer. The plugin uses models already configured in DSH and does not need a separate API key. To uninstall it, use the Plugins page or run `dsh plugin --profile web remove dsh-easy-prompt` for a CLI-managed profile, replacing the profile name as above.
+Check that the plugin is enabled in the target profile. After a restart, the main button appears next to the composer. The plugin uses models already configured in DSH and does not need a separate API key. To uninstall it, use the Plugins page or run `dsh plugin --profile web remove dsh-easy-prompt` for a CLI-managed profile, replacing the profile name as above.
 
 ## Use the plugin
 
-- **Rewrite a draft:** Click **✦** with text in the composer. Click again to cancel an active rewrite. After a rewrite, you can revert to the previous version, retry from the same input, or iterate on the current result. For a slash command such as `/bugfix`, only the text after the command is rewritten.
-- **Manage multiple drafts:** Off by default. In **Plugins → View dsh-easy-prompt**, enable **Enable multiple drafts** in **Inspiration and display** and save to show previews above the composer, with at least two draft slots. **Load** saves the current input and switches drafts; edits continue to autosave. **Insert** adds a draft at the current caret without switching the active draft. Each row can also send or delete its draft; only accepted sends remove the item. Turning the setting off hides the list but keeps saved drafts. Loading and sending preserve DSH-native slash commands and `@` references; when the current composer has an uploaded file or image, loading another draft and sending from the list are disabled.
-- **Improve and send.** Click the paper plane to improve the draft and submit the result through DSH. If the agent is replying, DSH queues it for the next turn. Either half cancels an improvement in progress. The plane is disabled for an empty draft. Use the DSH send button for slash commands, inline references, and quote blocks. Turn off **Enable improve and send** and save to show only the star and send improved drafts manually.
-- **Choose a method:** Hold **✦** and slide, or open **Plugins → View dsh-easy-prompt**. **Standard** (the default) organizes the goal, deliverable, and constraints. **Detailed** spells out more steps and acceptance criteria. **Light** mainly removes filler and ambiguity without changing the draft's structure.
-- **Answer follow-up questions:** Standard and Detailed ask one question at a time and list any assumptions under **Guessed details** after you skip or reach the limit. Light asks all questions together and leaves gaps marked for review when you skip. The **Complete** button by a question can suggest candidate answers; web search is off by default and requires a search provider in DSH when enabled.
-- **Use a shortcut:** Record or clear bindings in the plugin’s **Keyboard shortcuts** panel, then save to apply changes. **Improve** defaults to `Ctrl + P` and **Improve and send** defaults to `Ctrl + Shift + P`. **Revert**, **Retry**, and **Iterate** are unbound by default and work only while their corresponding result buttons are visible. Turning off **Enable improve and send** disables its shortcut and keeps its binding. Each of the five bindings must be distinct. Shortcuts work when the composer or a plugin button is focused. Custom bindings support Ctrl, Alt, or Command plus a letter or digit, with optional Shift. Choose a combination that DSH and the operating system do not already use.
-- **Switch sessions:** The result stays in the session where you started the rewrite. It is applied automatically only if the original draft and attachments are unchanged; otherwise, choose whether to apply or discard it. Switching sessions or changing the draft or attachments during a rewrite requires you to send the result manually.
+- **Rewrite a draft:** Click the main button with text in the composer. Click again to cancel an active rewrite. After a rewrite, you can revert to the previous version, retry from the same input, or iterate on the current result. For a slash command such as `/bugfix`, only the text after the command is rewritten.
+- **Manage multiple drafts:** Off by default. Turn on **Enable multiple drafts** under **Inspiration and display** in the plugin settings and save. Draft previews appear above the composer with one blank slot: the current draft counts if it is blank, and a new blank slot appears once it has content. Click a preview to save the current draft, switch, and return focus to the composer. You can also press `Ctrl + [` while the composer or draft list is focused to cycle through drafts, wrapping from the last to the first. To discard a draft, open it and clear the composer. To send it, open it and use DSH's native send controls; a failed send keeps the draft. Switching preserves native slash commands and `@` references. Send or remove any uploaded files or images before switching. Turning the setting off hides the list but keeps saved drafts.
+- **Improve and send:** Click the paper plane to improve the draft and submit the result through DSH. If the agent is replying, DSH queues it for the next turn. Either half cancels an improvement in progress. The plane is disabled for an empty draft. Use the DSH send button for slash commands, inline references, and quote blocks. Turn off **Enable improve and send** and save to show only the main button and send improved drafts manually.
+- **Choose a mode:** Hold the main button and slide, or open **Plugins → View dsh-easy-prompt**. Choose **Standard** (the default), **Plan**, or **Argument**.
+- **Answer follow-up questions:** The plugin asks through DSH's native question card only when the user's input would materially change the task. Each round can ask up to two questions; each rewrite allows five by default. Use the offered choices, type an answer, or skip. Skipping, reaching the cap, or using a host or model that cannot ask still yields a rewrite based on what is confirmed, with material open points preserved. Closing the card cancels the rewrite.
+- **Use a shortcut:** Record or clear bindings in the plugin’s **Keyboard shortcuts** panel, then save to apply changes. **Improve** defaults to `Ctrl + P`, **Improve and send** to `Ctrl + Shift + P`, and **Next draft** to `Ctrl + [`. **Revert**, **Retry**, and **Iterate** are unbound by default and work only while their corresponding result buttons are visible. Turning off **Enable improve and send** disables its shortcut and keeps its binding. Enabled bindings must be distinct; when multiple drafts are off, **Next draft** is inactive and excluded from conflict checks. Shortcuts work in their corresponding composer, draft list, or focused plugin button. Custom bindings support Ctrl, Alt, or Command plus a letter, digit, or `[`, with optional Shift. Choose a combination that DSH and the operating system do not already use.
+- **Switch sessions:** If you chose **Improve**, the result stays in the original session without being sent. If you chose **Improve and send**, you can switch sessions while it runs: a successful result that still meets the send checks is sent automatically to the original session, never to the session you switched to. If a native question card opens, sending waits until you answer or skip and the original composer is ready and passes the checks. If the plugin detects changes to the draft or attachments, you can apply or discard the result; it is not sent automatically.
+- **Open the same session on different clients:** Desktop, Web, and separate browser tabs can improve drafts independently. Results, cancellation, and answers saved for retry stay with the originating client. DSH's native card can still appear and be answered or closed on multiple clients. If one Easy Prompt native card is already open for the session, a second refinement that needs to ask continues without opening another card.
 - **Read the sidebar status:** On hosts with the relevant slot, a rotating four-point star shows a rewrite in progress and a static yellow four-point star shows that it is waiting for an answer. If the host can also detect which conversation is visible, a successful rewrite while its session is hidden leaves a static green star. The star clears when that conversation is displayed; this does not apply a pending result. Blank session rows have no slot. Row actions may temporarily replace the icon on hover, focus, or while the row menu is open.
-- **Inspiration:** After an agent reply, click **✦** with an empty composer to open the inspiration list. Each generation produces up to two prompts; choosing one fills the draft. Automatic inspiration is off by default. Enabling it generates inspiration prompts in the background when an agent reply completes successfully in a top-level session, even if you are viewing another session; this adds a model call.
+- **Inspiration:** With an empty composer, the main button shows a standalone outlined bulb. Click it to open the inspiration list when a reply is available, or a waiting explanation when it is not. While either panel is open, the icon becomes **×**; closing it restores the bulb. When you type a draft, the icon returns to the selected refinement mode: Standard, Plan, or Argument. Each generation can provide up to two prompts; choosing one fills the draft. Automatic inspiration is off by default. Enabling it generates inspiration prompts in the background when an agent reply completes successfully in a top-level session, even if you are viewing another session; this adds a model call. The paper-plane button and sidebar status icons do not change with the main composer icon.
 
 A rewrite can use images and some file contents attached to the draft. When recent context is enabled, the rewrite normally includes the latest complete exchange; short drafts or drafts that refer to earlier discussion may include more recent exchanges and their images. Session lookup is separate and has its own limit in plugin settings. The status bar shows token usage when the provider reports it.
 
 ## Settings
 
-Open **Plugins → View dsh-easy-prompt** to configure the method, shortcut, question limit, session lookup, Completion settings, automatic inspiration, and multiple drafts. **Enable multiple drafts** is off by default; save it on to show the session draft list, or off to hide the list while keeping saved drafts. **Show rewrite status in sidebar** is on by default. Turn it off and save to hide all three sidebar indicators immediately without affecting rewrites, follow-up questions, or pending results. Turning it back on shows active rewrites but does not restore old green stars. Choose one of two model sources for rewrites:
+Open **Plugins → View dsh-easy-prompt** to configure the mode, shortcuts, question limit, session lookup, automatic inspiration, and multiple drafts. **Enable multiple drafts** is off by default; save it on to show the session draft list, or off to hide the list while keeping saved drafts. **Show rewrite status in sidebar** is on by default. Turn it off and save to hide all three sidebar indicators immediately without affecting rewrites, follow-up questions, or pending results. Turning it back on shows active rewrites but does not restore old green stars. Choose one of two model sources for rewrites:
 
 - **Conversation model:** By default, use the session's explicitly selected reasoning effort if supported, otherwise the model default. To override it, choose `low`, `medium`, `high`, `xhigh`, or `max`. An unsupported choice falls back for that request without changing the saved preference. The status bar shows the effort used or why it fell back.
 - **Dedicated model:** Select a separate provider, model, and reasoning effort. Conversation model settings do not affect it.
@@ -42,17 +43,16 @@ A profile override in `cordis.patch.yml` replaces the entire plugin config. The 
 ```yaml
 - id: dsh-easy-prompt
   config:
-    lightMaxRatio: 2
-    standardMaxRatio: 0    # 0 means no length limit
+    standardMaxRatio: 0    # Applies to all three modes; 0 means no length limit
     maxTokens: 32000
     timeoutMs: 180000
     contextTurns: 3        # 0 omits recent exchanges from rewrites
     conversationReasoningEffort: follow
 ```
 
-`contextTurns: 0` does not affect session lookup. Inspiration can still use the latest exchange. The legacy `reasoningEffort` field still applies to inspiration generation that uses the conversation model.
+`contextTurns: 0` does not affect session lookup. Inspiration can still use the latest exchange. Inspiration using the conversation model still reads the legacy `reasoningEffort` field; if the host reports that the model does not support that effort, inspiration uses the model default.
 
-**Custom prompts:** Put a same-named Markdown file in `$DSH_HOME/dsh-easy-prompt/prompts/` (the home directory defaults to `~/.dsh` when `DSH_HOME` is unset). If the override is empty or unreadable, the plugin uses the [bundled prompt](prompts/).
+**Custom prompts:** Shared prompts go in `$DSH_HOME/dsh-easy-prompt/prompts/`; mode and native follow-up prompts go in its `new/` subdirectory. The home directory defaults to `~/.dsh` when `DSH_HOME` is unset. A blank override in `new/` remains blank without disabling shared prompts such as `discipline.md`. See the [bundled mode and follow-up templates](prompts/new/).
 
 ## Local API
 
@@ -60,12 +60,13 @@ The paths below are relative to `/dsh-easy-prompt/api/` on the DSH web server. S
 
 | Request | Parameters and result |
 | --- | --- |
-| `GET config` | Returns only public settings: `defaultMode`, `modes`, `maxRatio`, and `smartContext`. |
-| `POST improve` | Send `text`, with optional `sessionId`, `mode`, `attachments`, and `interactive`. Returns `text` on completion. An `ask: {runId, questions: [{id, question}]}` reply is possible only with `interactive: true` and a non-empty `sessionId`. |
-| `POST completion` | Send `{runId, questionId}`. Use the `questions[].id` from the current `ask` as `questionId`. |
-| `POST answer` | Send `{runId, answers: [{id, selected, custom}]}`. The `id` identifies the question, `selected` is an array of selected answer texts, and `custom` is a free-text answer. Send `answers: []` to skip. If the reply contains another `ask`, use its new `runId` for subsequent requests until the rewrite returns `text`. |
-| `POST cancel` | Send `{runId}` to cancel a rewrite waiting for an answer. |
+| `GET config` | Returns public settings: `defaultMode`, `modes`, `maxRatio`, and `smartContext`. Mode identifiers are `standard`, `plan`, and `argument`. |
+| `POST improve` | Send `text`, with optional `sessionId`, `mode`, and `attachments`. Returns `text` on completion. Set `nativeQuestions: true` to request native cards in the originating session. The request stays open until refinement completes. This requires an interactive owner connection and a live root agent. Abort the original request to cancel. |
 | `POST inspiration` | Send `sessionId` and a `request` of `get` to retrieve current prompts or `more` to generate additional ones. |
+
+For concurrent refinements in the same session, API callers should generate a distinct `clientId` (32 lowercase hexadecimal characters) per independent composer and reuse it on that composer's `improve` requests. Callers can omit it but cannot distinguish originating clients within the same session. The field grants no DSH permissions and cannot route native question cards.
+
+Existing selections saved as `newMode` still apply. The legacy prompt switch, `defaultMode` configuration field, templates, and plugin-owned question panel have been removed. The `completion`, `answer`, and `cancel` endpoints now return `404`. Use one `improve` request, answer on DSH's native card, and abort the request to cancel. The API still returns the current mode as `defaultMode`.
 
 ## Migrate from a previous package name
 
@@ -73,7 +74,7 @@ The paths below are relative to `/dsh-easy-prompt/api/` on the DSH web server. S
 
 1. Back up your profile's `cordis.patch.yml`, keep the previous package installed, and add `dsh-easy-prompt`.
 2. Copy the `config` fields you want to retain to the override for `id: dsh-easy-prompt`, keeping the new package's `name`. Omitted settings use the new defaults. You can drop `knowledgeChars`, which belonged to the retired workspace notes feature.
-3. If you use custom prompts, copy the files you want from the previous package's `prompts/` directory to the new location above. Update any API clients to use `/dsh-easy-prompt/api/`.
+3. For custom prompts that apply to the current refinement flow, put shared files in the prompts root and mode and native follow-up files in `new/`. Update API clients to use `/dsh-easy-prompt/api/`.
 4. Disable the previous package on the Plugins page, then open the new settings page to check your preferences and look for the composer button. To avoid duplicate controls and shortcut actions, enable one package per profile.
 
 ## Build from source

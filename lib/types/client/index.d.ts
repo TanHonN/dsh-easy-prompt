@@ -1,11 +1,4 @@
 //#region src/client/locales.d.ts
-/**
- * Client-side copy (zh / en) registered through the harness locale service.
- * Host errors carry stable codes; the codes are translated here so the message
- * matches the interface language rather than the host's.
- *
- * @module dsh-easy-prompt/client/locales
- */
 /** Localized copy lookup bound to the plugin namespace. */
 type TFn = (key: string) => string;
 //#endregion
@@ -30,10 +23,6 @@ interface SlotsFace {
     /** Keyed slots (`plugins.bundle.config`) address the entry by key. */
     key?: string;
     inject?: (sessionId: string) => unknown;
-    /** Chain slots (`conversation.composer`): the entry renders when this returns non-null. */
-    select?: (ownerProps: {
-      pendingInteraction?: unknown;
-    }) => unknown;
   }, component: unknown): unknown;
 }
 interface ClientContext {

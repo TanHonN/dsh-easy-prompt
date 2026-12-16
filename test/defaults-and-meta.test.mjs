@@ -61,10 +61,10 @@ test('maxTokens at negative zero, just below zero or at -Infinity falls back to 
 })
 
 test('the resolved maxTokens reaches every model call: default, fallback and explicit value', async () => {
-  // Light mode with an over-long first reply makes two calls: the rewrite and its length repair.
+  // An explicit ceiling with an over-long first reply makes two calls: rewrite and repair.
   for (const [raw, expected] of [[{}, DEFAULT_MAX_TOKENS], [{ maxTokens: 0 }, DEFAULT_MAX_TOKENS], [{ maxTokens: 40000 }, 40000]]) {
     const llm = stubLlm(['x'.repeat(601), '修复这个 bug。'])
-    const out = await refine(llm, resolveConfig(raw), { mode: 'light' })
+    const out = await refine(llm, resolveConfig({ standardMaxRatio: 2, ...raw }))
     const label = JSON.stringify(raw)
     assert.equal(out.ok, true, label + ': ' + JSON.stringify(out))
     assert.equal(llm.calls.length, 2, label + ': the rewrite and its length repair')

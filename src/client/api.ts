@@ -5,16 +5,8 @@
  * @module dsh-easy-prompt/client/api
  */
 
-import { apiPath, type PostEndpoint } from '../api-routes.js'
+import { POST, apiPath, type PostEndpoint } from '../api-routes.js'
 import type { Meta } from './store.js'
-export { POST as ENDPOINT, type PostEndpoint as Endpoint } from '../api-routes.js'
-
-/** One question's answer as `/answer` takes it: the selected candidate-answer texts plus the user's own words. */
-export interface AnswerBody {
-  id: string
-  selected: string[]
-  custom?: string
-}
 
 /**
  * Union of the fields the routes answer with; which ones are present depends on the route
@@ -26,8 +18,6 @@ export interface ApiResponse {
   message?: string
   text?: string
   meta?: Meta
-  ask?: unknown
-  candidateAnswers?: unknown
   /** `/inspiration`: every prompt made for the conversation's current point. */
   prompts?: unknown
   /** `/inspiration`: identity of that point; a new agent reply changes it. */
@@ -51,6 +41,17 @@ export async function postJson(endpoint: PostEndpoint, body: unknown, signal?: A
     signal,
   })
   return (await response.json()) as ApiResponse
+}
+
+// Keep no identity in localStorage: two tabs on the same origin need distinct keys.
+// getRandomValues also works on non-HTTPS origins, unlike crypto.randomUUID().
+let refineClientId: string | undefined
+
+export function postImprove(body: object, signal: AbortSignal): Promise<ApiResponse> {
+  if (refineClientId === undefined && typeof globalThis.crypto?.getRandomValues === 'function') {
+    refineClientId = Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
+  }
+  return postJson(POST.improve, refineClientId !== undefined ? { ...body, clientId: refineClientId } : body, signal)
 }
 
 /** Whether a rejected request was aborted through its signal. */

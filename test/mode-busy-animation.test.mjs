@@ -8,28 +8,15 @@
 // Busy = an /improve request is in flight after a plain click on the star (fetch held pending).
 //
 // Techniques:
-//  - EP: mode (detailed / standard / light) x busy state (idle / busy); glyph location (star /
+//  - EP: mode (Standard / Plan / Argument) x busy state (idle / busy); glyph location (star /
 //    mode bar segment / first-use window row).
 //  - Decision table: mode x busy -> set of running keyframes matched on the rendered star.
 //  - State transition: idle -> busy -> done (success) | done (error) | cancelled (click while
 //    busy); idle mode switch (hold + slide) -> busy in the new mode.
 //
-// Cases:
-//  BA-01 R1 a busy-scoped rule spins only .dsep-icon[data-mode="standard"] with dsep-icon-spin
-//  BA-02 R1 no rule applies dsep-icon-spin to the detailed / light icon or the pen / ink parts
-//  BA-03 R2 detailed star svg: g.dsep-glyph-pen, path.dsep-glyph-ink pathLength 1, plain page path(s)
-//  BA-04 R2 busy-scoped .dsep-glyph-pen dsep-pen-write and .dsep-glyph-ink dsep-ink-draw, same duration, infinite
-//  BA-05 R2 @keyframes dsep-pen-write uses translate; @keyframes dsep-ink-draw uses stroke-dashoffset
-//  BA-06 R3 busy-scoped .dsep-icon[data-mode="light"] dsep-bolt-strike infinite; keyframes change opacity and scale
-//  BA-07 R4 the three running keyframes differ pairwise; every selector naming them has [data-busy="true"]
-//  BA-08 R6 prefers-reduced-motion lists .dsep-icon, .dsep-glyph-pen, .dsep-glyph-ink with animation:none
-//  BA-09 Decision mode x busy -> running keyframes matched on the rendered star (6 rules)
-//  BA-10 State idle -> busy -> cancelled per mode: data-busy flips, svg data-mode stays the mode
-//  BA-11 State idle -> busy -> done (success) per mode: busy while pending, nothing busy afterwards
-//  BA-12 State idle -> busy -> done (error) per mode: the star is back idle in the same mode
-//  BA-13 State idle mode switch (hold + slide) then a rewrite runs the new mode's animation only
-//  BA-14 R7 mode bar segment glyphs: same structure as the star glyph, no busy state
-//  BA-15 R7 first-use window row glyphs: same structure as the star glyph, no busy state
+// The Standard document/pen glyph spins when busy; Plan and Argument remain static.
+// The running sidebar sparkle spins independently; waiting/unread are static. All animated
+// glyphs respect reduced motion. Mode bar and onboarding use the same glyphs as the star.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -45,19 +32,18 @@ const BUTTON_ID = 'dsh-easy-prompt-button'
 const OVERLAY_SLOT = 'conversation.input.overlay'
 const CONFIG_FORMS = 'configForms'
 const REMOTE_SESSION = 'remote.session'
-const MODE_FIELD = 'defaultMode'
+const MODE_FIELD = 'newMode'
 /** Host Config field recording that the first-use window was shown or dismissed (per profile). */
 const ONBOARDING_FIELD = 'onboardingSeen'
 /** Left to right on the star and in the bar. */
-const MODES = ['detailed', 'standard', 'light']
+const MODES = ['standard', 'plan', 'argument']
 const DEFAULT_MODE = 'standard'
 const SLIDE = Object.freeze({ holdMs: 300, segmentPx: 88 })
-const CLS = { root: 'dsep-root', star: 'dsep-btn', icon: 'dsep-icon', bar: 'dsep-slide', seg: 'dsep-slide-seg', onboard: 'dsep-onboard', pen: 'dsep-glyph-pen', ink: 'dsep-glyph-ink' }
+const CLS = { root: 'dsep-root', star: 'dsep-btn', icon: 'dsep-icon', bar: 'dsep-slide', seg: 'dsep-slide-seg', onboard: 'dsep-onboard' }
 const BUSY_SEL = '[data-busy="true"]'
-const KF = { spin: 'dsep-icon-spin', pen: 'dsep-pen-write', ink: 'dsep-ink-draw', bolt: 'dsep-bolt-strike' }
-const RUNNING = [KF.pen, KF.ink, KF.bolt]
+const SPIN = 'dsep-icon-spin'
 /** Decision table: the keyframes running on the star per mode while busy; none while idle. */
-const RUNS_WHEN_BUSY = { standard: [KF.spin], detailed: [KF.ink, KF.pen], light: [KF.bolt] }
+const RUNS_WHEN_BUSY = { standard: [SPIN], plan: [], argument: [] }
 const VIEWPORT = { innerWidth: 1000, innerHeight: 800 }
 const PRESS = { x: 500, y: 700 }
 const STAR_TOP = 650
@@ -69,13 +55,11 @@ const DRAFT = '把那个接口加上限流'
 const REFINED = '为登录接口增加按 IP 的限流，每分钟 60 次。'
 const META = { mode: 'standard', model: 'p/m', ratio: 1.4, ratioLabel: '1.4x', elapsedMs: 2100, anchors: { total: 0, kept: 0, reinjected: 0 }, note: '', contextUsed: 'none' }
 const IMPROVE_URL = '/dsh-easy-prompt/api/improve'
-const HINT_KEY = { detailed: 'modeDetailedHint', standard: 'modeStandardHint', light: 'modeLightHint' }
 
 // ================================================================ harness
 
 const act = (fn) => TestRenderer.act(async () => { await fn() })
 const settle = () => act(async () => { for (let i = 0; i < 10; i += 1) await new Promise((r) => setImmediate(r)) })
-const textOf = (node) => (typeof node === 'string' ? node : node.children.map(textOf).join(''))
 const hasClass = (node, cls) => typeof node.props?.className === 'string' && node.props.className.split(/\s+/).includes(cls)
 const byClass = (root, cls) => root.findAll((n) => typeof n.type === 'string' && hasClass(n, cls))
 
@@ -182,7 +166,7 @@ async function loadClient(env) {
  * (pending; settle through form.held[i]), 'false' (resolves false), 'reject' (rejects).
  */
 function fakeForm(opts = {}) {
-  const value = 'value' in opts ? opts.value : { defaultMode: DEFAULT_MODE }
+  const value = 'value' in opts ? opts.value : { newMode: DEFAULT_MODE }
   const listeners = new Set()
   let snap = { status: opts.status ?? 'ready', value, base: {}, user: value === undefined ? {} : { ...value }, revision: 1, writable: opts.writable ?? true }
   const form = {
@@ -446,8 +430,6 @@ function toRule(b) {
 
 const namesKeyframes = (rule, name) => rule.animation !== null && new RegExp('(^|[\\s,])' + name + '($|[\\s,])').test(rule.animation)
 const rulesNaming = (sheet, name) => sheet.rules.filter((r) => r.where === null && namesKeyframes(r, name))
-const durationOf = (animation) => (/(^|\s)(\d*\.?\d+m?s)(\s|$)/.exec(animation) ?? [])[2] ?? null
-const toMs = (d) => (d.endsWith('ms') ? Number(d.slice(0, -2)) : Number(d.slice(0, -1)) * 1000)
 
 /** The sheet of a freshly booted bundle. */
 async function sheet() {
@@ -512,10 +494,10 @@ function matching(root, sel) {
   return root.findAll((n) => typeof n.type === 'string' && matchesFrom(n, parts, parts.length - 1))
 }
 
-/** The running keyframes (spin + the three) whose rules match some element of the tree. */
+/** The running keyframes whose rules match the tree, excluding the media blocks. */
 function runningOn(root, parsed) {
-  const names = [KF.spin, ...RUNNING]
-  return names.filter((name) => rulesNaming(parsed, name).some((r) => r.selectors.some((s) => matching(root, s).length > 0))).sort()
+  return Object.keys(parsed.keyframes).filter((name) => rulesNaming(parsed, name)
+    .some((r) => r.selectors.some((s) => matching(root, s).length > 0))).sort()
 }
 
 // ---------------------------------------------------------------- star helpers
@@ -530,7 +512,7 @@ function assertShows(live, mode, message) {
 }
 
 async function starOn(mode) {
-  const form = fakeForm({ value: { defaultMode: mode } })
+  const form = fakeForm({ value: { newMode: mode } })
   const env = await boot({ form })
   return { form, env, live: await mountStar(env) }
 }
@@ -539,46 +521,19 @@ async function starOn(mode) {
 const structure = (svg) => JSON.stringify(svg.findAll((n) => typeof n.type === 'string' && n !== svg)
   .map((n) => [n.type, n.props.className ?? null, n.props.pathLength ?? null, n.props.d ?? null, n.props.transform ?? null]))
 
-/** R2 structure of a detailed glyph svg. */
-function assertDetailedGlyph(svg, message) {
-  assert.equal(svg.type, 'svg', message + ': an svg')
-  assert.equal(svg.props['data-mode'], 'detailed', message + ': data-mode detailed')
-  const pens = byClass(svg, CLS.pen)
-  assert.equal(pens.length, 1, message + ': one .dsep-glyph-pen')
-  assert.equal(pens[0].type, 'g', message + ': .dsep-glyph-pen is a <g>')
-  assert.ok(pens[0].findAll((n) => n.type === 'path').length >= 1, message + ': the pen group draws a path')
-  const inks = byClass(svg, CLS.ink)
-  assert.equal(inks.length, 1, message + ': one .dsep-glyph-ink')
-  assert.equal(inks[0].type, 'path', message + ': .dsep-glyph-ink is a <path>')
-  assert.equal(String(inks[0].props.pathLength), '1', message + ': ink pathLength 1')
-  const inPen = new Set(pens[0].findAll((n) => n.type === 'path'))
-  const page = svg.findAll((n) => n.type === 'path' && !inPen.has(n) && !hasClass(n, CLS.ink) && !hasClass(n, CLS.pen))
-  assert.ok(page.length >= 1, message + ': the page is drawn by other path(s) without those classes')
-}
-
-/** A star in mode, a plain click starts a rewrite that stays pending. */
-async function busyStar(net, mode) {
-  const s = await starOn(mode)
-  assertShows(s.live, mode, mode + ' idle')
-  assert.equal(busyOf(s.live), 'false', mode + ': idle data-busy false')
-  await plainClick(s.live)
-  assert.equal(net.improves().length, 1, mode + ': the click starts a rewrite')
-  return s
-}
-
 // ================================================================ stylesheet (R1..R6)
 
 slideTest('BA-01 [EP standard x busy] a [data-busy="true"]-scoped rule spins .dsep-icon[data-mode="standard"] with dsep-icon-spin', async () => {
   const parsed = await sheet()
-  const hits = rulesNaming(parsed, KF.spin).flatMap((r) => r.selectors).filter((s) => s.includes(BUSY_SEL) && s.includes('.dsep-icon[data-mode="standard"]'))
-  assert.ok(hits.length >= 1, 'a busy rule spins the standard icon; selectors naming spin: ' + JSON.stringify(rulesNaming(parsed, KF.spin).flatMap((r) => r.selectors)))
-  assert.ok(parsed.keyframes[KF.spin] !== undefined, '@keyframes dsep-icon-spin exists')
+  const hits = rulesNaming(parsed, SPIN).flatMap((r) => r.selectors).filter((s) => s.includes(BUSY_SEL) && s.includes('.dsep-icon[data-mode="standard"]'))
+  assert.ok(hits.length >= 1, 'a busy rule spins the standard icon; selectors naming spin: ' + JSON.stringify(rulesNaming(parsed, SPIN).flatMap((r) => r.selectors)))
+  assert.ok(parsed.keyframes[SPIN] !== undefined, '@keyframes dsep-icon-spin exists')
 })
 
 slideTest('the sidebar sparkle spins unless reduced motion is requested', async () => {
   const parsed = await sheet()
   const selector = '.dsep-sidebar-sparkle'
-  const spins = rulesNaming(parsed, KF.spin).filter((rule) => rule.selectors.includes(selector))
+  const spins = rulesNaming(parsed, SPIN).filter((rule) => rule.selectors.includes(selector))
   assert.equal(spins.length, 1)
   assert.match(spins[0].animation, /\binfinite\b/)
   const reduced = parsed.media.filter((entry) => /prefers-reduced-motion:\s*reduce/.test(entry.query))
@@ -607,82 +562,26 @@ slideTest('the unread sidebar sparkle is themed green and does not use the runni
   )))
 })
 
-slideTest('BA-02 [EP detailed / light x busy] no rule applies dsep-icon-spin to the detailed or light icon or the pen / ink parts', async () => {
+slideTest('retired mode-specific animation rules and keyframes are absent', async () => {
   const parsed = await sheet()
-  for (const sel of rulesNaming(parsed, KF.spin).flatMap((r) => r.selectors)) {
-    if (sel.includes('.dsep-icon')) assert.ok(sel.includes('.dsep-icon[data-mode="standard"]'), 'a spin rule targeting .dsep-icon is limited to standard: ' + sel)
-    assert.ok(!/data-mode="(detailed|light)"/.test(sel), 'spin never names detailed / light: ' + sel)
-    assert.ok(!sel.includes(CLS.pen) && !sel.includes(CLS.ink) && !/\bsvg\b/.test(sel), 'spin never targets the glyph parts or bare svg: ' + sel)
+  for (const name of ['dsep-pen-write', 'dsep-ink-draw', 'dsep-bolt-strike']) {
+    assert.equal(Object.hasOwn(parsed.keyframes, name), false)
+    assert.deepEqual(rulesNaming(parsed, name), [])
   }
 })
 
-slideTest('BA-03 [EP detailed structure] the detailed star svg: g.dsep-glyph-pen, path.dsep-glyph-ink pathLength 1, and plain page path(s)', async () => {
-  const { live } = await starOn('detailed')
-  assertShows(live, 'detailed', 'detailed')
-  assertDetailedGlyph(live.icon(), 'star')
-  for (const mode of ['standard', 'light']) {
-    const other = await starOn(mode)
-    assert.equal(byClass(other.live.icon(), CLS.pen).length + byClass(other.live.icon(), CLS.ink).length, 0, mode + ' glyph has no pen / ink parts')
-  }
-})
-
-slideTest('BA-04 [EP detailed x busy] busy-scoped .dsep-glyph-pen dsep-pen-write and .dsep-glyph-ink dsep-ink-draw: same duration, infinite', async () => {
-  const parsed = await sheet()
-  const pen = rulesNaming(parsed, KF.pen).filter((r) => r.selectors.some((s) => s.includes(BUSY_SEL) && s.includes('.' + CLS.pen)))
-  const ink = rulesNaming(parsed, KF.ink).filter((r) => r.selectors.some((s) => s.includes(BUSY_SEL) && s.includes('.' + CLS.ink)))
-  assert.equal(pen.length >= 1, true, 'a busy rule animates .dsep-glyph-pen with dsep-pen-write')
-  assert.equal(ink.length >= 1, true, 'a busy rule animates .dsep-glyph-ink with dsep-ink-draw')
-  for (const [name, r] of [['pen', pen[0]], ['ink', ink[0]]]) assert.match(r.animation, /(^|\s)infinite(\s|$)/, name + ' is infinite: ' + r.animation)
-  const dp = durationOf(pen[0].animation)
-  const di = durationOf(ink[0].animation)
-  assert.ok(dp !== null && di !== null, 'both declare a duration: ' + pen[0].animation + ' | ' + ink[0].animation)
-  assert.equal(toMs(dp), toMs(di), 'pen and ink share a duration')
-})
-
-slideTest('BA-05 [EP keyframes] @keyframes dsep-pen-write uses translate; @keyframes dsep-ink-draw uses stroke-dashoffset', async () => {
-  const parsed = await sheet()
-  assert.ok(parsed.keyframes[KF.pen] !== undefined, '@keyframes dsep-pen-write exists')
-  assert.match(parsed.keyframes[KF.pen], /translate/, 'dsep-pen-write uses translate')
-  assert.ok(parsed.keyframes[KF.ink] !== undefined, '@keyframes dsep-ink-draw exists')
-  assert.match(parsed.keyframes[KF.ink], /stroke-dashoffset/, 'dsep-ink-draw uses stroke-dashoffset')
-})
-
-slideTest('BA-06 [EP light x busy] busy-scoped .dsep-icon[data-mode="light"] dsep-bolt-strike infinite; keyframes change opacity and scale', async () => {
-  const parsed = await sheet()
-  const bolt = rulesNaming(parsed, KF.bolt).filter((r) => r.selectors.some((s) => s.includes(BUSY_SEL) && s.includes('.dsep-icon[data-mode="light"]')))
-  assert.ok(bolt.length >= 1, 'a busy rule animates the light icon with dsep-bolt-strike')
-  assert.match(bolt[0].animation, /(^|\s)infinite(\s|$)/, 'infinite: ' + bolt[0].animation)
-  const kf = parsed.keyframes[KF.bolt]
-  assert.ok(kf !== undefined, '@keyframes dsep-bolt-strike exists')
-  assert.match(kf, /opacity\s*:/, 'changes opacity')
-  assert.match(kf, /scale/, 'changes scale')
-})
-
-slideTest('BA-07 [R4] the three running keyframes differ pairwise; every selector naming them contains [data-busy="true"]', async () => {
-  const parsed = await sheet()
-  assert.equal(new Set(RUNNING).size, 3, 'pen / ink / bolt names differ')
-  assert.ok(!RUNNING.includes(KF.spin), 'none of them is the spin')
-  for (const name of RUNNING) {
-    const sels = rulesNaming(parsed, name).flatMap((r) => r.selectors)
-    assert.ok(sels.length >= 1, name + ' is used')
-    for (const s of sels) assert.ok(s.includes(BUSY_SEL), name + ' only while busy: ' + s)
-    // the shorthand of the rule naming one running keyframe names no other
-    for (const r of rulesNaming(parsed, name)) for (const other of RUNNING.filter((o) => o !== name)) assert.ok(!namesKeyframes(r, other), name + ' rule does not also run ' + other)
-  }
-})
-
-slideTest('BA-08 [R6] prefers-reduced-motion lists .dsep-icon, .dsep-glyph-pen, .dsep-glyph-ink with animation:none', async () => {
+slideTest('BA-08 [R6] prefers-reduced-motion freezes the spinning Standard glyph', async () => {
   const parsed = await sheet()
   const reduced = parsed.media.filter((m) => /prefers-reduced-motion:\s*reduce/.test(m.query))
   assert.ok(reduced.length >= 1, 'a prefers-reduced-motion: reduce block exists')
   const none = reduced.flatMap((m) => m.rules).filter((r) => /(^|;)\s*animation\s*:\s*none/.test(r.decls))
   const listed = new Set(none.flatMap((r) => r.selectors))
-  for (const sel of ['.dsep-icon', '.dsep-glyph-pen', '.dsep-glyph-ink']) assert.ok(listed.has(sel), sel + ' has animation:none under reduced motion; listed: ' + JSON.stringify([...listed]))
+  assert.ok(listed.has('.dsep-icon'), 'the composer glyph has animation:none under reduced motion')
 })
 
 // ================================================================ rendered behaviour (R1..R5)
 
-slideTest('BA-09 [Decision mode x busy] the running keyframes matched on the rendered star: none idle; spin / pen+ink / bolt busy', async () => {
+slideTest('BA-09 [Decision mode x busy] the running keyframes matched on the rendered star: none idle; only Standard spins while busy', async () => {
   await withFetch(async (net) => {
     for (const mode of MODES) {
       const before = net.improves().length
@@ -693,10 +592,6 @@ slideTest('BA-09 [Decision mode x busy] the running keyframes matched on the ren
       assert.equal(net.improves().length, before + 1, mode + ': rewrite started')
       assert.equal(busyOf(live), 'true', mode + ' x busy: data-busy true')
       assert.deepEqual(runningOn(live.renderer.root, parsed), [...RUNS_WHEN_BUSY[mode]].sort(), mode + ' x busy: running keyframes')
-      if (mode === 'detailed') {
-        assert.ok(matching(live.renderer.root, rulesNaming(parsed, KF.pen).flatMap((r) => r.selectors)[0]).every((n) => hasClass(n, CLS.pen)), 'pen-write lands on the pen group')
-        assert.ok(matching(live.renderer.root, rulesNaming(parsed, KF.ink).flatMap((r) => r.selectors)[0]).every((n) => hasClass(n, CLS.ink)), 'ink-draw lands on the ink path')
-      }
       await click(live, MOUSE_CLICK) // cancel, leave idle
       assert.deepEqual(runningOn(live.renderer.root, parsed), [], mode + ' x idle after cancel: nothing runs')
     }
@@ -756,7 +651,7 @@ slideTest('BA-12 [State idle->busy->done error] per mode: the star is back with 
 
 slideTest('BA-13 [State idle switch -> busy] after a hold + slide switch while idle, a rewrite runs the new mode animation only', async () => {
   await withFetch(async (net) => {
-    for (const [start, dx, target] of [['standard', SLIDE.segmentPx, 'light'], ['standard', -SLIDE.segmentPx, 'detailed'], ['light', -2 * SLIDE.segmentPx, 'detailed'], ['detailed', SLIDE.segmentPx, 'standard']]) {
+    for (const [start, dx, target] of [['plan', SLIDE.segmentPx, 'argument'], ['plan', -SLIDE.segmentPx, 'standard'], ['argument', -2 * SLIDE.segmentPx, 'standard'], ['standard', SLIDE.segmentPx, 'plan']]) {
       const { live, form } = await starOn(start)
       const parsed = parseCss(injectedCss())
       await down(live)
@@ -782,7 +677,7 @@ slideTest('BA-13 [State idle switch -> busy] after a hold + slide switch while i
 
 // ================================================================ other glyph locations (R7)
 
-slideTest('BA-14 [EP mode bar] segment glyphs have the star glyph structure (detailed: pen / ink / page) and no busy state', async () => {
+slideTest('BA-14 [EP mode bar] segment glyphs have the star glyph structure and no busy state', async () => {
   const star = {}
   for (const mode of MODES) star[mode] = structure((await starOn(mode)).live.icon())
   const { live } = await starOn('standard')
@@ -797,7 +692,6 @@ slideTest('BA-14 [EP mode bar] segment glyphs have the star glyph structure (det
     const svg = seg.findAll((n) => n.type === 'svg')[0]
     assert.ok(svg !== undefined, mode + ' segment svg')
     assert.equal(structure(svg), star[mode], mode + ' segment glyph has the star structure')
-    if (mode === 'detailed') assertDetailedGlyph(svg, 'segment')
   }
   const busyInBar = bar[0].findAll((n) => typeof n.type === 'string' && n.props['data-busy'] !== undefined)
   assert.equal(busyInBar.length, 0, 'nothing in the bar carries data-busy')
@@ -819,7 +713,6 @@ slideTest('BA-15 [EP first-use window] row glyphs have the star glyph structure 
     const own = svgs.filter((s) => s.props['data-mode'] === mode)
     assert.ok(own.length >= 1, mode + ' row glyph present')
     for (const svg of own) assert.equal(structure(svg), star[mode], mode + ' row glyph has the star structure')
-    if (mode === 'detailed') assertDetailedGlyph(own[0], 'first-use row')
   }
   assert.equal(dialogs[0].findAll((n) => typeof n.type === 'string' && n.props['data-busy'] !== undefined).length, 0, 'nothing in the window carries data-busy')
 })

@@ -1,5 +1,5 @@
 // Length-ceiling defaults (requirement 1), black-box.
-// Techniques: EP (light / standard-uncapped / standard-capped / gate off),
+// Techniques: EP (uncapped / explicitly capped / gate off),
 // BVA (floor 600 and ratio crossovers at budget and budget+1), Decision table
 // (mode x ratio setting x rewrite length -> verdict / outcome / call count).
 import test from 'node:test'
@@ -44,10 +44,8 @@ test('LC-01 [BVA] the absolute floor is 600 characters', () => {
   assert.equal(MIN_BUDGET_CHARS, FLOOR)
 })
 
-test('LC-02 [EP] defaults: light ratio 2.0, standard uncapped (0)', () => {
-  const cfg = resolveConfig({})
-  assert.equal(cfg.lightMaxRatio, 2)
-  assert.equal(cfg.standardMaxRatio, 0)
+test('LC-02 [EP] the length ceiling defaults to uncapped (0)', () => {
+  assert.equal(resolveConfig({}).standardMaxRatio, 0)
   assert.equal(resolveConfig(undefined).standardMaxRatio, 0)
 })
 
@@ -57,14 +55,9 @@ test('LC-03 [EP/Decision] standardMaxRatio: positive kept, 0 kept (uncapped), ne
   }
 })
 
-test('LC-04 [EP] a negative light ratio falls back to the 2.0 default', () => {
-  assert.equal(resolveConfig({ lightMaxRatio: -3 }).lightMaxRatio, 2)
-  assert.equal(resolveConfig({ lightMaxRatio: 3 }).lightMaxRatio, 3)
-})
-
 // ---------------------------------------------------------------- budgetFor
 
-test('LC-05 [BVA] light ratio 2.0: the floor governs up to 300 chars, the ratio above', () => {
+test('LC-05 [BVA] ratio 2.0: the floor governs up to 300 chars, the ratio above', () => {
   assert.equal(budgetFor('a', 2), FLOOR)
   assert.equal(budgetFor('a'.repeat(299), 2), FLOOR) // 598 -> floor
   assert.equal(budgetFor('a'.repeat(300), 2), FLOOR) // 600 == floor
@@ -163,50 +156,26 @@ test('LC-17 [Decision] standard capped at 2.5: still over after repair -> LENGTH
   assert.equal(llm.calls.length, 2)
 })
 
-// ---------------------------------------------------------------- orchestrator: light mode
-
-test('LC-18 [BVA] light default: exactly 600 chars passes with one call', async () => {
-  const llm = stubLlm(['x'.repeat(600)])
-  const out = await run(llm, resolveConfig({}), { mode: 'light' })
-  assert.equal(out.ok, true)
-  assert.equal(llm.calls.length, 1)
-})
-
-test('LC-19 [BVA] light default: 601 chars -> one repair call with budget 600', async () => {
-  const llm = stubLlm(['x'.repeat(601), '请把这个模块重构得更清晰。'])
-  const out = await run(llm, resolveConfig({}), { mode: 'light' })
-  assert.equal(out.ok, true)
-  assert.equal(llm.calls.length, 2)
-  const body = lastUserText(llm.calls[1])
-  assert.match(body, /too long/)
-  assert.match(body, /budget of 600\b/)
-})
-
-test('LC-20 [Decision] light default: over the ceiling twice -> LENGTH_EXCEEDED, draft kept', async () => {
-  const llm = stubLlm(['x'.repeat(601), 'y'.repeat(601)])
-  const out = await run(llm, resolveConfig({}), { mode: 'light' })
-  assert.equal(out.ok, false)
-  assert.equal(out.code, 'LENGTH_EXCEEDED')
-  assert.equal(llm.calls.length, 2)
-})
-
-test('LC-21 [BVA] light on a 400-char draft: 800 ok, 801 repaired against budget 800', async () => {
+test('LC-21 [BVA] all modes use the same configured budget on a 400-character draft', async () => {
   const draft = '请整理'.repeat(133) + '一' // 400 chars, no hard facts
   assert.equal([...draft].length, 400)
-  const okLlm = stubLlm(['x'.repeat(800)])
-  const ok = await run(okLlm, resolveConfig({}), { mode: 'light', draft })
-  assert.equal(ok.ok, true)
-  assert.equal(okLlm.calls.length, 1)
+  const cfg = resolveConfig({ standardMaxRatio: 2 })
+  for (const mode of ['standard', 'plan', 'argument']) {
+    const okLlm = stubLlm(['x'.repeat(800)])
+    const ok = await run(okLlm, cfg, { mode, draft })
+    assert.equal(ok.ok, true)
+    assert.equal(okLlm.calls.length, 1)
 
-  const overLlm = stubLlm(['x'.repeat(801), 'y'.repeat(801)])
-  const over = await run(overLlm, resolveConfig({}), { mode: 'light', draft })
-  assert.equal(over.code, 'LENGTH_EXCEEDED')
-  assert.match(lastUserText(overLlm.calls[1]), /budget of 800\b/)
+    const overLlm = stubLlm(['x'.repeat(801), 'y'.repeat(801)])
+    const over = await run(overLlm, cfg, { mode, draft })
+    assert.equal(over.code, 'LENGTH_EXCEEDED')
+    assert.match(lastUserText(overLlm.calls[1]), /budget of 800\b/)
+  }
 })
 
-test('LC-22 [Decision] the length gate switched off: light never repairs or refuses', async () => {
+test('LC-22 [Decision] switching the length gate off disables the configured ceiling', async () => {
   const llm = stubLlm(['x'.repeat(5000)])
-  const out = await run(llm, resolveConfig({ lengthGate: false }), { mode: 'light' })
+  const out = await run(llm, resolveConfig({ lengthGate: false, standardMaxRatio: 2 }), { mode: 'argument' })
   assert.equal(out.ok, true)
   assert.equal(llm.calls.length, 1)
 })

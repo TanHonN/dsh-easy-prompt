@@ -15,12 +15,14 @@
 
 import React from 'react'
 import {
-  BOTH_SHIFT_SHORTCUT, CONVERSATION_EFFORT_VALUES, DEFAULT_AUTO_INSPIRATION, DEFAULT_CONVERSATION_EFFORT, DEFAULT_LOOKUP_ROUNDS, DEFAULT_MAX_QUESTIONS, DEFAULT_MODE, DEFAULT_MODEL_SOURCE, DEFAULT_MULTI_DRAFTS_ENABLED, DEFAULT_REFINE_AND_SEND,
-  DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, DEFAULT_COMPLETION_ANSWERS, DEFAULT_COMPLETION_ROUNDS, DEFAULT_COMPLETION_WEB_SEARCH, MAX_LOOKUP_ROUNDS, MAX_COMPLETION_ANSWERS, MAX_COMPLETION_ROUNDS,
-  MIN_LOOKUP_ROUNDS, MIN_MAX_QUESTIONS, MIN_COMPLETION_ANSWERS, MIN_COMPLETION_ROUNDS, MODE_VALUES, MODEL_SOURCE_VALUES, REFINE_SHORTCUT_PATTERN, SHORTCUT_DEFAULTS, SHOW_SIDEBAR_REFINE_STATUS_FIELD, isOneOf, shortcutOf, type ConversationEffort, type Mode, type ModelSource as Source, type ShortcutField,
+  BOTH_SHIFT_SHORTCUT, CONVERSATION_EFFORT_VALUES, DEFAULT_AUTO_INSPIRATION, DEFAULT_CONVERSATION_EFFORT,
+  DEFAULT_LOOKUP_ROUNDS, DEFAULT_MAX_QUESTIONS, DEFAULT_MODEL_SOURCE, DEFAULT_MULTI_DRAFTS_ENABLED, DEFAULT_REFINE_AND_SEND,
+  DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, MAX_LOOKUP_ROUNDS, MIN_LOOKUP_ROUNDS, MIN_MAX_QUESTIONS, MODE_FIELD, MODE_VALUES,
+  MODEL_SOURCE_VALUES, REFINE_SHORTCUT_PATTERN, SHORTCUT_DEFAULTS, SHOW_SIDEBAR_REFINE_STATUS_FIELD,
+  isOneOf, savedMode, shortcutOf, type ConversationEffort, type Mode, type ModelSource as Source, type ShortcutField,
 } from '../settings-fields.js'
-import type { TFn } from './locales.js'
-import { isShortcutComposition, refineShortcutFromKey } from './shortcut.js'
+import { modeCopyFor, type TFn } from './locales.js'
+import { isShortcutComposition, shortcutFromKey } from './shortcut.js'
 
 /** Keys of the profile entry (configForms) and package (plugins.bundle.config). */
 export { PLUGIN_ID as ENTRY_ID, PLUGIN_ID as PACKAGE_NAME } from '../api-routes.js'
@@ -31,7 +33,6 @@ const SETTINGS_STATE_HOOK: `use${Capitalize<typeof SETTINGS_STATE_SOURCE>}` = 'u
 
 /** Field names, as declared in the host Config. */
 export const FIELD = {
-  mode: 'defaultMode',
   source: 'modelSource',
   provider: 'provider',
   model: 'model',
@@ -39,9 +40,6 @@ export const FIELD = {
   conversationEffort: 'conversationReasoningEffort',
   maxQuestions: 'maxQuestions',
   lookupRounds: 'sessionLookupRounds',
-  completionAnswers: 'completionAnswers',
-  completionRounds: 'completionRounds',
-  completionWeb: 'completionWebSearch',
   autoInspiration: 'autoInspiration',
   multiDraftsEnabled: 'multiDraftsEnabled',
   refineAndSend: 'refineAndSend',
@@ -64,22 +62,27 @@ interface NumberSpec {
 const NUMBER_FIELDS = {
   maxQuestions: { field: FIELD.maxQuestions, min: MIN_MAX_QUESTIONS, max: Infinity, fallback: DEFAULT_MAX_QUESTIONS, label: 'settingsMaxQuestions', hint: 'settingsMaxQuestionsHint' },
   lookupRounds: { field: FIELD.lookupRounds, min: MIN_LOOKUP_ROUNDS, max: MAX_LOOKUP_ROUNDS, fallback: DEFAULT_LOOKUP_ROUNDS, label: 'settingsLookupRounds', hint: 'settingsLookupRoundsHint' },
-  completionAnswers: { field: FIELD.completionAnswers, min: MIN_COMPLETION_ANSWERS, max: MAX_COMPLETION_ANSWERS, fallback: DEFAULT_COMPLETION_ANSWERS, label: 'settingsCompletionCandidateAnswers', hint: 'settingsCompletionCandidateAnswersHint' },
-  completionRounds: { field: FIELD.completionRounds, min: MIN_COMPLETION_ROUNDS, max: MAX_COMPLETION_ROUNDS, fallback: DEFAULT_COMPLETION_ROUNDS, label: 'settingsCompletionRounds', hint: 'settingsCompletionRoundsHint' },
 } as const satisfies Record<string, NumberSpec>
+
+const NEXT_DRAFT_FIELD: ShortcutField = 'nextDraftShortcut'
 
 const SHORTCUT_ROWS = [
   { field: 'refineShortcut', label: 'settingsShortcutRefine' },
   { field: 'refineAndSendShortcut', label: 'buttonSend', requiresSend: true },
+  { field: NEXT_DRAFT_FIELD, label: 'settingsShortcutNextDraft' },
   { field: 'revertShortcut', label: 'revert' },
   { field: 'retryShortcut', label: 'retry' },
   { field: 'iterateShortcut', label: 'iterate' },
 ] as const satisfies readonly { field: ShortcutField; label: string; requiresSend?: boolean }[]
 
-function shortcutConflict(shortcuts: Readonly<Record<ShortcutField, string>>, refineAndSend: boolean): boolean {
-  // A disabled send action cannot be invoked or edited, so its saved binding must not block Save.
+// The next-draft command is not live while multiple drafts are disabled.
+function shortcutConflict(
+  shortcuts: Readonly<Record<ShortcutField, string>>, refineAndSend: boolean, multiDraftsEnabled: boolean,
+): boolean {
+  // Disabled actions cannot be invoked, so their saved bindings must not block Save.
   const bound = SHORTCUT_ROWS
     .filter((spec) => !('requiresSend' in spec && spec.requiresSend) || refineAndSend)
+    .filter((spec) => spec.field !== NEXT_DRAFT_FIELD || multiDraftsEnabled)
     .map(({ field }) => shortcuts[field])
     .filter(Boolean)
   return new Set(bound).size !== bound.length
@@ -88,16 +91,6 @@ function shortcutConflict(shortcuts: Readonly<Record<ShortcutField, string>>, re
 type NumberKey = keyof typeof NUMBER_FIELDS
 /** The number fields in display order. */
 const NUMBER_KEYS = Object.keys(NUMBER_FIELDS) as NumberKey[]
-
-/**
- * Label and description (hint) of each mode; the settings page shows both, the first-use window
- * the descriptions. The settings page's display order comes from MODE_VALUES.
- */
-export const MODE_COPY: Readonly<Record<Mode, { readonly label: string; readonly hint: string }>> = {
-  standard: { label: 'modeStandard', hint: 'modeStandardHint' },
-  detailed: { label: 'modeDetailed', hint: 'modeDetailedHint' },
-  light: { label: 'modeLight', hint: 'modeLightHint' },
-}
 
 /**
  * Draft text of an on/off field. The host form model stages every field as text and ships
@@ -175,12 +168,6 @@ export interface SettingsState extends Shell, Record<ShortcutField, string> {
   maxQuestions: string
   /** Draft text of the rewrite's session lookup round limit; empty means the default. */
   lookupRounds: string
-  /** Draft text for the number of candidate answers per Completion click; empty means the default. */
-  completionAnswers: string
-  /** Draft text of the lookup rounds per Completion click; empty means the default. */
-  completionRounds: string
-  /** Whether Completion may search the web, as staged (the default when nothing is saved). */
-  completionWebSearch: boolean
   /** Whether inspiration prompts run on their own after each agent reply, as staged. */
   autoInspiration: boolean
   /** Whether the multi-draft list is shown, as staged. */
@@ -199,7 +186,7 @@ export function effortLabel(value: string | undefined, t: TFn): string {
   return isOneOf(value, CONVERSATION_EFFORT_VALUES) ? t('effort_' + value) : value
 }
 
-/** Mode, source and conversation effort fields store a closed set; anything else reads as the default. */
+/** Source and effort take a closed set of values; anything else reads as the default. */
 function pick<T extends string>(text: string, allowed: readonly T[], fallback: T): T {
   return isOneOf(text, allowed) ? text : fallback
 }
@@ -218,14 +205,13 @@ export function settingsSection(
   loadCatalog: () => Promise<readonly CatalogGroup[] | undefined>,
 ): { store: Store<SettingsState>; actions: SettingsActions; dispose: () => void } {
   const form = new primitives.SettingsFormModel(scope, [
-    primitives.settingsTextField(FIELD.mode),
+    primitives.settingsTextField(MODE_FIELD),
     primitives.settingsTextField(FIELD.source),
     primitives.settingsTextField(FIELD.provider),
     primitives.settingsTextField(FIELD.model),
     primitives.settingsTextField(FIELD.effort),
     primitives.settingsTextField(FIELD.conversationEffort),
     ...NUMBER_KEYS.map((key) => primitives.settingsNumberField(NUMBER_FIELDS[key].field)),
-    settingsFlagField(FIELD.completionWeb),
     settingsFlagField(FIELD.autoInspiration),
     settingsFlagField(FIELD.multiDraftsEnabled),
     settingsFlagField(SHOW_SIDEBAR_REFINE_STATUS_FIELD),
@@ -244,8 +230,9 @@ export function settingsSection(
     const provider = form.field(FIELD.provider).text
     const model = form.field(FIELD.model).text
     const numbers = Object.fromEntries(NUMBER_KEYS.map((key) => [key, form.field(NUMBER_FIELDS[key].field).text])) as Record<NumberKey, string>
-    const shortcuts = Object.fromEntries(SHORTCUT_ROWS.map(({ field }) => [field, shortcutOf(field, form.field(field).text)])) as Record<ShortcutField, string>
     const refineAndSend = flagOf(form.field(FIELD.refineAndSend).text, DEFAULT_REFINE_AND_SEND)
+    const multiDraftsEnabled = flagOf(form.field(FIELD.multiDraftsEnabled).text, DEFAULT_MULTI_DRAFTS_ENABLED)
+    const shortcuts = Object.fromEntries(SHORTCUT_ROWS.map(({ field }) => [field, shortcutOf(field, form.field(field).text)])) as Record<ShortcutField, string>
     const shell = form.shell()
     return {
       ...shell,
@@ -253,17 +240,17 @@ export function settingsSection(
       // model, so it blocks the save instead. The host schema rejects a number outside
       // its bounds or a fraction, so those block the save here too.
       invalid: shell.invalid || (source === 'dedicated' && (provider === '' || model === ''))
-        || NUMBER_KEYS.some((key) => !validNumber(numbers[key], NUMBER_FIELDS[key])) || shortcutConflict(shortcuts, refineAndSend),
-      mode: pick<Mode>(form.field(FIELD.mode).text, MODE_VALUES, DEFAULT_MODE),
+        || NUMBER_KEYS.some((key) => !validNumber(numbers[key], NUMBER_FIELDS[key]))
+        || shortcutConflict(shortcuts, refineAndSend, multiDraftsEnabled),
+      mode: savedMode(form.field(MODE_FIELD).text),
       source,
       provider,
       model,
       effort: form.field(FIELD.effort).text,
       conversationEffort: pick(form.field(FIELD.conversationEffort).text, CONVERSATION_EFFORT_VALUES, DEFAULT_CONVERSATION_EFFORT),
       ...numbers,
-      completionWebSearch: flagOf(form.field(FIELD.completionWeb).text, DEFAULT_COMPLETION_WEB_SEARCH),
       autoInspiration: flagOf(form.field(FIELD.autoInspiration).text, DEFAULT_AUTO_INSPIRATION),
-      multiDraftsEnabled: flagOf(form.field(FIELD.multiDraftsEnabled).text, DEFAULT_MULTI_DRAFTS_ENABLED),
+      multiDraftsEnabled,
       showSidebarRefineStatus: flagOf(form.field(SHOW_SIDEBAR_REFINE_STATUS_FIELD).text, DEFAULT_SHOW_SIDEBAR_REFINE_STATUS),
       refineAndSend,
       ...shortcuts,
@@ -304,10 +291,12 @@ export function settingsSection(
   const actions: SettingsActions = {
     save: () => {
       const snapshot = stable.getSnapshot()
-      if (!shortcutConflict(snapshot, snapshot.refineAndSend)) base.save()
+      if (!shortcutConflict(snapshot, snapshot.refineAndSend, snapshot.multiDraftsEnabled)) base.save()
     },
     discard: base.discard,
-    setMode: (mode) => { base.edit(FIELD.mode, mode) },
+    setMode: (mode) => {
+      if (isOneOf(mode, MODE_VALUES)) base.edit(MODE_FIELD, mode)
+    },
     setSource: (source) => {
       base.edit(FIELD.source, source)
       if (source === 'dedicated') refreshCatalog()
@@ -323,9 +312,6 @@ export function settingsSection(
     },
     setMaxQuestions: (text) => { base.edit(FIELD.maxQuestions, text) },
     setLookupRounds: (text) => { base.edit(FIELD.lookupRounds, text) },
-    setCompletionCandidateAnswers: (text) => { base.edit(FIELD.completionAnswers, text) },
-    setCompletionRounds: (text) => { base.edit(FIELD.completionRounds, text) },
-    setCompletionWebSearch: (on) => { base.edit(FIELD.completionWeb, on ? FLAG_TEXT.on : FLAG_TEXT.off) },
     setAutoInspiration: (on) => { base.edit(FIELD.autoInspiration, on ? FLAG_TEXT.on : FLAG_TEXT.off) },
     setMultiDraftsEnabled: (on) => { base.edit(FIELD.multiDraftsEnabled, on ? FLAG_TEXT.on : FLAG_TEXT.off) },
     setShowSidebarRefineStatus: (on) => { base.edit(SHOW_SIDEBAR_REFINE_STATUS_FIELD, on ? FLAG_TEXT.on : FLAG_TEXT.off) },
@@ -355,9 +341,6 @@ export interface SettingsActions {
   setConversationEffort(effort: string): void
   setMaxQuestions(text: string): void
   setLookupRounds(text: string): void
-  setCompletionCandidateAnswers(text: string): void
-  setCompletionRounds(text: string): void
-  setCompletionWebSearch(on: boolean): void
   setAutoInspiration(on: boolean): void
   setMultiDraftsEnabled(on: boolean): void
   setShowSidebarRefineStatus(on: boolean): void
@@ -400,9 +383,11 @@ function ShortcutRecorder({ label, value, fallback, edit, disabled, disabledHint
     event.preventDefault()
     event.stopPropagation()
     if (event.repeat) return
-    if (event.key === 'Escape') { stop(); return }
+    // Ctrl+[ may be reported as Escape by keyboard layouts that map the control
+    // character that way; use it as the recorded physical bracket chord.
+    if (event.key === 'Escape' && event.nativeEvent.code !== 'BracketLeft') { stop(); return }
     if (['Control', 'Alt', 'Meta', 'Shift'].includes(event.key)) return
-    const next = refineShortcutFromKey(event.nativeEvent)
+    const next = shortcutFromKey(event.nativeEvent)
     if (next === undefined) { setStatus('invalid'); return }
     edit(next)
     stop()
@@ -530,12 +515,13 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
         }))
     }
 
-    const modeRow = row(t('settingsMode'), t(MODE_COPY[state.mode].hint),
+    const selectedModeCopy = modeCopyFor(state.mode)
+    const modeRow = row(t('settingsMode'), t(selectedModeCopy.hint),
       React.createElement(SegmentedControl, {
         id: baseId + '-mode', value: state.mode, label: t('settingsMode'), disabled,
-        options: MODE_VALUES.map((value) => ({ value, label: t(MODE_COPY[value].label) })),
+        options: MODE_VALUES.map((value) => ({ value, label: t(modeCopyFor(value).label) })),
         onChange: (next) => { props.setMode(next as Mode) },
-      }), t('settingsModeDragHint'))
+      }), t('settingsModeDragHintGeneric'))
     const sourceRow = row(t('settingsModel'), state.source === 'dedicated' ? t('settingsModelDedicatedHint') : t('settingsModelConversationHint'),
       React.createElement(SegmentedControl, {
         id: baseId + '-source', value: state.source, label: t('settingsModel'), disabled,
@@ -567,7 +553,7 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
           ...state.catalog.groups.map((group) => React.createElement('optgroup', { key: group.id, label: group.name },
             ...group.models.map((model) => React.createElement('option', { key: model.id, value: group.id + ROUTE_SEP + model.id }, model.name)))))),
         efforts.length > 0
-          ? React.createElement('label', { className: 'dsep-set-field' },
+          ? React.createElement('label', { className: 'dsep-set-field dsep-set-effort-field' },
             React.createElement('span', { className: 'dsep-set-label' }, t('settingsEffort')),
             React.createElement('select', {
               className: 'dsep-set-select', value: state.effort, disabled,
@@ -595,10 +581,12 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
       t,
     })
     const shortcuts = section('shortcuts', 'settingsShortcut', 'settingsShortcutHint',
-      subgroup('input-shortcuts', 'settingsShortcutInputGroup', undefined, shortcutRow(SHORTCUT_ROWS[0]), shortcutRow(SHORTCUT_ROWS[1])),
+      subgroup('input-shortcuts', 'settingsShortcutInputGroup', undefined,
+        shortcutRow(SHORTCUT_ROWS[0]), shortcutRow(SHORTCUT_ROWS[1]), shortcutRow(SHORTCUT_ROWS[2])),
       subgroup('result-shortcuts', 'settingsShortcutResultGroup', 'settingsShortcutResultHint',
-        shortcutRow(SHORTCUT_ROWS[2]), shortcutRow(SHORTCUT_ROWS[3]), shortcutRow(SHORTCUT_ROWS[4])),
-      shortcutConflict(state, state.refineAndSend) ? React.createElement('p', { className: 'dsep-set-error', role: 'alert' }, t('settingsShortcutConflict')) : null)
+        shortcutRow(SHORTCUT_ROWS[3]), shortcutRow(SHORTCUT_ROWS[4]), shortcutRow(SHORTCUT_ROWS[5])),
+      shortcutConflict(state, state.refineAndSend, state.multiDraftsEnabled)
+        ? React.createElement('p', { className: 'dsep-set-error', role: 'alert' }, t('settingsShortcutConflict')) : null)
     const multiDraftsRow = row(t('settingsMultiDrafts'), t('settingsMultiDraftsHint'),
       React.createElement(Switch, {
         checked: state.multiDraftsEnabled, label: t('settingsMultiDrafts'), disabled,
@@ -613,19 +601,11 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
       state, onSave: props.save, onDiscard: props.discard,
     },
     React.createElement('div', { className: 'dsep-settings' },
-      section('completion', 'settingsGroupImprove', 'settingsGroupImproveHint',
-        modeRow, sourceRow, modelControls, refineAndSendRow),
+      section('improve', 'settingsGroupImprove', 'settingsGroupImproveHint', modeRow, sourceRow, modelControls, refineAndSendRow),
       shortcuts,
       section('follow-up', 'settingsGroupFollowup', 'settingsGroupFollowupHint',
         subgroup('questions', 'settingsGroupQuestions', undefined,
-          numberRow('maxQuestions', props.setMaxQuestions), numberRow('lookupRounds', props.setLookupRounds)),
-        subgroup('completion', 'settingsGroupCandidateAnswers', 'settingsGroupCandidateAnswersHint',
-          numberRow('completionAnswers', props.setCompletionCandidateAnswers), numberRow('completionRounds', props.setCompletionRounds),
-          row(t('settingsCompletionWeb'), t('settingsCompletionWebHint'),
-            React.createElement(Switch, {
-              checked: state.completionWebSearch, label: t('settingsCompletionWeb'), disabled,
-              onChange: (next) => { props.setCompletionWebSearch(next) },
-            })))),
+          numberRow('maxQuestions', props.setMaxQuestions), numberRow('lookupRounds', props.setLookupRounds))),
       section('display', 'settingsGroupDisplay', 'settingsGroupDisplayHint',
         row(t('settingsAutoInspiration'), t('settingsAutoInspirationHint'),
           React.createElement(Switch, {

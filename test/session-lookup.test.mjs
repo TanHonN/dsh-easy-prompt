@@ -472,20 +472,6 @@ test('SL-42 [State] after a refused round request, the rest of the refinement of
   assert.equal(out.meta.lookups, 1)
 })
 
-test('SL-43 [State] once tools were refused, the follow-up answers rewrite offers none either', async () => {
-  const draft = '给那个接口加上限流'
-  const withGaps = '给那个接口加上限流。\n- 目标接口：(TBD)\n<missing_info>\n<question>是哪个接口？</question>\n</missing_info>'
-  const askUser = () => async () => ({ answers: [{ id: 'q1', selected: [], custom: '登录接口' }] })
-  const { out, llm } = await refine(
-    [{ throw: 'tools unsupported' }, { text: withGaps }, { text: '给登录接口加上限流。' }],
-    { depsOver: { askUser }, inputOver: { draft, maxQuestions: 5 } },
-  )
-  assert.equal(out.ok, true, JSON.stringify(out))
-  assert.equal(llm.calls.length, 3)
-  assert.match(lastUserText(llm.calls[2]), /<user_answers>/)
-  assert.deepEqual(llm.calls.map(offersTools), [true, false, false])
-})
-
 // ================================================================ repair and meta
 
 test('SL-44 [EP repair] the repair call keeps the same tools and system prompt but runs no lookup', async () => {

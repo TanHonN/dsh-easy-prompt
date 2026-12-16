@@ -7,10 +7,9 @@ import { SlideBar } from './mode-views.js'
 import { claimOnboarding, dismissOnboarding } from './onboarding.js'
 import { applyRefine, cancelRefine, draftBaseline, draftMatches, failedIterate, isPlainMessage, iterateRefine, retryRefine, revertRefine, runImprove } from './refine.js'
 import { useComposerShortcut } from './shortcut.js'
-import { clear, refineNavigationRevision, shouldRevokeSendIntentOnUnmount, storeFor, type AttachmentSerializer, type DraftBaseline, type InputActionsFace } from './store.js'
+import { clear, hasNativeQuestion, refineNavigationRevision, shouldRevokeSendIntentOnUnmount, storeFor, type AttachmentSerializer, type DraftBaseline, type InputActionsFace, type SessionState } from './store.js'
 import { autoInspiration, clickInspiration, closeOnEdit, dismissInspiration, doubtInspiration, retireInspiration } from './inspiration.js'
-import { INSPIRATION_RAYS } from './styles.js'
-import { capsuleButton, keepComposerFocus, ModeIcon, SendIcon } from './ui-controls.js'
+import { capsuleButton, InspirationIcon, keepComposerFocus, ModeIcon, SendIcon } from './ui-controls.js'
 import { useSessionState } from './use-session-state.js'
 
 /** Props the conversation renderer injects into a session-scoped slot entry. */
@@ -58,25 +57,88 @@ function readAttachmentIds(props: SeatProps): readonly string[] {
   return Array.isArray(value) ? value as readonly string[] : NO_ATTACHMENTS
 }
 
-/**
- * The Inspiration rays the star wears on an empty composer, one arm per corner (styles.ts shows a short
- * dash of each as a ray, or a long one as an arm of the X while the prompts are open).
- */
-function InspirationRays(): React.ReactElement {
-  const { centre, tips, strokeWidth } = INSPIRATION_RAYS
-  return React.createElement('svg', { className: 'dsep-rays', viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' },
-    ...tips.map(([x, y], index) => React.createElement('path', {
-      key: index,
-      className: 'dsep-ray',
-      d: 'M' + String(centre) + ' ' + String(centre) + 'L' + String(x) + ' ' + String(y),
-      fill: 'none', stroke: 'currentColor', strokeWidth: String(strokeWidth), strokeLinecap: 'round',
-    })))
-}
-
 /** A result that was written and still needs confirmation from the mounted input snapshot. */
 interface WrittenResult {
   draft: DraftBaseline
   navigationRevision: number
+}
+
+/** Bridge the mounted composer to sibling slots and apply pending refinements in it. */
+function useMountedRefineResult({
+  state, sessionId, actions, serializeAttachments, draft, revision, attachmentIds, frozen, canSend,
+}: {
+  state: SessionState | null
+  sessionId: string | undefined
+  actions: InputActionsFace | null
+  serializeAttachments: AttachmentSerializer | undefined
+  draft: string
+  revision: number | undefined
+  attachmentIds: readonly string[]
+  frozen: boolean
+  canSend: boolean
+}): { pending: boolean; conflict: boolean } {
+  const pending = state?.phase === 'pending'
+  const conflict = pending && !draftMatches(state.baseline, draft, revision, attachmentIds, actions)
+
+  // Sibling slots can use the mounted composer for prompts and failure Retry. A
+  // request that outlives this slot keeps its baseline, never these mutable input actions.
+  React.useLayoutEffect(() => {
+    if (state === null) return undefined
+    state.actions = actions
+    state.attachmentIds = attachmentIds
+    state.serialize = serializeAttachments ?? null
+    return () => {
+      if (state.actions !== actions) return
+      state.actions = null
+      state.attachmentIds = NO_ATTACHMENTS
+      state.serialize = null
+    }
+  }, [state, actions, attachmentIds, serializeAttachments])
+
+  const writtenResult = React.useRef<WrittenResult | null>(null)
+  React.useLayoutEffect(() => () => {
+    writtenResult.current = null
+    // Navigating to another session preserves this one-shot send; leaving the session surface revokes it.
+    if (state?.sendIntent != null && state.baseline?.owner?.deref() === actions
+      && !hasNativeQuestion(sessionId) && shouldRevokeSendIntentOnUnmount(sessionId)) {
+      state.sendIntent.eligible = false
+    }
+  }, [state, actions, sessionId])
+
+  React.useLayoutEffect(() => {
+    if (state === null || sessionId === undefined || actions === null) return
+    const navigationRevision = refineNavigationRevision(sessionId)
+
+    // This layout pass consumes the previous write record, even when the host snapshot does not match.
+    const written = writtenResult.current
+    writtenResult.current = null
+    if (written !== null && written.navigationRevision === navigationRevision && canSend
+      && state.phase === 'done' && state.actions === actions && written.draft.owner?.deref() === actions
+      && draftMatches(written.draft, draft, revision, attachmentIds, actions)
+      && actions.captureInsertion?.().draftRev === revision) {
+      // DSH owns admission, queueing and failure UI.
+      actions.submit?.()
+    }
+
+    const intent = state.sendIntent
+    if (intent !== null && (!canSend
+      || state.baseline?.owner?.deref() !== actions || !draftMatches(state.baseline, draft, revision, attachmentIds, actions))) {
+      intent.eligible = false
+    }
+    if (!pending || conflict || frozen) return
+
+    // Write the pending result now; only a subsequent host snapshot can confirm it for submission.
+    const enhanced = state.enhanced
+    const sendAfterWrite = intent?.eligible === true && isPlainMessage(enhanced)
+    if (!applyRefine(sessionId, draft, revision, actions)) return
+    if (!sendAfterWrite || navigationRevision === undefined) return
+    const writtenRevision = actions.captureInsertion?.().draftRev
+    if (writtenRevision !== undefined) {
+      writtenResult.current = { draft: draftBaseline(enhanced, writtenRevision, attachmentIds, actions), navigationRevision }
+    }
+  }, [state, sessionId, actions, pending, conflict, frozen, draft, revision, attachmentIds, canSend])
+
+  return { pending, conflict }
 }
 
 /** What the session's agent is doing, as far as inspiration prompts care. */
@@ -122,9 +184,8 @@ function readActivity(props: SeatProps): AgentActivity {
  * still holds the refined text it renders as the Revert | Retry capsule instead.
  *
  * On an empty composer a click opens the inspiration prompts instead (inspiration.ts), and a click
- * while they are open closes them. The mode glyph then wears the Inspiration rays, and while the
- * prompts are open it fades out and the rays close into an X (user decision). If the agent
- * has not finished a reply, the star opens an explanation instead of asking for prompts.
+ * while they are open closes them. The empty composer uses a bulb instead of the mode glyph,
+ * or an X while the panel is open. Without a finished reply the same button opens an explanation.
  */
 export function ImproveButton(props: SeatProps): React.ReactElement | null {
   const t = props.t
@@ -155,64 +216,11 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
   // works the inspiration prompts rather than a refine.
   const inspirationMode = !busy && draft.trim() === ''
   const actions = props.inputActions ?? null
-  const pending = state?.phase === 'pending'
-  const conflict = pending && !draftMatches(state.baseline, draft, revision, attachmentIds, actions)
-
-  // Sibling slots can use the mounted composer for prompts and failure Retry. A
-  // request that outlives this slot keeps its baseline, never these mutable input actions.
-  React.useLayoutEffect(() => {
-    if (state === null) return undefined
-    state.actions = actions
-    state.attachmentIds = attachmentIds
-    state.serialize = props.serializeAttachments ?? null
-    return () => {
-      if (state.actions !== actions) return
-      state.actions = null
-      state.attachmentIds = NO_ATTACHMENTS
-      state.serialize = null
-    }
-  }, [state, actions, attachmentIds, props.serializeAttachments])
-
-  const written = React.useRef<WrittenResult | null>(null)
   const canSend = modeState.refineAndSend && inputPhase === 'plain' && hasNoReferences && isPlainMessage(draft)
     && revision !== undefined && typeof actions?.captureInsertion === 'function' && typeof actions.submit === 'function'
-  React.useLayoutEffect(() => () => {
-    written.current = null
-    // Navigating to another session preserves this one-shot send; leaving the session surface revokes it.
-    if (state?.sendIntent != null && state.baseline?.owner?.deref() === actions && state.ask === null
-      && shouldRevokeSendIntentOnUnmount(sessionId)) {
-      state.sendIntent.eligible = false
-    }
-  }, [state, actions, sessionId])
-
-  React.useLayoutEffect(() => {
-    if (state === null || sessionId === undefined || actions === null) return
-    const navigationRevision = refineNavigationRevision(sessionId)
-    const applied = written.current
-    written.current = null
-    if (applied !== null && applied.navigationRevision === navigationRevision && canSend
-      && state.phase === 'done' && state.actions === actions && applied.draft.owner?.deref() === actions
-      && draftMatches(applied.draft, draft, revision, attachmentIds, actions)
-      && actions.captureInsertion?.().draftRev === revision) {
-      // Consume authorization before calling DSH. It owns admission, queueing and failure UI.
-      actions.submit?.()
-    }
-
-    const intent = state.sendIntent
-    if (intent !== null && (!canSend
-      || state.baseline?.owner?.deref() !== actions || !draftMatches(state.baseline, draft, revision, attachmentIds, actions))) {
-      intent.eligible = false
-    }
-    if (!pending || conflict || frozen) return
-    const enhanced = state.enhanced
-    const shouldSend = intent?.eligible === true && isPlainMessage(enhanced)
-    if (applyRefine(sessionId, draft, revision, actions) && shouldSend && navigationRevision !== undefined) {
-      const writtenRevision = actions.captureInsertion?.().draftRev
-      if (writtenRevision !== undefined) {
-        written.current = { draft: draftBaseline(enhanced, writtenRevision, attachmentIds, actions), navigationRevision }
-      }
-    }
-  }, [state, sessionId, actions, pending, conflict, frozen, draft, revision, attachmentIds, canSend])
+  const { pending, conflict } = useMountedRefineResult({
+    state, sessionId, actions, serializeAttachments: props.serializeAttachments, draft, revision, attachmentIds, frozen, canSend,
+  })
 
   // The star's click and configured shortcut share this action and its disabled check.
   // On an empty composer the star asks for inspiration prompts, which need a finished reply.
@@ -284,7 +292,7 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     : inspirationMode
       ? inspirationOpen ? t('inspirationCloseTitle') : noReplyYet ? t('inspirationWaitTitle') : t('inspirationTitle')
       : commandOnly ? t('commandOnlyTitle') : split.command !== '' ? t('buttonTitleCommand') : t('buttonTitle')
-  const title = modeState.switchable ? action + '\n' + t('starDragHint') : action
+  const title = modeState.switchable ? action + '\n' + t('starDragHintGeneric') : action
 
   // Refined = the composer still holds exactly the text we wrote. Editing or sending
   // the draft changes it, which returns the chip to the star with no extra bookkeeping.
@@ -353,9 +361,8 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     )
   }
 
-  // A click improves (or cancels while busy). Holding the star, or sliding it sideways, opens the
-  // mode bar instead (see mode.ts); the glyph shows the active mode. The pointer handlers sit on the
-  // capsule around the button, which then keeps the pointer for the rest of the slide.
+  // Holding the main button or sliding it sideways opens the mode bar (see mode.ts).
+  // The capsule around the button keeps the pointer for the rest of the slide.
   return React.createElement('div', {
     ref: rootRef,
     className: 'dsep-root',
@@ -385,8 +392,7 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     title,
     onClick,
   },
-  ModeIcon('dsep-icon', modeState.mode),
-  InspirationRays(),
+  inspirationMode ? InspirationIcon(inspirationOpen) : ModeIcon('dsep-icon', modeState.mode),
   ),
   modeState.refineAndSend ? React.createElement('button', {
     type: 'button',

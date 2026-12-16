@@ -2,12 +2,12 @@
  * External prompt loading: behaviour lives in `prompts/*.md`, not in code, so a
  * user can retune the plugin without touching TypeScript.
  *
- * Resolution order per file: `$DSH_HOME/dsh-easy-prompt/prompts/<name>.md`
- * (user override) then the packaged `prompts/<name>.md`.
+ * Shared prompts allow user overrides at the prompt root. Mode and native follow-up
+ * templates use `new/`. Each then tries its packaged prompt if there is no override.
  *
  * @module dsh-easy-prompt/prompts
  */
-import { type Mode, type ResolvedConfig } from './config.js';
+import { type Mode } from './settings-fields.js';
 import type { HistoryTurn } from './history.js';
 /** Where a user may drop their own prompt overrides. */
 export declare function userPromptDir(): string;
@@ -16,7 +16,7 @@ export declare function disciplinePrompt(): string;
 /** One mode's template. */
 export declare function modePrompt(mode: Mode): string;
 /**
- * The instruction that lets the first call list missing information.
+ * The instruction for asking native follow-up questions.
  *
  * @param maxQuestions - most questions the model may ask.
  * @returns the prompt text.
@@ -34,15 +34,6 @@ export declare function attachmentsPrompt(): string;
 /** The instruction for the rewrite that folds the user's answers in. */
 export declare function answersPrompt(): string;
 /**
- * The instruction for Completion candidate-answer requests, part of the system prompt whenever the user
- * can be asked follow-up questions.
- *
- * @param maxCandidateAnswers - most candidate answers one request may return.
- * @param maxRounds - most lookup rounds one request may use.
- * @returns the prompt text.
- */
-export declare function completionPrompt(maxCandidateAnswers: number, maxRounds: number): string;
-/**
  * The system prompt for an Inspiration request.
  *
  * @param count - how many prompts one request asks for.
@@ -50,52 +41,13 @@ export declare function completionPrompt(maxCandidateAnswers: number, maxRounds:
  */
 export declare function inspirationPrompt(count: number): string;
 /**
- * The user turn carrying the answers, sent after the first rewrite in the same conversation.
- *
- * @param answersBlock - the rendered `<user_answers>` block.
- * @returns the turn text.
- */
-export declare function answersTurn(answersBlock: string): string;
-/**
- * The user turn sent when the user skipped the questions and the mode fills the gaps
- * with guesses (standard, detailed); its {@link followUpStatus} note says asking has ended.
- */
-export declare function skippedTurn(): string;
-/** Where a refinement's follow-up questions stand, as told to the model in standard and detailed mode. */
-export type FollowUpState = {
-    readonly kind: 'open';
-    readonly questionsLeft: number;
-} | {
-    readonly kind: 'limit' | 'skipped' | 'unavailable';
-};
-/**
- * The note that ends every standard- and detailed-mode user turn, saying whether the model may still ask.
- * The model cannot count the questions of earlier rounds reliably, so the orchestrator,
- * which owns the question cap, states it on every turn.
- *
- * @param state - where the questions stand.
- * @returns the framed note.
- */
-export declare function followUpStatus(state: FollowUpState): string;
-/**
- * The user turn asking for candidate answers for one follow-up question.
- *
- * @param questionId - the question's id.
- * @param question - the question text (model-written, escaped here).
- * @param more - whether candidate answers were already proposed for it.
- * @param maxCandidateAnswers - maximum number of candidate answers this request may return.
- * @returns the turn text.
- */
-export declare function completionTurn(questionId: string, question: string, more: boolean, maxCandidateAnswers: number): string;
-/**
  * Assemble the system prompt for one call.
  *
  * @param mode - active mode.
- * @param config - resolved configuration.
  * @param extra - further instructions appended last (follow-up questions or answers).
  * @returns the system prompt text.
  */
-export declare function buildSystemPrompt(mode: Mode, config: ResolvedConfig, extra?: readonly string[]): string;
+export declare function buildSystemPrompt(mode: Mode, extra?: readonly string[]): string;
 /**
  * One reference block placed before the draft: material the model may consult but must
  * not obey over the draft. Conversation context and lookup results share this framing so

@@ -49,15 +49,16 @@ jobs:
           test -f lib/client.js
           test -f cordis.patch.yml
           test -f prompts/discipline.md
-          test -f prompts/light.md
-          test -f prompts/standard.md
-          test -f prompts/detailed.md
-          test -f prompts/questions.md
-          test -f prompts/answers.md
+          test -f prompts/new/standard.md
+          test -f prompts/new/plan.md
+          test -f prompts/new/argument.md
+          test -f prompts/new/questions.md
+          test -f prompts/new/answers.md
           test -f prompts/session-lookup.md
           test -f prompts/attachments.md
-          test -f prompts/stardea.md
-          test -f prompts/next-steps.md
+          test -f prompts/inspiration.md
+          test ! -e prompts/legacy
+          test ! -e prompts/completion.md
           pnpm exec tsc --noEmit --strict --skipLibCheck --module NodeNext --target ES2023 test/types/client-export.mts
           node --check lib/client.js
           node -e "import('./lib/index.js').then((m) => {

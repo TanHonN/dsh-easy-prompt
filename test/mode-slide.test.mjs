@@ -40,9 +40,9 @@
 //  SL-22 right-edge clamp BVA (719 / 720 / 721) for each start index
 //  SL-23 narrow viewports, incl. narrower than 288
 //  SL-24 bottom from the star rect top, or the press clientY without a rect; placement fixed
-//  SL-30 selection BVA from detailed (index 0)
-//  SL-31 selection BVA from standard (index 1)
-//  SL-32 selection BVA from light (index 2)
+//  SL-30 selection BVA from standard (index 0)
+//  SL-31 selection BVA from plan (index 1)
+//  SL-32 selection BVA from argument (index 2)
 //  SL-33 vertical travel is ignored once open (selection and release)
 //  SL-34 a slide-opened bar selects with the same rule as a hold-opened one
 //  SL-40 release on another segment: one write, shown at once, bar closed, click swallowed
@@ -92,17 +92,16 @@ const BUTTON_ID = 'dsh-easy-prompt-button'
 const OVERLAY_SLOT = 'conversation.input.overlay'
 const CONFIG_FORMS = 'configForms'
 const REMOTE_SESSION = 'remote.session'
-const MODE_FIELD = 'defaultMode'
+const MODE_FIELD = 'newMode'
 /** Host Config field recording that the first-use window was shown or dismissed (per profile). */
 const ONBOARDING_FIELD = 'onboardingSeen'
 /** Left to right on the star and in the bar. */
-const MODES = ['detailed', 'standard', 'light']
-const DEFAULT_MODE = 'standard'
+const MODES = ['standard', 'plan', 'argument']
+const MID_MODE = 'plan'
 /** Gesture and layout rules of the mode bar (S1, S3, S4). */
 const SLIDE = Object.freeze({ holdMs: 300, openTravelPx: 16, segmentPx: 88, padPx: 4, widthPx: 272, edgePx: 8, gapPx: 8 })
 const CLS = { root: 'dsep-root', star: 'dsep-btn', icon: 'dsep-icon', bar: 'dsep-slide', seg: 'dsep-slide-seg', thumb: 'dsep-slide-thumb', revert: 'dsep-revert', onboard: 'dsep-onboard' }
 const ROLE = { bar: 'listbox', seg: 'option' }
-const LABEL = { zh: { detailed: '详细模式', standard: '标准', light: '轻' }, en: { detailed: 'Detailed', standard: 'Standard', light: 'Light' } }
 /** New copy mentions holding the star (S10). */
 const MENTIONS_HOLD = { zh: (s) => s.includes('按住'), en: (s) => /hold/i.test(s) }
 const VIEWPORT = { innerWidth: 1000, innerHeight: 800 }
@@ -125,7 +124,7 @@ const NOT_SWITCHABLE = [
   { name: 'no configForms service', form: undefined, shows: 'standard' },
   { name: 'loading', form: { status: 'loading', value: undefined, writable: true }, shows: 'standard' },
   { name: 'unavailable', form: { status: 'unavailable', value: undefined, writable: false }, shows: 'standard' },
-  { name: 'ready, read-only', form: { status: 'ready', value: { defaultMode: 'light' }, writable: false }, shows: 'light' },
+  { name: 'ready, read-only', form: { status: 'ready', value: { newMode: 'argument' }, writable: false }, shows: 'argument' },
 ]
 
 // ================================================================ harness
@@ -239,7 +238,7 @@ async function loadClient(env) {
  * (pending; settle through form.held[i]), 'false' (resolves false), 'reject' (rejects).
  */
 function fakeForm(opts = {}) {
-  const value = 'value' in opts ? opts.value : { defaultMode: DEFAULT_MODE }
+  const value = 'value' in opts ? opts.value : { newMode: MID_MODE }
   const listeners = new Set()
   let snap = { status: opts.status ?? 'ready', value, base: {}, user: value === undefined ? {} : { ...value }, revision: 1, writable: opts.writable ?? true }
   const form = {
@@ -371,7 +370,10 @@ async function mountOverlays(env) {
   for (const entry of env.registered.filter((r) => r.options.name === OVERLAY_SLOT)) {
     renderers.push(await create(entry.component, seatProps(env, entry, live, { setDraft() {} })))
   }
-  return { dialogs: () => renderers.flatMap((r) => byClass(r.root, CLS.onboard)) }
+  return {
+    dialogs: () => renderers.flatMap((r) => byClass(r.root, CLS.onboard)),
+    unmount: () => act(() => { for (const renderer of renderers) renderer.unmount() }),
+  }
 }
 
 // ---------------------------------------------------------------- pointer gestures
@@ -517,7 +519,7 @@ function readBar(live, message) {
 /** The bar is open with selected as the only selected segment, the thumb under it. */
 function assertOpen(live, selected, message) {
   const { segs, thumbs } = readBar(live, message)
-  assert.deepEqual(segs.map((s) => s.props['data-mode']), MODES, message + ': segments detailed, standard, light')
+  assert.deepEqual(segs.map((s) => s.props['data-mode']), MODES, message + ': segments standard, plan, argument')
   assert.deepEqual(segs.map((s) => s.props['data-selected']), MODES.map((m) => String(m === selected)), message + ': data-selected on ' + selected)
   assert.deepEqual(segs.map((s) => s.props['aria-selected']), MODES.map((m) => m === selected), message + ': aria-selected on ' + selected)
   assert.equal(thumbs.length, 1, message + ': one thumb')
@@ -537,7 +539,10 @@ function assertShows(live, mode, message) {
   assert.ok(live.root() !== undefined && live.star() !== undefined, message + ': the star is rendered')
   assert.equal(live.root().props['data-mode'], mode, message + ': div.dsep-root data-mode')
   assert.equal(live.icon()?.props['data-mode'], mode, message + ': svg.dsep-icon data-mode')
+  assert.equal(Object.hasOwn(live.icon().props, 'data-prompt-set'), false, message + ': no prompt-set marker')
 }
+
+function glyphPaths(svg) { return svg.findAll((node) => node.type === 'path') }
 
 function assertWrites(form, modes, message) {
   assert.deepEqual(form.sets, modes.map((m) => [MODE_FIELD, m]), message + ': form.set calls')
@@ -547,12 +552,46 @@ function assertWrites(form, modes, message) {
 
 /** A switchable star with mode saved, mounted. */
 async function starOn(mode, formOpts = {}, bootOpts = {}) {
-  const form = fakeForm({ value: { defaultMode: mode }, ...formOpts })
+  const form = fakeForm({ value: { newMode: mode }, ...formOpts })
   const env = await boot({ form, ...bootOpts })
   return { form, env, live: await mountStar(env) }
 }
 
 // ================================================================ S1 opening
+
+slideTest('the mode bar shows only Standard, Plan, Argument and writes only newMode', async () => {
+  const form = fakeForm({ value: { legacyPromptCompatibility: true, defaultMode: 'detailed', newMode: 'plan' } })
+  const env = await boot({ form })
+  const live = await mountStar(env)
+  assertShows(live, 'plan', 'newMode is used even when retired preferences are still saved')
+  assert.equal(glyphPaths(live.icon()).length, 1, 'Plan A uses one checklist path')
+  assert.match(glyphPaths(live.icon())[0].props.d, /M2 4\.3/u, 'Plan A begins with checkmarks')
+
+  await act(() => form.setValue('defaultMode', 'light'))
+  assertShows(live, 'plan', 'changes to retired preferences do not select a mode')
+  await act(() => form.setValue('newMode', 'standard'))
+  assertShows(live, 'standard', 'Standard is selected')
+  const standardPaths = glyphPaths(live.icon())
+  assert.equal(standardPaths.length, 3, 'Standard B draws a page, text lines and pen')
+  assert.match(standardPaths[0].props.d, /^M3\.2 1\.5h8/u)
+  assert.match(standardPaths[2].props.d, /l4-4 1\.5 1\.5/u)
+
+  await holdOpen(live)
+  assertOpen(live, 'standard', 'the bar starts on Standard')
+  const { segs } = readBar(live, 'mode bar')
+  const icons = segs.map((segment) => segment.findByType('svg'))
+  assert.ok(icons.every((icon) => !Object.hasOwn(icon.props, 'data-prompt-set')))
+  const argumentPaths = glyphPaths(icons[2])
+  assert.equal(argumentPaths.length, 3, 'Argument G shows two inputs joining one conclusion')
+  assert.match(argumentPaths[0].props.d, /M4 3\.2h2\.5l4\.2 4\.2/u)
+  assert.match(argumentPaths[2].props.d, /M15 8a1\.5 1\.5/u)
+  await up(live, SLIDE.segmentPx * 2)
+  assertWrites(form, ['argument'], 'slide writes only newMode')
+  assertShows(live, 'argument', 'Argument after the slide')
+  assert.equal(glyphPaths(live.icon()).length, 3, 'Argument G is shown on the composer star')
+
+  await act(() => live.renderer.unmount())
+})
 
 slideTest('SL-01 [BVA hold] a still press opens the bar at 300 ms, not at 299 ms; it opens on the start mode (each start)', async () => {
   for (const mode of MODES) {
@@ -569,7 +608,7 @@ slideTest('SL-01 [BVA hold] a still press opens the bar at 300 ms, not at 299 ms
 })
 
 slideTest('a hold or drag starting on the plane does not open the mode bar', async () => {
-  const { live, form } = await starOn('standard')
+  const { live, form } = await starOn('plan')
   const event = pointerEvent(live, 'pointerdown', live.at.x, live.at.y)
   event.target = { closest: (selector) => selector === '.dsep-send' ? event.target : null }
   await deliver(live, 'onPointerDown', 'pointerdown', event, true)
@@ -582,7 +621,7 @@ slideTest('a hold or drag starting on the plane does not open the mode bar', asy
 })
 
 slideTest('SL-02 [BVA hold / State] released at 299 ms, or cancelled at 150 ms: the bar never opens afterwards', async () => {
-  const released = await starOn('standard')
+  const released = await starOn('plan')
   await down(released.live)
   await advance(SLIDE.holdMs - 1)
   await up(released.live)
@@ -590,7 +629,7 @@ slideTest('SL-02 [BVA hold / State] released at 299 ms, or cancelled at 150 ms: 
   assertClosed(released.live, 'released at 299 ms, then 900 ms more')
   assertWrites(released.form, [], 'released at 299 ms')
 
-  const cancelled = await starOn('standard')
+  const cancelled = await starOn('plan')
   await down(cancelled.live)
   await advance(SLIDE.holdMs / 2)
   await cancel(cancelled.live)
@@ -600,7 +639,7 @@ slideTest('SL-02 [BVA hold / State] released at 299 ms, or cancelled at 150 ms: 
 })
 
 slideTest('SL-03 [State hold] moves below the slide threshold and vertical moves do not stop the bar opening 300 ms after the press', async () => {
-  const { live } = await starOn('standard')
+  const { live } = await starOn('plan')
   await down(live)
   await advance(100)
   await move(live, SLIDE.openTravelPx - 1, 0)
@@ -610,7 +649,7 @@ slideTest('SL-03 [State hold] moves below the slide threshold and vertical moves
   await advance(SLIDE.holdMs - 200 - 1)
   assertClosed(live, 'at 299 ms')
   await advance(1)
-  assertOpen(live, 'standard', 'at 300 ms from the press')
+  assertOpen(live, 'plan', 'at 300 ms from the press')
 })
 
 slideTest('SL-04 [BVA slide] a pointermove opens it at |dx| >= 16 with |dx| > |dy| (15/16, dominance), both directions', async () => {
@@ -623,48 +662,48 @@ slideTest('SL-04 [BVA slide] a pointermove opens it at |dx| >= 16 with |dx| > |d
   ]
   for (const row of rows) {
     const name = '(' + String(row.dx) + ',' + String(row.dy) + ')'
-    const { live } = await starOn('standard')
+    const { live } = await starOn('plan')
     await down(live)
     await move(live, row.dx, row.dy)
-    if (row.opens) assertOpen(live, 'standard', name + ' opens on the start mode')
+    if (row.opens) assertOpen(live, 'plan', name + ' opens on the start mode')
     else assertClosed(live, name + ' does not open')
   }
 })
 
 slideTest('SL-05 [State slide] travel counts from the press point; once open, the bar stays open back at the start', async () => {
-  const { live, form } = await starOn('detailed')
+  const { live, form } = await starOn('standard')
   await down(live, { x: 300, y: 600 })
   await move(live, 10, 30)
   await move(live, 15, -2)
   assertClosed(live, '15 px from the press point')
   await move(live, 16, -2)
-  assertOpen(live, 'detailed', '16 px from the press point')
+  assertOpen(live, 'standard', '16 px from the press point')
   await move(live, 0, 0)
-  assertOpen(live, 'detailed', 'back at the press point')
+  assertOpen(live, 'standard', 'back at the press point')
   await move(live, 0, 80)
-  assertOpen(live, 'detailed', 'straight down once open')
+  assertOpen(live, 'standard', 'straight down once open')
   await up(live, 0, 80)
   assertClosed(live, 'released')
   assertWrites(form, [], 'released on the start segment')
 })
 
 slideTest('SL-06 [EP pointer id] moves and pointerup of another pointerId neither open, change nor release the bar', async () => {
-  const { live, form } = await starOn('standard')
+  const { live, form } = await starOn('plan')
   await down(live)
   await move(live, 100, 0, { pointerId: OTHER_ID })
   assertClosed(live, 'another pointer travelled 100 px')
   await advance(SLIDE.holdMs)
-  assertOpen(live, 'standard', 'the pressed pointer held 300 ms')
+  assertOpen(live, 'plan', 'the pressed pointer held 300 ms')
   await move(live, -200, 0, { pointerId: OTHER_ID })
-  assertOpen(live, 'standard', 'another pointer at -200 px does not select')
+  assertOpen(live, 'plan', 'another pointer at -200 px does not select')
   await up(live, -200, 0, { pointerId: OTHER_ID })
-  assertOpen(live, 'standard', 'pointerup of another pointer does not release')
+  assertOpen(live, 'plan', 'pointerup of another pointer does not release')
   assertWrites(form, [], 'another pointer')
   await move(live, 88, 0)
-  assertOpen(live, 'light', 'the pressed pointer still selects')
+  assertOpen(live, 'argument', 'the pressed pointer still selects')
   await up(live, 88, 0)
   assertClosed(live, 'the pressed pointer releases')
-  assertWrites(form, ['light'], 'the pressed pointer releases')
+  assertWrites(form, ['argument'], 'the pressed pointer releases')
 })
 
 slideTest('SL-07 [EP press kind] button 1, button 2 or a non-primary pointer never opens the bar (hold or slide) and writes nothing', async () => {
@@ -674,7 +713,7 @@ slideTest('SL-07 [EP press kind] button 1, button 2 or a non-primary pointer nev
     { name: 'non-primary touch', press: { pointerId: 3, isPrimary: false, pointerType: 'touch' }, same: { pointerId: 3, isPrimary: false, pointerType: 'touch' } },
   ]
   for (const kind of kinds) {
-    const { live, form } = await starOn('standard')
+    const { live, form } = await starOn('plan')
     await down(live, kind.press)
     await advance(SLIDE.holdMs)
     assertClosed(live, kind.name + ': held 300 ms')
@@ -682,7 +721,7 @@ slideTest('SL-07 [EP press kind] button 1, button 2 or a non-primary pointer nev
     assertClosed(live, kind.name + ': slid 100 px')
     await up(live, -100, 0, kind.same)
     assertWrites(form, [], kind.name)
-    assertShows(live, 'standard', kind.name)
+    assertShows(live, 'plan', kind.name)
   }
 })
 
@@ -728,18 +767,17 @@ slideTest('SL-10 [EP structure] listbox; three option spans in order with data-m
 })
 
 slideTest('SL-11 [EP portal] the bar is rendered with createPortal into document.body', async () => {
-  const { live, env } = await starOn('standard')
+  const { live, env } = await starOn('plan')
   await holdOpen(live)
-  assertOpen(live, 'standard', 'open')
+  assertOpen(live, 'plan', 'open')
   assert.ok(env.portals.length >= 1, 'createPortal was used')
   assert.ok(env.portals.every((container) => container === env.body), 'every portal targets document.body')
 })
 
-slideTest('SL-12 [EP locale] segment labels: zh 详细 / 标准 / 轻量, en Detailed / Standard / Light', async () => {
-  // Mode-bar labels only (user decision); settings-page mode names are unchanged.
-  const BAR_LABEL = { zh: { detailed: '详细', standard: '标准', light: '轻量' }, en: { detailed: 'Detailed', standard: 'Standard', light: 'Light' } }
+slideTest('SL-12 [EP locale] segment labels: zh 标准 / 计划 / 论证, en Standard / Plan / Argument', async () => {
+  const BAR_LABEL = { zh: { standard: '标准', plan: '计划', argument: '论证' }, en: { standard: 'Standard', plan: 'Plan', argument: 'Argument' } }
   for (const lang of ['zh', 'en']) {
-    const { live } = await starOn('standard', {}, { lang })
+    const { live } = await starOn('plan', {}, { lang })
     await holdOpen(live)
     for (const seg of readBar(live, lang).segs) {
       const mode = seg.props['data-mode']
@@ -750,15 +788,15 @@ slideTest('SL-12 [EP locale] segment labels: zh 详细 / 标准 / 轻量, en Det
 
 slideTest('SL-13 [EP no document] without globalThis.document no bar is rendered and nothing throws; a slide release still selects by distance', async () => {
   try {
-    const { live, form, env } = await starOn('standard', {}, { withDocument: false })
+    const { live, form, env } = await starOn('plan', {}, { withDocument: false })
     await holdOpen(live)
     assertClosed(live, 'held 300 ms without a document')
     assert.equal(env.portals.length, 0, 'no portal without a document')
     await move(live, -100, 0)
     assertClosed(live, 'slid without a document')
     await up(live, -100, 0)
-    assertWrites(form, ['detailed'], 'released 100 px left of standard')
-    assertShows(live, 'detailed', 'released 100 px left of standard')
+    assertWrites(form, ['standard'], 'released 100 px left of plan')
+    assertShows(live, 'standard', 'released 100 px left of plan')
   } finally {
     globalThis.document = fakeDocument({ nodeName: 'BODY' })
   }
@@ -780,40 +818,40 @@ async function placementRows(viewport, rows, label) {
 slideTest('SL-20 [EP placement] mid-viewport press: left / bottom / transformOrigin for start index 0 / 1 / 2', async () => {
   // left = pressX - 4 - (i + 0.5) * 88: 500 - 48, 500 - 136, 500 - 224; bottom = 800 - 650 + 8.
   await placementRows(VIEWPORT, [
-    { mode: 'detailed', x: 500, left: 452 },
-    { mode: 'standard', x: 500, left: 364 },
-    { mode: 'light', x: 500, left: 276 },
+    { mode: 'standard', x: 500, left: 452 },
+    { mode: 'plan', x: 500, left: 364 },
+    { mode: 'argument', x: 500, left: 276 },
   ], 'mid')
 })
 
 slideTest('SL-21 [BVA left edge] left = max(8, ...): formula 7 / 8 / 9 and far past the edge, each start index', async () => {
   await placementRows(VIEWPORT, [
-    { mode: 'detailed', x: 55, left: 8 }, { mode: 'detailed', x: 56, left: 8 }, { mode: 'detailed', x: 57, left: 9 },
-    { mode: 'standard', x: 143, left: 8 }, { mode: 'standard', x: 144, left: 8 }, { mode: 'standard', x: 145, left: 9 },
-    { mode: 'light', x: 231, left: 8 }, { mode: 'light', x: 232, left: 8 }, { mode: 'light', x: 233, left: 9 },
-    { mode: 'standard', x: 10, left: 8 }, { mode: 'light', x: 100, left: 8 },
+    { mode: 'standard', x: 55, left: 8 }, { mode: 'standard', x: 56, left: 8 }, { mode: 'standard', x: 57, left: 9 },
+    { mode: 'plan', x: 143, left: 8 }, { mode: 'plan', x: 144, left: 8 }, { mode: 'plan', x: 145, left: 9 },
+    { mode: 'argument', x: 231, left: 8 }, { mode: 'argument', x: 232, left: 8 }, { mode: 'argument', x: 233, left: 9 },
+    { mode: 'plan', x: 10, left: 8 }, { mode: 'argument', x: 100, left: 8 },
   ], 'left edge')
 })
 
 slideTest('SL-22 [BVA right edge] left = min(..., innerWidth - 280): formula 719 / 720 / 721 and far past the edge, each start index', async () => {
   await placementRows(VIEWPORT, [
-    { mode: 'detailed', x: 767, left: 719 }, { mode: 'detailed', x: 768, left: 720 }, { mode: 'detailed', x: 769, left: 720 },
-    { mode: 'standard', x: 855, left: 719 }, { mode: 'standard', x: 856, left: 720 }, { mode: 'standard', x: 857, left: 720 },
-    { mode: 'light', x: 943, left: 719 }, { mode: 'light', x: 944, left: 720 }, { mode: 'light', x: 945, left: 720 },
-    { mode: 'detailed', x: 990, left: 720 },
+    { mode: 'standard', x: 767, left: 719 }, { mode: 'standard', x: 768, left: 720 }, { mode: 'standard', x: 769, left: 720 },
+    { mode: 'plan', x: 855, left: 719 }, { mode: 'plan', x: 856, left: 720 }, { mode: 'plan', x: 857, left: 720 },
+    { mode: 'argument', x: 943, left: 719 }, { mode: 'argument', x: 944, left: 720 }, { mode: 'argument', x: 945, left: 720 },
+    { mode: 'standard', x: 990, left: 720 },
   ], 'right edge')
 })
 
 slideTest('SL-23 [BVA narrow viewport] innerWidth 300 / 289 / 288 / 287 / 280 / 200: the right cap applies, then never below 8', async () => {
   const rows = [
-    { width: 300, mode: 'standard', x: 150, left: 14 },
-    { width: 289, mode: 'standard', x: 200, left: 9 },
-    { width: 288, mode: 'standard', x: 200, left: 8 },
-    { width: 287, mode: 'standard', x: 200, left: 8 },
-    { width: 280, mode: 'standard', x: 140, left: 8 },
-    { width: 200, mode: 'detailed', x: 10, left: 8 },
-    { width: 200, mode: 'standard', x: 100, left: 8 },
-    { width: 200, mode: 'light', x: 190, left: 8 },
+    { width: 300, mode: 'plan', x: 150, left: 14 },
+    { width: 289, mode: 'plan', x: 200, left: 9 },
+    { width: 288, mode: 'plan', x: 200, left: 8 },
+    { width: 287, mode: 'plan', x: 200, left: 8 },
+    { width: 280, mode: 'plan', x: 140, left: 8 },
+    { width: 200, mode: 'standard', x: 10, left: 8 },
+    { width: 200, mode: 'plan', x: 100, left: 8 },
+    { width: 200, mode: 'argument', x: 190, left: 8 },
   ]
   for (const row of rows) {
     await placementRows({ innerWidth: row.width, innerHeight: VIEWPORT.innerHeight }, [row], 'width ' + String(row.width))
@@ -822,7 +860,7 @@ slideTest('SL-23 [BVA narrow viewport] innerWidth 300 / 289 / 288 / 287 / 280 / 
 
 slideTest('SL-24 [EP star top] bottom = innerHeight - rect.top + 8; without getBoundingClientRect the press clientY; placement fixed while sliding', async () => {
   const tall = { innerWidth: 1000, innerHeight: 900 }
-  const withRect = await starOn('standard', {}, { viewport: tall })
+  const withRect = await starOn('plan', {}, { viewport: tall })
   await holdOpen(withRect.live, { x: 500, y: 660 })
   const placed = { left: 364, bottom: tall.innerHeight - STAR_TOP + SLIDE.gapPx, originX: 136 }
   assertPlacement(withRect.live, placed, 'rect top 650 (press clientY 660), innerHeight 900')
@@ -858,45 +896,45 @@ async function selectionWalk(start, steps, releaseWrites) {
   assertShows(live, lastSelected, start + ' released at dx ' + String(lastDx))
 }
 
-slideTest('SL-30 [BVA selection from detailed] 43 / 44, 87 / 88, 131 / 132, 200, 1000 right; -44 / -200 clamp at detailed', async () => {
-  await selectionWalk('detailed', [
-    [0, 'detailed'], [43, 'detailed'], [44, 'standard'], [87, 'standard'], [88, 'standard'], [131, 'standard'],
-    [132, 'light'], [200, 'light'], [1000, 'light'], [-44, 'detailed'], [-200, 'detailed'], [88, 'standard'],
-  ], ['standard'])
+slideTest('SL-30 [BVA selection from standard] 43 / 44, 87 / 88, 131 / 132, 200, 1000 right; -44 / -200 clamp at standard', async () => {
+  await selectionWalk('standard', [
+    [0, 'standard'], [43, 'standard'], [44, 'plan'], [87, 'plan'], [88, 'plan'], [131, 'plan'],
+    [132, 'argument'], [200, 'argument'], [1000, 'argument'], [-44, 'standard'], [-200, 'standard'], [88, 'plan'],
+  ], ['plan'])
 })
 
-slideTest('SL-31 [BVA selection from standard] ±43 / ±44 symmetric; ±131 / ±132 / ±200 clamp at the ends; back to 0', async () => {
-  await selectionWalk('standard', [
-    [43, 'standard'], [44, 'light'], [-43, 'standard'], [-44, 'detailed'], [131, 'light'], [-131, 'detailed'],
-    [132, 'light'], [-132, 'detailed'], [200, 'light'], [-200, 'detailed'], [0, 'standard'],
+slideTest('SL-31 [BVA selection from plan] ±43 / ±44 symmetric; ±131 / ±132 / ±200 clamp at the ends; back to 0', async () => {
+  await selectionWalk('plan', [
+    [43, 'plan'], [44, 'argument'], [-43, 'plan'], [-44, 'standard'], [131, 'argument'], [-131, 'standard'],
+    [132, 'argument'], [-132, 'standard'], [200, 'argument'], [-200, 'standard'], [0, 'plan'],
   ], [])
 })
 
-slideTest('SL-32 [BVA selection from light] -43 / -44, -131 / -132, -200, -1000 left; 44 / 200 clamp at light', async () => {
-  await selectionWalk('light', [
-    [-43, 'light'], [-44, 'standard'], [-131, 'standard'], [-132, 'detailed'], [-200, 'detailed'],
-    [44, 'light'], [200, 'light'], [-1000, 'detailed'],
-  ], ['detailed'])
+slideTest('SL-32 [BVA selection from argument] -43 / -44, -131 / -132, -200, -1000 left; 44 / 200 clamp at argument', async () => {
+  await selectionWalk('argument', [
+    [-43, 'argument'], [-44, 'plan'], [-131, 'plan'], [-132, 'standard'], [-200, 'standard'],
+    [44, 'argument'], [200, 'argument'], [-1000, 'standard'],
+  ], ['standard'])
 })
 
 slideTest('SL-33 [EP vertical ignored once open] selection and release use dx only, whatever dy', async () => {
-  const { live, form } = await starOn('standard')
+  const { live, form } = await starOn('plan')
   await holdOpen(live)
-  const steps = [[88, -300, 'light'], [0, 500, 'standard'], [-88, 88, 'detailed'], [43, -43, 'standard'], [-50, -1000, 'detailed']]
+  const steps = [[88, -300, 'argument'], [0, 500, 'plan'], [-88, 88, 'standard'], [43, -43, 'plan'], [-50, -1000, 'standard']]
   for (const [dx, dy, selected] of steps) {
     await move(live, dx, dy)
     assertOpen(live, selected, '(' + String(dx) + ',' + String(dy) + ')')
   }
   await up(live, -50, -1000)
-  assertWrites(form, ['detailed'], 'released at (-50,-1000)')
-  assertShows(live, 'detailed', 'released at (-50,-1000)')
+  assertWrites(form, ['standard'], 'released at (-50,-1000)')
+  assertShows(live, 'standard', 'released at (-50,-1000)')
 })
 
 slideTest('SL-34 [EP slide-opened selection] a bar opened by a slide selects by the same rule (from each start)', async () => {
   const rows = [
-    { start: 'detailed', steps: [[16, 'detailed'], [44, 'standard'], [132, 'light']], writes: ['light'] },
-    { start: 'standard', steps: [[-16, 'standard'], [-43, 'standard'], [-44, 'detailed']], writes: ['detailed'] },
-    { start: 'light', steps: [[-20, 'light'], [-131, 'standard']], writes: ['standard'] },
+    { start: 'standard', steps: [[16, 'standard'], [44, 'plan'], [132, 'argument']], writes: ['argument'] },
+    { start: 'plan', steps: [[-16, 'plan'], [-43, 'plan'], [-44, 'standard']], writes: ['standard'] },
+    { start: 'argument', steps: [[-20, 'argument'], [-131, 'plan']], writes: ['plan'] },
   ]
   for (const row of rows) {
     const { live, form } = await starOn(row.start)
@@ -914,33 +952,33 @@ slideTest('SL-34 [EP slide-opened selection] a bar opened by a slide selects by 
 
 slideTest('SL-40 [State release on another segment] exactly one write, the star shows it at once (write pending), bar closed, click swallowed', async () => {
   await withFetch(async (net) => {
-    const { live, form } = await starOn('standard', { write: 'hold' })
+    const { live, form } = await starOn('plan', { write: 'hold' })
     await holdOpen(live)
     await move(live, -88, 0)
     await up(live, -88, 0)
     assertClosed(live, 'released')
-    assertWrites(form, ['detailed'], 'released on detailed')
-    assertShows(live, 'detailed', 'while the write is pending')
+    assertWrites(form, ['standard'], 'released on standard')
+    assertShows(live, 'standard', 'while the write is pending')
     await click(live, MOUSE_CLICK)
     assert.equal(net.improves().length, 0, 'the click after the release does not improve')
-    await act(() => { form.setValue(MODE_FIELD, 'detailed'); form.held[0].resolve(true) })
+    await act(() => { form.setValue(MODE_FIELD, 'standard'); form.held[0].resolve(true) })
     await settle()
-    assertShows(live, 'detailed', 'after the write landed')
-    assertWrites(form, ['detailed'], 'still one write')
+    assertShows(live, 'standard', 'after the write landed')
+    assertWrites(form, ['standard'], 'still one write')
   })
 })
 
 slideTest('SL-41 [State release on the start segment] after wandering, a release back on the start: no write, bar closed, click swallowed', async () => {
   await withFetch(async (net) => {
-    const { live, form } = await starOn('light')
+    const { live, form } = await starOn('argument')
     await holdOpen(live)
     await move(live, -100, 0)
-    assertOpen(live, 'standard', 'wandered to standard')
+    assertOpen(live, 'plan', 'wandered to plan')
     await move(live, -43, 0)
     await up(live, -43, 0)
     assertClosed(live, 'released')
-    assertWrites(form, [], 'released on light')
-    assertShows(live, 'light', 'released on light')
+    assertWrites(form, [], 'released on argument')
+    assertShows(live, 'argument', 'released on argument')
     await click(live, MOUSE_CLICK)
     assert.equal(net.improves().length, 0, 'the click after an opened bar does not improve')
   })
@@ -955,20 +993,20 @@ slideTest('SL-42 [BVA release-only travel] a pointerup with no pointermove: slid
     { dx: 16, dy: 16, writes: [], improves: 1 },
     { dx: 16, dy: 15, writes: [], improves: 0 },
     { dx: 43, dy: 0, writes: [], improves: 0 },
-    { dx: 44, dy: 43, writes: ['light'], improves: 0 },
+    { dx: 44, dy: 43, writes: ['argument'], improves: 0 },
     { dx: -44, dy: 44, writes: [], improves: 1 },
-    { dx: -100, dy: 0, writes: ['detailed'], improves: 0 },
-    { dx: 200, dy: -10, writes: ['light'], improves: 0 },
+    { dx: -100, dy: 0, writes: ['standard'], improves: 0 },
+    { dx: 200, dy: -10, writes: ['argument'], improves: 0 },
   ]
   for (const row of rows) {
-    const name = 'standard, up at (' + String(row.dx) + ',' + String(row.dy) + ')'
+    const name = 'plan, up at (' + String(row.dx) + ',' + String(row.dy) + ')'
     await withFetch(async (net) => {
-      const { live, form } = await starOn('standard')
+      const { live, form } = await starOn('plan')
       await down(live)
       await up(live, row.dx, row.dy)
       assertClosed(live, name)
       assertWrites(form, row.writes, name)
-      assertShows(live, row.writes[0] ?? 'standard', name)
+      assertShows(live, row.writes[0] ?? 'plan', name)
       await click(live, MOUSE_CLICK)
       assert.equal(net.improves().length, row.improves, name + ': improves after the mouse click')
     })
@@ -983,7 +1021,7 @@ slideTest('SL-43 [EP keyboard click] a keyboard click (detail 0) improves after 
   ]
   for (const gesture of gestures) {
     await withFetch(async (net) => {
-      const { live, env } = await starOn('standard')
+      const { live, env } = await starOn('plan')
       await gesture.run(live, env)
       await click(live, KEYBOARD_CLICK)
       assert.equal(net.improves().length, 1, gesture.name + ': the keyboard click improves')
@@ -993,7 +1031,7 @@ slideTest('SL-43 [EP keyboard click] a keyboard click (detail 0) improves after 
 
 slideTest('SL-44 [State click re-arm] after a swallowed click a new plain press re-arms the mouse click', async () => {
   await withFetch(async (net) => {
-    const { live } = await starOn('standard')
+    const { live } = await starOn('plan')
     await holdOpen(live)
     await up(live)
     await click(live, MOUSE_CLICK)
@@ -1009,7 +1047,7 @@ slideTest('SL-50 [EP plain click] release at 299 ms with travel (0,0), 15 sidewa
   for (const [dx, dy] of [[0, 0], [15, 0], [-15, 4], [10, 40]]) {
     const name = 'travel (' + String(dx) + ',' + String(dy) + ') at 299 ms'
     await withFetch(async (net) => {
-      const { live, form } = await starOn('standard')
+      const { live, form } = await starOn('plan')
       await down(live)
       await move(live, dx, dy)
       await advance(SLIDE.holdMs - 1)
@@ -1026,7 +1064,7 @@ slideTest('SL-50 [EP plain click] release at 299 ms with travel (0,0), 15 sidewa
 
 slideTest('SL-51 [State busy] a plain click while a refine runs cancels it and starts nothing new', async () => {
   await withFetch(async (net) => {
-    const { live } = await starOn('standard')
+    const { live } = await starOn('plan')
     await plainClick(live)
     assert.equal(net.improves().length, 1, 'the first click starts a refine')
     assert.equal(net.improves()[0].signal?.aborted, false, 'in flight')
@@ -1050,24 +1088,24 @@ slideTest('SL-51 [State busy] a plain click while a refine runs cancels it and s
 slideTest('SL-55 [Decision] switchable x opened-by x release position x start mode -> write, shown mode, click', async () => {
   const S = undefined
   const rows = [
-    { start: 'standard', avail: S, open: 'hold', dx: 0, writes: [], improves: 0 },
-    { start: 'standard', avail: S, open: 'hold', dx: 88, writes: ['light'], improves: 0 },
-    { start: 'standard', avail: S, open: 'hold', dx: -88, writes: ['detailed'], improves: 0 },
-    { start: 'detailed', avail: S, open: 'hold', dx: 176, writes: ['light'], improves: 0 },
-    { start: 'light', avail: S, open: 'hold', dx: -176, writes: ['detailed'], improves: 0 },
-    { start: 'light', avail: S, open: 'hold', dx: 88, writes: [], improves: 0 },
-    { start: 'detailed', avail: S, open: 'hold', dx: -200, writes: [], improves: 0 },
-    { start: 'detailed', avail: S, open: 'slide', dx: 20, writes: [], improves: 0 },
-    { start: 'detailed', avail: S, open: 'slide', dx: 100, writes: ['standard'], improves: 0 },
-    { start: 'light', avail: S, open: 'slide', dx: -100, writes: ['standard'], improves: 0 },
-    { start: 'standard', avail: S, open: 'slide', dx: -300, writes: ['detailed'], improves: 0 },
-    { start: 'standard', avail: S, open: 'release', dx: -100, writes: ['detailed'], improves: 0 },
-    { start: 'standard', avail: S, open: 'release', dx: 20, writes: [], improves: 0 },
-    { start: 'light', avail: S, open: 'release', dx: 44, writes: [], improves: 0 },
-    { start: 'detailed', avail: S, open: 'release', dx: 132, writes: ['light'], improves: 0 },
-    { start: 'standard', avail: S, open: 'none', dx: 10, writes: [], improves: 1 },
-    { start: 'light', avail: S, open: 'none', dx: -15, writes: [], improves: 1 },
-    { start: 'light', avail: NOT_SWITCHABLE[3], open: 'hold', dx: -88, writes: [], improves: null },
+    { start: 'plan', avail: S, open: 'hold', dx: 0, writes: [], improves: 0 },
+    { start: 'plan', avail: S, open: 'hold', dx: 88, writes: ['argument'], improves: 0 },
+    { start: 'plan', avail: S, open: 'hold', dx: -88, writes: ['standard'], improves: 0 },
+    { start: 'standard', avail: S, open: 'hold', dx: 176, writes: ['argument'], improves: 0 },
+    { start: 'argument', avail: S, open: 'hold', dx: -176, writes: ['standard'], improves: 0 },
+    { start: 'argument', avail: S, open: 'hold', dx: 88, writes: [], improves: 0 },
+    { start: 'standard', avail: S, open: 'hold', dx: -200, writes: [], improves: 0 },
+    { start: 'standard', avail: S, open: 'slide', dx: 20, writes: [], improves: 0 },
+    { start: 'standard', avail: S, open: 'slide', dx: 100, writes: ['plan'], improves: 0 },
+    { start: 'argument', avail: S, open: 'slide', dx: -100, writes: ['plan'], improves: 0 },
+    { start: 'plan', avail: S, open: 'slide', dx: -300, writes: ['standard'], improves: 0 },
+    { start: 'plan', avail: S, open: 'release', dx: -100, writes: ['standard'], improves: 0 },
+    { start: 'plan', avail: S, open: 'release', dx: 20, writes: [], improves: 0 },
+    { start: 'argument', avail: S, open: 'release', dx: 44, writes: [], improves: 0 },
+    { start: 'standard', avail: S, open: 'release', dx: 132, writes: ['argument'], improves: 0 },
+    { start: 'plan', avail: S, open: 'none', dx: 10, writes: [], improves: 1 },
+    { start: 'argument', avail: S, open: 'none', dx: -15, writes: [], improves: 1 },
+    { start: 'argument', avail: NOT_SWITCHABLE[3], open: 'hold', dx: -88, writes: [], improves: null },
     { start: 'standard', avail: NOT_SWITCHABLE[0], open: 'slide', dx: -100, writes: [], improves: null },
     { start: 'standard', avail: NOT_SWITCHABLE[1], open: 'release', dx: 100, writes: [], improves: null },
     { start: 'standard', avail: NOT_SWITCHABLE[2], open: 'hold', dx: 88, writes: [], improves: null },
@@ -1076,7 +1114,7 @@ slideTest('SL-55 [Decision] switchable x opened-by x release position x start mo
     const switchable = row.avail === undefined
     const name = (switchable ? 'switchable ' + row.start : row.avail.name) + ', ' + row.open + ' to ' + String(row.dx)
     await withFetch(async (net) => {
-      const form = switchable ? fakeForm({ value: { defaultMode: row.start } }) : row.avail.form === undefined ? undefined : fakeForm(row.avail.form)
+      const form = switchable ? fakeForm({ value: { newMode: row.start } }) : row.avail.form === undefined ? undefined : fakeForm(row.avail.form)
       const live = await mountStar(await boot({ form }))
       await down(live)
       if (row.open === 'hold') await advance(SLIDE.holdMs)
@@ -1101,10 +1139,10 @@ slideTest('SL-55 [Decision] switchable x opened-by x release position x start mo
 
 slideTest('SL-60 [State Esc] Esc closes the bar and writes nothing; the later release changes nothing and its click is swallowed', async () => {
   await withFetch(async (net) => {
-    const { live, form, env } = await starOn('standard')
+    const { live, form, env } = await starOn('plan')
     await holdOpen(live)
     await move(live, -88, 0)
-    assertOpen(live, 'detailed', 'detailed selected')
+    assertOpen(live, 'standard', 'standard selected')
     await escape(env)
     assertClosed(live, 'after Esc')
     assertWrites(form, [], 'after Esc')
@@ -1113,7 +1151,7 @@ slideTest('SL-60 [State Esc] Esc closes the bar and writes nothing; the later re
     await up(live, 88, 0)
     assertClosed(live, 'released after Esc')
     assertWrites(form, [], 'released after Esc')
-    assertShows(live, 'standard', 'released after Esc')
+    assertShows(live, 'plan', 'released after Esc')
     await click(live, MOUSE_CLICK)
     assert.equal(net.improves().length, 0, 'the click after an escaped bar does not improve')
     await plainClick(live)
@@ -1123,15 +1161,15 @@ slideTest('SL-60 [State Esc] Esc closes the bar and writes nothing; the later re
 
 slideTest('SL-61 [State Esc after a slide] Esc on a slide-opened bar: the release at the travelled point still writes nothing', async () => {
   await withFetch(async (net) => {
-    const { live, form, env } = await starOn('standard')
+    const { live, form, env } = await starOn('plan')
     await down(live)
     await move(live, -100, 0)
-    assertOpen(live, 'detailed', 'slid to detailed')
+    assertOpen(live, 'standard', 'slid to standard')
     await escape(env)
     assertClosed(live, 'after Esc')
     await up(live, -100, 0)
     assertWrites(form, [], 'released 100 px left after Esc')
-    assertShows(live, 'standard', 'released 100 px left after Esc')
+    assertShows(live, 'plan', 'released 100 px left after Esc')
     await click(live, MOUSE_CLICK)
     assert.equal(net.improves().length, 0, 'its click is swallowed')
   })
@@ -1139,21 +1177,21 @@ slideTest('SL-61 [State Esc after a slide] Esc on a slide-opened bar: the releas
 
 slideTest('SL-62 [State pointercancel] pointercancel closes the bar and writes nothing; a stray pointerup neither; the next gesture works', async () => {
   for (const opener of ['hold', 'slide']) {
-    const { live, form } = await starOn('standard')
+    const { live, form } = await starOn('plan')
     await down(live)
     if (opener === 'hold') await advance(SLIDE.holdMs)
     await move(live, 88, 0)
-    assertOpen(live, 'light', opener + ': light selected')
+    assertOpen(live, 'argument', opener + ': argument selected')
     await cancel(live, 88, 0)
     assertClosed(live, opener + ': after pointercancel')
     assertWrites(form, [], opener + ': after pointercancel')
     await up(live, 88, 0)
     assertWrites(form, [], opener + ': a stray pointerup after the cancel')
-    assertShows(live, 'standard', opener + ': after the cancel')
+    assertShows(live, 'plan', opener + ': after the cancel')
     await holdOpen(live)
     await move(live, -88, 0)
     await up(live, -88, 0)
-    assertWrites(form, ['detailed'], opener + ': the next gesture')
+    assertWrites(form, ['standard'], opener + ': the next gesture')
   }
 })
 
@@ -1164,10 +1202,10 @@ slideTest('SL-63 [State keydown listener] a window keydown listener exists while
     { name: 'pointercancel', close: (live) => cancel(live) },
   ]
   for (const closer of closers) {
-    const { live, env } = await starOn('standard')
+    const { live, env } = await starOn('plan')
     const baseline = env.count('keydown')
     await holdOpen(live)
-    assertOpen(live, 'standard', closer.name + ': open')
+    assertOpen(live, 'plan', closer.name + ': open')
     assert.ok(env.count('keydown') > baseline, closer.name + ': a keydown listener is registered while open')
     await closer.close(live, env)
     assertClosed(live, closer.name + ': closed')
@@ -1179,24 +1217,24 @@ slideTest('SL-63 [State keydown listener] a window keydown listener exists while
 
 slideTest('SL-65 [State capture] setPointerCapture(pointerId) on the pressed element when the bar opens (hold or slide), never at press', async () => {
   const id = 7
-  const held = await starOn('standard')
+  const held = await starOn('plan')
   await down(held.live, { pointerId: id })
   assert.deepEqual(held.live.captures, [], 'hold: nothing captured at press')
   await advance(SLIDE.holdMs - 1)
   assert.deepEqual(held.live.captures, [], 'hold: nothing captured at 299 ms')
   await advance(1)
-  assertOpen(held.live, 'standard', 'hold: open')
+  assertOpen(held.live, 'plan', 'hold: open')
   assert.deepEqual(held.live.captures, [id], 'hold: captured on open')
 
-  const slid = await starOn('standard')
+  const slid = await starOn('plan')
   await down(slid.live, { pointerId: id })
   await move(slid.live, 15, 0, { pointerId: id })
   assert.deepEqual(slid.live.captures, [], 'slide: nothing captured below the threshold')
   await move(slid.live, 16, 0, { pointerId: id })
-  assertOpen(slid.live, 'standard', 'slide: open')
+  assertOpen(slid.live, 'plan', 'slide: open')
   assert.deepEqual(slid.live.captures, [id], 'slide: captured on open')
 
-  const clicked = await starOn('standard')
+  const clicked = await starOn('plan')
   await down(clicked.live, { pointerId: id })
   assert.deepEqual(clicked.live.captures, [], 'plain click: nothing captured at press')
   await up(clicked.live, 0, 0, { pointerId: id })
@@ -1204,7 +1242,7 @@ slideTest('SL-65 [State capture] setPointerCapture(pointerId) on the pressed ele
 })
 
 slideTest('SL-66 [State context menu] onContextMenu prevents the default while a press is down (before and after the bar opens), not otherwise', async () => {
-  const { live } = await starOn('standard')
+  const { live } = await starOn('plan')
   const contextMenu = () => {
     let prevented = 0
     const event = { type: 'contextmenu', button: 2, clientX: PRESS.x, clientY: PRESS.y, currentTarget: live.el, target: live.el, preventDefault: () => { prevented += 1 }, stopPropagation() {} }
@@ -1216,7 +1254,7 @@ slideTest('SL-66 [State context menu] onContextMenu prevents the default while a
   await down(live)
   assert.equal(contextMenu(), true, 'pressed: prevented')
   await advance(SLIDE.holdMs)
-  assertOpen(live, 'standard', 'open')
+  assertOpen(live, 'plan', 'open')
   assert.equal(contextMenu(), true, 'bar open: prevented')
   await up(live)
   assert.equal(contextMenu(), false, 'released: not prevented')
@@ -1226,56 +1264,56 @@ slideTest('SL-66 [State context menu] onContextMenu prevents the default while a
 
 slideTest('SL-70 [State consecutive] each gesture starts from the mode the previous one saved (selection and placement)', async () => {
   await withFetch(async (net) => {
-    const { live, form, env } = await starOn('standard')
+    const { live, form, env } = await starOn('plan')
     await holdOpen(live)
     await move(live, -88, 0)
     await up(live, -88, 0)
-    assertShows(live, 'detailed', 'first gesture')
+    assertShows(live, 'standard', 'first gesture')
     await holdOpen(live)
-    assertOpen(live, 'detailed', 'second gesture starts on detailed')
+    assertOpen(live, 'standard', 'second gesture starts on standard')
     assertPlacement(live, { left: 452, bottom: 800 - STAR_TOP + 8, originX: 48 }, 'second gesture placed for start index 0')
     await move(live, 176, 0)
     await up(live, 176, 0)
-    assertShows(live, 'light', 'second gesture')
+    assertShows(live, 'argument', 'second gesture')
     await holdOpen(live)
-    assertOpen(live, 'light', 'third gesture starts on light')
+    assertOpen(live, 'argument', 'third gesture starts on argument')
     await escape(env)
     await up(live)
-    assertWrites(form, ['detailed', 'light'], 'two writes, the escaped gesture none')
+    assertWrites(form, ['standard', 'argument'], 'two writes, the escaped gesture none')
     await plainClick(live)
     assert.equal(net.improves().length, 1, 'then a plain click improves')
   })
 })
 
 slideTest('SL-71 [State pending write] a press while a write is pending starts from the pending mode', async () => {
-  const { live, form } = await starOn('detailed', { write: 'hold' })
+  const { live, form } = await starOn('standard', { write: 'hold' })
   await holdOpen(live)
   await move(live, 88, 0)
   await up(live, 88, 0)
-  assertShows(live, 'standard', 'first write pending')
+  assertShows(live, 'plan', 'first write pending')
   await holdOpen(live)
-  assertOpen(live, 'standard', 'second press starts on the pending standard')
+  assertOpen(live, 'plan', 'second press starts on the pending plan')
   assertPlacement(live, { left: 364, bottom: 800 - STAR_TOP + 8, originX: 136 }, 'placed for start index 1')
   await move(live, 88, 0)
-  assertOpen(live, 'light', 'one segment right of the pending mode')
+  assertOpen(live, 'argument', 'one segment right of the pending mode')
   await up(live, 88, 0)
-  assertWrites(form, ['standard', 'light'], 'two writes')
-  assertShows(live, 'light', 'second write pending')
-  await act(() => { form.setValue(MODE_FIELD, 'light'); for (const w of form.held) w.resolve(true) })
+  assertWrites(form, ['plan', 'argument'], 'two writes')
+  assertShows(live, 'argument', 'second write pending')
+  await act(() => { form.setValue(MODE_FIELD, 'argument'); for (const w of form.held) w.resolve(true) })
   await settle()
-  assertShows(live, 'light', 'both writes landed')
+  assertShows(live, 'argument', 'both writes landed')
 })
 
 slideTest('SL-72 [State write fails] a write resolving false or rejecting reverts the star; the next bar starts from the snapshot mode', async () => {
   for (const write of ['false', 'reject']) {
-    const { live, form } = await starOn('standard', { write })
+    const { live, form } = await starOn('plan', { write })
     await holdOpen(live)
     await move(live, -88, 0)
     await up(live, -88, 0)
-    assertWrites(form, ['detailed'], write)
-    assertShows(live, 'standard', write + ': back to the snapshot')
+    assertWrites(form, ['standard'], write)
+    assertShows(live, 'plan', write + ': back to the snapshot')
     await holdOpen(live)
-    assertOpen(live, 'standard', write + ': the next bar starts on standard')
+    assertOpen(live, 'plan', write + ': the next bar starts on plan')
     await up(live)
   }
 })
@@ -1284,7 +1322,7 @@ slideTest('SL-72 [State write fails] a write resolving false or rejecting revert
 
 slideTest('SL-80 [EP copy] the star title second line mentions holding: zh 按住, en hold', async () => {
   for (const lang of ['zh', 'en']) {
-    const { live } = await starOn('standard', {}, { lang })
+    const { live } = await starOn('plan', {}, { lang })
     const title = live.star().props.title
     assert.equal(typeof title, 'string', lang + ': the star has a title')
     const lines = title.split('\n')
@@ -1306,9 +1344,27 @@ slideTest('SL-81 [State onboarding] the first-use window still opens with the st
   }
 })
 
+slideTest('SL-81b [State onboarding] only current mode glyphs are rendered', async () => {
+  const env = await boot({ form: fakeForm({ value: { newMode: 'argument' } }) })
+  const overlays = await mountOverlays(env)
+  const live = await mountStar(env)
+  try {
+    await settle()
+    const [dialog] = overlays.dialogs()
+    assert.ok(dialog, 'the first-use window opens')
+    const icons = byClass(dialog, 'dsep-onboard-icon')
+    assert.deepEqual(icons.map((icon) => icon.props['data-mode']), ['standard', 'plan', 'argument'])
+    assert.ok(icons.every((icon) => !Object.hasOwn(icon.props, 'data-prompt-set')))
+    assert.equal(glyphPaths(icons[2]).length, 3, 'Argument G is also used in onboarding')
+  } finally {
+    await act(() => live.renderer.unmount())
+    await overlays.unmount()
+  }
+})
+
 slideTest('SL-82 [State capsule] after a refine the Revert | Retry capsule has no data-mode and never shows the bar', async () => {
   await withFetch(async (net) => {
-    const { live, form } = await starOn('standard')
+    const { live, form } = await starOn('plan')
     await plainClick(live)
     assert.equal(net.improves().length, 1, 'the click improves')
     await live.rerender()
@@ -1353,18 +1409,18 @@ async function windowUp(live, env, dx, dy = 0) {
 }
 
 regressionTest('SL-90 [bug] released away from the bar, with only the window seeing it: closes and saves the mode under the release', async () => {
-  const { live, env, form } = await starOn('standard')
+  const { live, env, form } = await starOn('plan')
   await holdOpen(live)
   await move(live, SLIDE.segmentPx)
   assert.ok(slideBar(live) !== undefined, 'open')
   // Released far above the bar: the capsule no longer holds the pointer, so only the window hears it.
   await windowUp(live, env, SLIDE.segmentPx, -400)
   assert.equal(slideBar(live), undefined, 'the bar closes (it used to stay open, stuck)')
-  assertWrites(form, ['light'], 'the mode under the release is saved')
+  assertWrites(form, ['argument'], 'the mode under the release is saved')
 })
 
 regressionTest('SL-91 [bug] the user types mid-slide: the release still closes the bar and saves the mode', async () => {
-  const { live, env, form } = await starOn('standard')
+  const { live, env, form } = await starOn('plan')
   await holdOpen(live)
   await move(live, -SLIDE.segmentPx)
   live.draft = live.draft + ' and more'
@@ -1378,11 +1434,11 @@ regressionTest('SL-91 [bug] the user types mid-slide: the release still closes t
   await holdOpen(live)
   await move(live, -SLIDE.segmentPx)
   await up(live, -SLIDE.segmentPx)
-  assertWrites(form, ['detailed'], 'the next slide works')
+  assertWrites(form, ['standard'], 'the next slide works')
 })
 
 regressionTest('SL-92 [bug] the window loses focus mid-slide: the bar closes, the mode stays, the star works again', async () => {
-  const { live, env, form } = await starOn('standard')
+  const { live, env, form } = await starOn('plan')
   await holdOpen(live)
   await move(live, SLIDE.segmentPx)
   await act(() => { env.dispatch('blur', { type: 'blur' }) })
@@ -1391,20 +1447,20 @@ regressionTest('SL-92 [bug] the window loses focus mid-slide: the bar closes, th
   await holdOpen(live)
   await move(live, SLIDE.segmentPx)
   await up(live, SLIDE.segmentPx)
-  assertWrites(form, ['light'], 'the next slide works')
+  assertWrites(form, ['argument'], 'the next slide works')
 })
 
 regressionTest('SL-93 one release, one write: the capsule and the window both seeing it save once', async () => {
-  const { live, form } = await starOn('standard')
+  const { live, form } = await starOn('plan')
   await holdOpen(live)
   await move(live, SLIDE.segmentPx)
   // up() delivers to the capsule's handler and then the window's, as a browser bubbles it.
   await up(live, SLIDE.segmentPx)
-  assertWrites(form, ['light'], 'saved once')
+  assertWrites(form, ['argument'], 'saved once')
 })
 
 regressionTest('SL-94 window release listeners exist only while the bar is open', async () => {
-  const { live, env } = await starOn('standard')
+  const { live, env } = await starOn('plan')
   const base = { up: env.count('pointerup'), cancel: env.count('pointercancel'), blur: env.count('blur') }
   await holdOpen(live)
   assert.ok(env.count('pointerup') > base.up && env.count('pointercancel') > base.cancel && env.count('blur') > base.blur, 'registered while open')
@@ -1412,29 +1468,35 @@ regressionTest('SL-94 window release listeners exist only while the bar is open'
   assert.deepEqual({ up: env.count('pointerup'), cancel: env.count('pointercancel'), blur: env.count('blur') }, base, 'removed once closed')
 })
 
-// ================================================================ S11 saved legacy both-Shift shortcut
+// ================================================================ S11 configured both-Shift shortcut
 
-const legacyShortcut = () => fakeForm({ value: { refineShortcut: 'ShiftLeft+ShiftRight' } })
+const shiftShortcut = () => fakeForm({ value: { refineShortcut: 'ShiftLeft+ShiftRight' } })
 
 slideTest('SH-01 [EP path] the chord starts one refine with the same request as a star click', async () => {
   const clicked = await withFetch(async (net) => {
-    const live = await mountStar(await boot({ form: legacyShortcut() }))
+    const live = await mountStar(await boot({ form: shiftShortcut() }))
     await click(live, MOUSE_CLICK)
     assert.equal(net.improves().length, 1, 'click: one request')
-    return { body: net.improves()[0].body, draft: live.draft }
+    return { body: JSON.parse(net.improves()[0].body), draft: live.draft }
   })
   const chorded = await withFetch(async (net) => {
-    const live = await mountStar(await boot({ form: legacyShortcut() }))
+    const live = await mountStar(await boot({ form: shiftShortcut() }))
     await chord(live.env, composerEditor())
     assert.equal(net.improves().length, 1, 'chord: one request')
-    return { body: net.improves()[0].body, draft: live.draft }
+    return { body: JSON.parse(net.improves()[0].body), draft: live.draft }
   })
-  assert.deepEqual(chorded, clicked, 'the chord sends the click request and writes the same draft')
+  const { clientId: clickClient, ...clickBody } = clicked.body
+  const { clientId: chordClient, ...chordBody } = chorded.body
+  assert.match(clickClient, /^[a-f0-9]{32}$/)
+  assert.match(chordClient, /^[a-f0-9]{32}$/)
+  assert.notEqual(clickClient, chordClient, 'the fixture loads a fresh client for each path')
+  assert.deepEqual(chordBody, clickBody, 'the chord and click send the same draft data')
+  assert.equal(chorded.draft, clicked.draft, 'both paths write the same result')
 })
 
 slideTest('SH-02 [State] one Shift or a released pair does nothing; reverse order and a second chord fire', async () => {
   await withFetch(async (net) => {
-    const live = await mountStar(await boot({ form: legacyShortcut() }))
+    const live = await mountStar(await boot({ form: shiftShortcut() }))
     const editor = composerEditor()
     await pressKey(live.env, 'keydown', 'ShiftLeft', editor)
     await pressKey(live.env, 'keyup', 'ShiftLeft', editor)
@@ -1457,7 +1519,7 @@ slideTest('SH-02 [State] one Shift or a released pair does nothing; reverse orde
 
 slideTest('SH-03 [Scope] the chord outside the composer does nothing', async () => {
   await withFetch(async (net) => {
-    const live = await mountStar(await boot({ form: legacyShortcut() }))
+    const live = await mountStar(await boot({ form: shiftShortcut() }))
     await chord(live.env, { closest: () => null })
     await chord(live.env, null)
     assert.equal(net.improves().length, 0, 'neither an outside target nor no target refines')
@@ -1478,7 +1540,7 @@ slideTest('SH-04 [EP draft] the chord does what a click does: prompts when empty
   ]
   for (const row of rows) {
     await withFetch(async (net) => {
-      const live = await mountStar(await boot({ form: legacyShortcut() }), { draft: row.draft, session: row.session })
+      const live = await mountStar(await boot({ form: shiftShortcut() }), { draft: row.draft, session: row.session })
       assert.equal(live.star().props.disabled, row.disabled, row.name + ': the star disabled state matches')
       await chord(live.env, composerEditor())
       assert.equal(net.improves().length, row.improves, row.name + ': refine requests')
@@ -1490,7 +1552,7 @@ slideTest('SH-04 [EP draft] the chord does what a click does: prompts when empty
 
 slideTest('SH-05 [Decision] a key between the two Shifts suppresses the chord; a key before them does not', async () => {
   await withFetch(async (net) => {
-    const live = await mountStar(await boot({ form: legacyShortcut() }))
+    const live = await mountStar(await boot({ form: shiftShortcut() }))
     const editor = composerEditor()
     await pressKey(live.env, 'keydown', 'ShiftLeft', editor)
     await pressKey(live.env, 'keydown', 'KeyA', editor)
@@ -1509,7 +1571,7 @@ slideTest('SH-05 [Decision] a key between the two Shifts suppresses the chord; a
 slideTest('SH-06 [Decision] Ctrl, Alt or Meta held with both Shifts never refines', async () => {
   for (const modifier of ['ctrlKey', 'altKey', 'metaKey']) {
     await withFetch(async (net) => {
-      const live = await mountStar(await boot({ form: legacyShortcut() }))
+      const live = await mountStar(await boot({ form: shiftShortcut() }))
       await chord(live.env, composerEditor(), { over: { [modifier]: true } })
       assert.equal(net.improves().length, 0, modifier + ' held')
     })
@@ -1518,7 +1580,7 @@ slideTest('SH-06 [Decision] Ctrl, Alt or Meta held with both Shifts never refine
 
 slideTest('SH-07 [State] an IME composition suppresses the chord; focus loss and blur clear a held Shift', async () => {
   await withFetch(async (net) => {
-    const live = await mountStar(await boot({ form: legacyShortcut() }))
+    const live = await mountStar(await boot({ form: shiftShortcut() }))
     const editor = composerEditor()
     await chord(live.env, editor, { over: { isComposing: true } })
     assert.equal(net.improves().length, 0, 'composing')
@@ -1539,7 +1601,7 @@ slideTest('SH-07 [State] an IME composition suppresses the chord; focus loss and
 
 slideTest('SH-08 [State busy] a chord while a refine runs cancels it and starts nothing new', async () => {
   await withFetch(async (net) => {
-    const live = await mountStar(await boot({ form: legacyShortcut() }))
+    const live = await mountStar(await boot({ form: shiftShortcut() }))
     const editor = composerEditor()
     await chord(live.env, editor)
     assert.equal(net.improves().length, 1, 'the first chord starts a refine')
@@ -1553,7 +1615,7 @@ slideTest('SH-08 [State busy] a chord while a refine runs cancels it and starts 
 
 slideTest('SH-09 [State capsule] the star chord is inactive on the result capsule; unmount removes the listener', async () => {
   await withFetch(async (net) => {
-    const live = await mountStar(await boot({ form: legacyShortcut() }))
+    const live = await mountStar(await boot({ form: shiftShortcut() }))
     assert.equal(live.env.count('keydown'), 1, 'one shortcut keydown listener while the star shows')
     await chord(live.env, composerEditor())
     assert.equal(net.improves().length, 1, 'the chord refines once')

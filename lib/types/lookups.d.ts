@@ -1,7 +1,5 @@
 /**
- * Lookups the refinement model may run while it works: the conversation's earlier messages
- * (session-lookup.ts) and, for Completion candidate answers, the web through DSH's configured search
- * service (`ctx.web`, the same seam the agent's own `web_search` tool uses).
+ * Lookups the refinement model may run over the conversation's earlier messages (session-lookup.ts).
  *
  * A round is one model response that calls tools; every call in it runs and its output
  * goes back to the model as a tool result in the refinement's conversation (refine-chat.ts).
@@ -23,10 +21,7 @@ export interface LookupResult {
     readonly callId: string;
     readonly output: string;
 }
-/**
- * Lookup rounds one budget may still use. The rewrite steps of a refinement share one
- * budget; every Completion request gets its own.
- */
+/** Lookup rounds one budget may still use. */
 export declare class RoundBudget {
     private readonly max;
     private used;
@@ -71,30 +66,3 @@ export declare class Lookups {
 }
 /** Parse a tool-call argument object; anything else reads as no arguments. */
 export declare function argsOf(raw: string): Record<string, unknown>;
-/** One source of a search result (`@deepseek-ai/dsh-web` `WebSearchSource`). */
-interface WebSource {
-    readonly url?: unknown;
-    readonly title?: unknown;
-    readonly snippet?: unknown;
-    readonly publishedAt?: unknown;
-}
-/** The slice of `ctx.web` (`@deepseek-ai/dsh-web`) this plugin uses. */
-export interface WebFace {
-    search(request: {
-        readonly query: string;
-        readonly maxResults?: number;
-    }, signal?: AbortSignal): Promise<{
-        readonly content?: unknown;
-        readonly sources?: readonly WebSource[];
-    }>;
-}
-/** Tool name, as the model sees it. */
-export declare const WEB_TOOL = "web_search";
-/** Web search through DSH's configured search provider. */
-export declare class WebLookup implements LookupSource {
-    private readonly web;
-    readonly tools: readonly ToolSchema[];
-    constructor(web: WebFace);
-    run(call: ToolCall, signal: AbortSignal): Promise<string>;
-}
-export {};

@@ -1,31 +1,8 @@
 /**
- * Follow-up questions about missing information.
- *
- * The first rewrite call may end with a `<missing_info>` block listing what the draft
- * lacks (see `prompts/questions.md`). The orchestrator asks those questions in the plugin's
- * own follow-up panel, then rewrites once more with the answers. Kept pure: parsing and
- * formatting only, no host access.
+ * Pair and format answers from the DSH native follow-up card for refinement and retry.
  *
  * @module dsh-easy-prompt/questions
  */
-/** A rewrite with any missing-information block taken out. */
-export interface ParsedRewrite {
-    /** The rewrite without the block. */
-    readonly text: string;
-    /** Questions the model asked, trimmed, empty ones dropped, capped at `max`. */
-    readonly questions: readonly string[];
-}
-/**
- * Split a model reply into the rewrite and its follow-up questions.
- *
- * Every block is removed from the text, so a block the model emits where none was
- * asked for never reaches the composer.
- *
- * @param raw - the model reply.
- * @param max - most questions to keep.
- * @returns the rewrite text and the questions.
- */
-export declare function parseRewrite(raw: string, max: number): ParsedRewrite;
 /** Id of the question at one position. */
 export declare function questionId(index: number): string;
 /** One answered question. */
@@ -34,8 +11,7 @@ export interface AnsweredQuestion {
     readonly answer: string;
 }
 /**
- * An answer batch, in the shape of DSH's ask-user seam (`@deepseek-ai/dsh-user-questions`),
- * which the follow-up panel's answers keep: `selected` holds the picked candidate-answer texts.
+ * An answer batch in the shape of DSH's native ask-user seam (`@deepseek-ai/dsh-user-questions`).
  */
 export interface SeamAnswer {
     readonly answers?: readonly {
@@ -47,8 +23,8 @@ export interface SeamAnswer {
 /**
  * Pair the asked questions with the user's answers, dropping skipped ones.
  *
- * An answer may combine candidate answers the user picked with their own words (Completion): every part is
- * kept, picked candidate answers first. One part is used as it is; several are listed one per line.
+ * An answer may combine selected options with the user's own words. One part is used as it is;
+ * several are listed one per line, with selected options first.
  *
  * @param questions - questions in ask order.
  * @param answer - the answer UI's reply.

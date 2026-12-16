@@ -416,18 +416,18 @@ test('AT-26 [EP reader rejects] a failing attachment read degrades to no attachm
 
 test('AT-27 [EP call kinds] the first rewrite, the answers rewrite and the repair call all carry the same attachment blocks, sent once in the first user turn', async () => {
   const draft = '把 src/a.ts 里的登录接口加上限流'
-  const withGaps = '给 src/a.ts 中的登录接口加上限流。\n- 阈值：(TBD)\n<missing_info>\n<question>限流阈值是多少？</question>\n</missing_info>'
   const llm = stubLlm([
-    { text: withGaps },
+    { tools: [{ name: 'ask_user_question', args: { questions: [{ question: '限流策略是什么？' }] } }] },
     { text: '给登录接口加上按用户的限流。' }, // drops src/a.ts -> repair
     { text: '给 src/a.ts 中的登录接口加上按用户的限流。' },
   ])
   const reader = stubReader()
-  const askUser = () => async () => ({ answers: [{ id: 'q1', selected: [], custom: '按用户限流' }] })
-  const out = await improveDraft(deps(llm, { readAttachments: reader.read, askUser }), CFG, input({ draft, attachments: WIRE, maxQuestions: 5 }))
+  const askNative = async ([{ id }]) => ({ answers: [{ id, selected: [], custom: '按用户限流' }] })
+  const out = await improveDraft(deps(llm, { readAttachments: reader.read, askNative }), CFG, input({ draft, attachments: WIRE, maxQuestions: 5 }))
   assert.equal(out.ok, true, JSON.stringify(out))
-  assert.equal(llm.calls.length, 3, 'first rewrite + answers rewrite + repair')
-  assert.match(userTurns(llm.calls[1]).at(-1).content[0].text, /<user_answers>/, 'the second call folds the answers')
+  assert.equal(llm.calls.length, 3, 'question tool call + answers rewrite + repair')
+  const answerResult = llm.calls[1].messages.find((message) => message.role === 'tool')
+  assert.match(answerResult.content[0].text, /按用户限流/, 'the second call folds the answer')
   for (const [i, call] of llm.calls.entries()) {
     assert.match(content(call)[1].text, /Attachments sent with this draft/, 'call ' + String(i))
     assert.deepEqual(content(call).slice(2), BLOCKS, 'call ' + String(i))

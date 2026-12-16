@@ -6,9 +6,10 @@ import { post, stubLlm } from './support/rounds-harness.mjs'
 
 const DRAFT = 'Clarify the instructions for the login page.'
 const REWRITE = 'Clarify the instructions shown on the login page.'
-const PAYLOAD = { text: DRAFT, sessionId: 's1', mode: 'light' }
+const PAYLOAD = { text: DRAFT, sessionId: 's1', mode: 'standard' }
+const OWNER = { principal: { kind: 'owner' }, interactions: 'answer' }
 
-function mount({ models, pending, lastUsed, raw = {}, script = [REWRITE], legacy = false }) {
+function mount({ models, pending, lastUsed, raw = {}, script = [REWRITE], unprepared = false, answer }) {
   const agent = { provider: 'p', model: 'default-model' }
   const llm = stubLlm(script)
   const requests = []
@@ -18,7 +19,7 @@ function mount({ models, pending, lastUsed, raw = {}, script = [REWRITE], legacy
     assert.ok(Object.hasOwn(models, model), 'unexpected model: ' + model)
     return models[model]
   }
-  if (legacy) {
+  if (unprepared) {
     llm.resolveModelInfo = async (provider, model) => inspect(provider, model)
   } else {
     llm.prepareCall = async ({ provider, model, ...controls }, signal, configure) => {
@@ -45,6 +46,7 @@ function mount({ models, pending, lastUsed, raw = {}, script = [REWRITE], legacy
   const session = { deriveMessages: () => [] }
   const services = {
     llm,
+    ...(answer === undefined ? {} : { agents: { get: () => agent }, userQuestions: { ask: answer } }),
     agentDefaultModel: { currentSelection: () => agent },
     sessions: { get: (id) => id === PAYLOAD.sessionId ? session : undefined },
     sessionProjections: { stateOf: (target, key) => {
@@ -55,7 +57,7 @@ function mount({ models, pending, lastUsed, raw = {}, script = [REWRITE], legacy
   }
   let route
   apply({ get: (name) => services[name], on() {}, effect(fn) { return fn() }, webServer: { register(value) { route = value } } }, raw)
-  return { requests, calls: llm.calls, improve: (body = PAYLOAD) => post(route, 'improve', body), answer: (body) => post(route, 'answer', body) }
+  return { requests, calls: llm.calls, improve: (body = PAYLOAD) => post(route, 'improve', body, { peer: OWNER }) }
 }
 
 const modelInfo = (ids, defaultEffort) => ({ reasoning: { efforts: ids.map((id) => ({ id })), defaultEffort } })
@@ -84,7 +86,7 @@ for (const [name, info, preferred, sessionEffort, sent, report] of [
 }
 
 test('last-used selection supplies the effort when there is no pending selection', async () => {
-  const env = mount({ models: { 'last-model': modelInfo(['xhigh']) }, lastUsed: selection('last-model', 'xhigh'), legacy: true })
+  const env = mount({ models: { 'last-model': modelInfo(['xhigh']) }, lastUsed: selection('last-model', 'xhigh'), unprepared: true })
   const { json } = await env.improve()
   assert.deepEqual(json.meta.reasoning, { requested: 'follow', effective: 'xhigh' })
   assert.deepEqual(env.calls.map(({ model, reasoningEffort }) => [model, reasoningEffort]), [['last-model', 'xhigh']])
@@ -98,20 +100,24 @@ test('the host default route does not borrow an effort from an incomplete sessio
   assert.equal(env.calls[0].model, 'default-model')
 })
 
-test('new saves take effect on the next refinement and keep the open follow-up on its original choice', async () => {
+test('new saves take effect on the next refinement and keep the open native card on its original choice', { timeout: 2000 }, async () => {
   let effort = 'max'
-  const first = REWRITE + '\n<missing_info><question>Who is the intended reader?</question></missing_info>'
+  const opened = Promise.withResolvers()
+  const answered = Promise.withResolvers()
+  const first = { tools: [{ id: 'reader', name: 'ask_user_question', args: { questions: [{ question: 'Who is the intended reader?' }] } }] }
   const env = mount({
     models: { 'chat-model': modelInfo(['max', 'xhigh']) },
     pending: selection('chat-model', 'xhigh'),
     raw: { conversationReasoningEffort: { get: () => effort } },
     script: [first, REWRITE, REWRITE],
+    answer: ({ questions }) => { opened.resolve(questions[0].id); return answered.promise },
   })
-  const { json: opening } = await env.improve({ ...PAYLOAD, mode: 'standard', interactive: true })
-  assert.ok(opening.ask, JSON.stringify(opening))
+  const pending = env.improve({ ...PAYLOAD, nativeQuestions: true })
+  const id = await opened.promise
   effort = 'xhigh'
-  const { runId, questions: [{ id }] } = opening.ask
-  const { json: final } = await env.answer({ runId, answers: [{ id, selected: [], custom: 'New users' }] })
+  answered.resolve({ answers: [{ id, selected: [], custom: 'New users' }] })
+  const { json: final } = await pending
+  assert.deepEqual(final.meta.questions, { asked: 1, answered: 1 })
   assert.deepEqual(final.meta.reasoning, { requested: 'max', effective: 'max' })
   const { json: next } = await env.improve()
   assert.deepEqual(next.meta.reasoning, { requested: 'xhigh', effective: 'xhigh' })

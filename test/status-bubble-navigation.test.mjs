@@ -16,6 +16,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import React from 'react'
 import TestRenderer from 'react-test-renderer'
+import { mountRoute, post } from './support/rounds-harness.mjs'
 
 const require = createRequire(import.meta.url)
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -67,7 +68,7 @@ function observable(initial) {
 }
 
 /** Boot a fresh copy of the built bundle (fresh module-level store) and return its slot components. */
-async function bootClient({ navigation = false, settings, followUp = false } = {}) {
+async function bootClient({ navigation = false, settings, native = false, uiSession } = {}) {
   let captured = null
   const clock = manualClock()
   const keyDown = new Set()
@@ -93,14 +94,17 @@ async function bootClient({ navigation = false, settings, followUp = false } = {
   const registered = []
   const current = observable({ key: undefined })
   const panelInfo = observable({ activePanelId: null })
-  const services = navigation ? { uiSession: { adapter: { current } }, layout: { panelInfo } } : {}
-  const pending = new Map()
-  if (followUp) {
+  const locales = {}
+  const services = uiSession === undefined ? {} : { uiSession: { ...uiSession } }
+  if (navigation) {
     services.uiSession ??= {}
-    services.uiSession.registerPendingInteraction = () => (interaction) => {
-      pending.set(interaction.sessionId, interaction)
-      return () => pending.delete(interaction.sessionId)
-    }
+    services.uiSession.adapter = { current }
+    services.layout = { panelInfo }
+  }
+  const nativePending = observable(new Map())
+  if (native) {
+    services.uiSession ??= {}
+    services.uiSession.pendingInteractions = nativePending
   }
   const config = settings === undefined ? undefined : observable({ status: 'ready', writable: true, value: settings })
   if (config !== undefined) {
@@ -116,7 +120,7 @@ async function bootClient({ navigation = false, settings, followUp = false } = {
       inject(_seat, fn) { const it = fn(); if (it !== undefined && typeof it.next === 'function') it.next(); return () => {} },
       register(options, component) { registered.push({ options, component }); return () => {} },
     },
-    locale: { register() { return () => {} }, bind() { return (key) => key } },
+    locale: { register(ns, dict) { locales[ns] = dict; return () => {} }, bind() { return (key) => key } },
     effect(fn) { const cleanup = fn(); if (typeof cleanup === 'function') disposers.push(cleanup) },
     get(name) { return services[name] },
     inject(names, apply) { if (names.every((name) => name in services)) apply(ctx) },
@@ -126,17 +130,19 @@ async function bootClient({ navigation = false, settings, followUp = false } = {
   const bar = registered.find((r) => r.options.id === 'dsh-easy-prompt-bar').component
   const sidebar = registered.find((r) => r.options.name === 'sidebar.session.row.trailing').component
   const questionPanel = registered.find((r) => r.options.id === 'dsh-easy-prompt-follow-up')?.component
-  return { button, bar, sidebar, clock, current, panelInfo, config, questionPanel, pending, press,
+  return { button, bar, sidebar, clock, current, panelInfo, config, questionPanel, nativePending, press, locales,
     dispose: () => disposers.splice(0).reverse().forEach((dispose) => dispose()) }
 }
 
 /** Install a fetch stub answering from `replies` in order ('hold' parks the reply in `held`). */
 function stubFetch(replies) {
+  const paths = []
   const sent = []
   const held = []
   const signals = []
   const original = globalThis.fetch
-  globalThis.fetch = async (_url, init) => {
+  globalThis.fetch = async (url, init) => {
+    paths.push(url)
     sent.push(JSON.parse(init.body))
     signals.push(init.signal)
     const next = replies.shift()
@@ -144,7 +150,7 @@ function stubFetch(replies) {
     if (next === 'hold') return new Promise((resolve) => { held.push(resolve) })
     return next()
   }
-  return { sent, held, signals, restore: () => { globalThis.fetch = original } }
+  return { paths, sent, held, signals, restore: () => { globalThis.fetch = original } }
 }
 
 const meta = { mode: 'standard', model: 'p/m', ratio: 1.4, ratioLabel: '1.4x', elapsedMs: 2100, anchors: { total: 0, kept: 0, reinjected: 0 }, note: '', contextUsed: 'none' }
@@ -159,7 +165,10 @@ const advance = (env, ms) => act(() => { env.clock.advance(ms) })
  * The host as the plugin sees it: per-session drafts that outlive the components, one
  * composer button and one status bar overlay mounted for the active session.
  */
-function host(env, { running = false, publishDraft = true, clearOnSubmit = false } = {}) {
+function host(env, {
+  running = false, publishDraft = true, clearOnSubmit = false,
+  serializeAttachments = async (ids) => ids.map((id) => ({ id })),
+} = {}) {
   const drafts = new Map()
   const draftOf = (sid) => (drafts.has(sid) ? drafts.get(sid) : ORIGINAL)
   const shells = new Map()
@@ -200,7 +209,7 @@ function host(env, { running = false, publishDraft = true, clearOnSubmit = false
         phase: phases.get(sid) ?? 'plain', attachmentIds: attachments.get(sid), occurrences: shell.occurrences })
     },
     useSession: (sel) => sel({ running, blank: false }),
-    serializeAttachments: async (ids) => ids.map((id) => ({ id })),
+    serializeAttachments,
     inputActions: shellFor(sid).actions,
     t,
   })
@@ -298,6 +307,74 @@ async function refineInA(env, h) {
 }
 
 // ================================================================ unchanged behaviour
+
+for (const cancelFirst of [false, true]) test(cancelFirst
+  ? 'cancelling the desktop improvement leaves the Web improvement in the same Host session running'
+  : 'two client bundles improve the same Host session concurrently and fill only their own composer', async () => {
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const entered = []
+  const llm = { stream(options) {
+    const reply = [first, second][entered.length]
+    entered.push(options.signal)
+    assert.ok(reply, 'one model request per client')
+    return (async function* () {
+      yield { type: 'text-delta', index: 0, text: await reply.promise }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })()
+  } }
+  const { route } = mountRoute({ raw: { sessionLookupRounds: 0 }, services: { llm } })
+  const left = await bootClient()
+  const right = await bootClient()
+  const desktop = host(left)
+  const web = host(right)
+  const originalFetch = globalThis.fetch
+  const requests = []
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body)
+    requests.push(body)
+    const reply = await post(route, url.split('/').at(-1), body, { signal: init.signal })
+    return { json: async () => reply.json }
+  }
+  const desktopDraft = '整理发布计划'
+  const webDraft = '更新提交指南'
+  const desktopResult = '拟定发布计划并列出验收条件。'
+  const webResult = '更新提交指南，说明如何提交与复核。'
+  try {
+    desktop.edit(A, desktopDraft)
+    web.edit(A, webDraft)
+    await desktop.open(A)
+    await web.open(A)
+    await desktop.click()
+    await web.click()
+    assert.deepEqual(requests.map(({ sessionId, text }) => [sessionId, text]), [[A, desktopDraft], [A, webDraft]])
+    for (const { clientId } of requests) assert.match(clientId, /^[a-f0-9]{32}$/)
+    assert.notEqual(requests[0].clientId, requests[1].clientId)
+    assert.deepEqual(entered.map((signal) => signal.aborted), [false, false])
+    if (cancelFirst) {
+      await desktop.click()
+      assert.deepEqual(entered.map((signal) => signal.aborted), [true, false])
+    }
+    await act(() => second.resolve(webResult))
+    await flush()
+    assert.equal(web.draftOf(A), webResult)
+    assert.equal(desktop.draftOf(A), desktopDraft)
+    await act(() => first.resolve(desktopResult))
+    await flush()
+    assert.equal(desktop.draftOf(A), cancelFirst ? desktopDraft : desktopResult)
+    assert.equal(web.draftOf(A), webResult)
+    assert.deepEqual([desktop.writes.length, web.writes.length], [cancelFirst ? 0 : 1, 1])
+    assert.deepEqual([desktop.submissions, web.submissions], [[], []])
+  } finally {
+    first.resolve(desktopResult)
+    second.resolve(webResult)
+    await desktop.unmountAll()
+    await web.unmountAll()
+    globalThis.fetch = originalFetch
+    left.dispose()
+    right.dispose()
+  }
+})
 
 test('SN-01 [BVA 8 s / State done->leaving->gone] the success bubble is shown until 7999 ms, slides out at 8000 ms, then is gone', async () => {
   const env = await bootClient()
@@ -664,7 +741,13 @@ test('sidebar activity stays on the source row through navigation and ends befor
     const glyph = icon.children[0]
     const composerGlyph = h.button.root.findByProps({ className: 'dsep-icon' })
     assert.equal(glyph.props.viewBox, composerGlyph.props.viewBox)
-    assert.equal(glyph.children[0].props.d, composerGlyph.findByType('path').props.d, 'the sidebar uses the composer sparkle outline')
+    assert.equal(Object.hasOwn(glyph.props, 'data-prompt-set'), false)
+    assert.equal(Object.hasOwn(glyph.props, 'data-mode'), false, 'the sidebar glyph is independent of the mode')
+    assert.equal(composerGlyph.props['data-mode'], 'standard')
+    assert.equal(Object.hasOwn(composerGlyph.props, 'data-prompt-set'), false)
+    assert.equal(glyph.children.length, 1)
+    assert.match(glyph.children[0].props.d, /^M8 1\.2l1\.35 3\.9/u, 'the sidebar keeps its four-point sparkle')
+    assert.notEqual(glyph.children[0].props.d, composerGlyph.findAllByType('path')[0].props.d, 'Standard does not replace the sidebar status mark')
     assert.equal(glyph.children[0].props.fill, 'currentColor')
     assert.equal(glyph.props.className, 'dsep-sidebar-sparkle')
     assert.equal(icon.props.role, 'img')
@@ -827,47 +910,88 @@ async function saveSidebarPreference(env, showSidebarRefineStatus) {
   })
 }
 
-test('a saved sidebar preference hides and restores active status without cancelling the rewrite or follow-up', async () => {
-  const env = await bootClient({ settings: {}, followUp: true })
-  const net = stubFetch(['hold', okReply()])
+test('a saved sidebar preference hides and restores running and native waiting status without cancelling the rewrite', async () => {
+  const env = await bootClient({ settings: {}, native: true })
+  const net = stubFetch(['hold'])
   const h = host(env)
-  let row, panel
+  let rows
+  const question = { kind: 'question', questions: [{ id: 'dsh-easy-prompt-native-q1' }] }
   try {
-    await act(() => { row = TestRenderer.create(React.createElement(env.sidebar, { sessionId: A })) })
+    await act(() => {
+      rows = TestRenderer.create(React.createElement('aside', {},
+        React.createElement(env.sidebar, { sessionId: A }), React.createElement(env.sidebar, { sessionId: B })))
+    })
     await h.open(A)
     await h.click()
-    const activity = () => row.toJSON()?.props['data-activity'] ?? null
+    const indicators = () => rows.toJSON().children ?? []
+    const activity = () => indicators()[0]?.props['data-activity'] ?? null
     assert.equal(activity(), 'running', 'the missing setting means on')
+    const runningGlyph = indicators()[0].children[0]
+    assert.equal(indicators()[0].props['aria-label'], 'sidebarRefineRunning')
     await saveSidebarPreference(env, false)
     assert.equal(activity(), null)
     assert.ok(h.button.root.findByProps({ className: 'dsep-btn' }), 'the composer action stays mounted')
     assert.equal(net.signals[0].aborted, false)
     await saveSidebarPreference(env, true)
     assert.equal(activity(), 'running')
-    await act(() => net.held[0]({ json: async () => ({ ok: true, ask: { runId: 'run', questions: [{ id: 'q1', question: 'For which endpoint?' }] } }) }))
+
+    await act(() => env.nativePending.set(new Map([[A, { kind: 'question', questions: [{ id: 'unrelated-q1' }] }], [B, question]])))
+    assert.equal(activity(), 'running', 'another plugin’s card does not change this rewrite’s status')
+    assert.equal(indicators().length, 1, 'a native card in a different session does not mark that row')
+    await act(() => env.nativePending.set(new Map([[A, question]])))
     assert.equal(activity(), 'waiting')
-    const matched = env.pending.get(A)
-    assert.ok(matched, 'the host still holds a pending interaction')
-    await act(() => { panel = TestRenderer.create(React.createElement(env.questionPanel, { matched })) })
-    const question = () => panel.root.findByType('textarea')
-    await act(() => question().props.onChange({ target: { value: 'Login' } }))
+    assert.equal(indicators()[0].props['aria-label'], 'sidebarRefineWaiting')
+    const waitingGlyph = indicators()[0].children[0]
+    assert.equal(waitingGlyph.props.className, 'dsep-sidebar-waiting')
+    assert.deepEqual(waitingGlyph.children, runningGlyph.children, 'waiting uses the same sparkle without animation')
+    assert.equal(h.draftOf(A), ORIGINAL, 'the draft stays unchanged while DSH waits')
+    assert.deepEqual(h.writes, [])
+    assert.deepEqual(h.submissions, [])
     await saveSidebarPreference(env, false)
     assert.equal(activity(), null)
-    assert.equal(env.pending.get(A), matched)
-    assert.equal(question().props.value, 'Login')
+    assert.equal(env.nativePending.getSnapshot().get(A), question, 'DSH still owns its pending card')
+    assert.equal(net.signals[0].aborted, false)
     await saveSidebarPreference(env, true)
     assert.equal(activity(), 'waiting')
+    await act(() => env.nativePending.set(new Map()))
+    assert.equal(activity(), 'running', 'the original improve request still processes the native answers')
     await saveSidebarPreference(env, false)
-    await act(() => panel.root.findByProps({ className: 'dsep-ask-btn dsep-ask-submit' }).props.onClick())
-    assert.deepEqual(net.sent[1], { runId: 'run', answers: [{ id: 'q1', selected: [], custom: 'Login' }] })
+    await act(() => net.held[0](okReply()()))
     assert.equal(h.draftOf(A), REWRITTEN)
-    assert.equal(env.pending.has(A), false)
+    assert.deepEqual(net.paths, ['/dsh-easy-prompt/api/improve'], 'native settlement uses the original request only')
     assert.equal(activity(), null)
   } finally {
     net.restore()
     await h.unmountAll()
-    await act(() => { row?.unmount(); panel?.unmount() })
+    await act(() => { rows?.unmount() })
     env.dispose()
+  }
+})
+
+test('the success bubble includes token usage when present, including zero, and omits it when absent', async () => {
+  for (const [usage, expected] of [
+    [{ input: 1200, cached: 3400, output: 560 }, '1200(3400) - 560'],
+    [{ input: 0, cached: 0, output: 0 }, '0(0) - 0'],
+    [{ input: 1, cached: 0, output: 1 }, '1(0) - 1'],
+    [undefined, null],
+  ]) {
+    const env = await bootClient()
+    const net = stubFetch([() => ({ json: async () => ({ ok: true, text: REWRITTEN, meta: { ...meta, ...(usage === undefined ? {} : { usage }) } }) })])
+    const h = host(env)
+    try {
+      await h.open(A)
+      await h.click()
+      const [status] = h.active('done')
+      assert.ok(status, JSON.stringify(usage))
+      const text = status.findByProps({ className: 'dsep-bar-text' }).children.join('')
+      if (expected === null) {
+        assert.doesNotMatch(text, /tokens|\d+\(\d+\) - \d+/u)
+      } else {
+        assert.ok(text.includes(expected), JSON.stringify(usage) + ': ' + text)
+        assert.ok(text.includes('tokens') && text.indexOf('tokens') < text.indexOf(expected), 'the report label precedes the figures')
+      }
+      for (const lang of ['en', 'zh']) assert.ok(env.locales['dsh-easy-prompt'][lang].tokens.trim())
+    } finally { await h.unmountAll(); net.restore(); env.dispose() }
   }
 })
 
@@ -1046,6 +1170,67 @@ for (const start of ['dsep-btn', 'dsep-send']) {
       } finally { await h.unmountAll(); net.restore(); env.dispose() }
     })
   }
+}
+
+for (const outcome of ['resolves', 'rejects']) {
+  test(`a cancelled rewrite leaves the next rewrite alone when attachment serialization ${outcome} late`, async () => {
+    const env = await bootClient()
+    const net = stubFetch(['hold'])
+    const serializations = []
+    const h = host(env, {
+      serializeAttachments: (ids) => new Promise((resolve, reject) => {
+        serializations.push({ ids: [...ids], resolve, reject })
+      }),
+    })
+    const nextDraft = '为文件上传接口增加限流'
+    const nextRewrite = '为文件上传接口加入按用户限流，每分钟最多上传 10 次。'
+    const nextAttachments = [{ id: 'new-file' }, { id: 'new-image' }]
+    try {
+      h.attachments.set(A, ['old-image'])
+      await h.open(A)
+      await h.click()
+      assert.deepEqual(serializations.map(({ ids }) => ids), [['old-image']])
+      assert.deepEqual(net.sent, [], 'no request while the first attachment is being serialized')
+
+      await h.click() // cancel while the host is still serializing the first attachment
+      assert.equal(h.draftOf(A), ORIGINAL)
+      assert.deepEqual(h.writes, [])
+      assert.deepEqual(net.sent, [], 'cancelling before serialization finishes does not send a request')
+      assert.equal(h.active('error')[0]?.findByProps({ className: 'dsep-bar-text' }).children.join(''), 'err_ABORTED')
+
+      h.edit(A, nextDraft)
+      h.attachments.set(A, ['new-file', 'new-image'])
+      await h.rerenderButton(A)
+      await h.click()
+      assert.deepEqual(serializations.map(({ ids }) => ids), [['old-image'], ['new-file', 'new-image']])
+
+      await act(() => {
+        if (outcome === 'resolves') serializations[0].resolve([{ id: 'old-image' }])
+        else serializations[0].reject(new Error('the cancelled attachment could not be serialized'))
+      })
+      assert.equal(h.draftOf(A), nextDraft)
+      assert.deepEqual(h.writes, [])
+      assert.deepEqual(net.sent, [], 'the cancelled serialization does not send on behalf of either rewrite')
+      assert.equal(h.active('error').length, 0, 'the cancelled serialization does not show a new failure')
+      assert.equal(h.active('done').length, 0, 'neither rewrite has produced a result yet')
+      assert.equal(h.capsule('dsep-btn')[0].props['aria-label'], 'buttonTitleBusy', 'the second rewrite is still waiting')
+
+      await act(() => serializations[1].resolve(nextAttachments))
+      assert.equal(net.sent.length, 1)
+      assert.equal(net.sent[0].sessionId, A)
+      assert.equal(net.sent[0].text, nextDraft)
+      assert.deepEqual(net.sent[0].attachments, nextAttachments)
+      assert.deepEqual(h.writes, [], 'do not replace the draft before the reply')
+
+      await act(() => net.held[0](okReply(nextRewrite)()))
+      assert.equal(h.draftOf(A), nextRewrite)
+      assert.deepEqual(h.writes.map(({ sid, text }) => ({ sid, text })), [{ sid: A, text: nextRewrite }])
+      assert.equal(h.active('done').length, 1)
+      assert.equal(h.active('error').length, 0)
+      assert.equal(net.sent.length, 1)
+      assert.deepEqual(h.submissions, [], 'a regular rewrite does not submit the draft')
+    } finally { await h.unmountAll(); net.restore(); env.dispose() }
+  })
 }
 
 test('a failed plane rewrite and its successful Retry never send either draft', async () => {
@@ -1255,39 +1440,69 @@ test('the plane checks the written draft again before invoking native submit', a
   } finally { await h.unmountAll(); net.restore(); env.dispose() }
 })
 
-for (const outcome of ['answer', 'skip', 'cancel', 'navigate']) {
-  test(`plane follow-up ${outcome} respects the original authorization`, async () => {
-    const env = await bootClient({ navigation: true, followUp: true })
-    const net = stubFetch(['hold', okReply()])
+test('only observable native cards enable question requests; no host gets a plugin follow-up panel', async () => {
+  const rows = [
+    ['no uiSession', undefined, false],
+    ['register-only uiSession', { registerPendingInteraction() { assert.fail('the plugin must not register a replacement panel') } }, false],
+    ['incomplete observable', { pendingInteractions: { getSnapshot: () => new Map() } }, false],
+    ['native uiSession', undefined, true],
+  ]
+  for (const [name, uiSession, native] of rows) {
+    const env = await bootClient({ uiSession, native })
+    const net = stubFetch([okReply()])
     const h = host(env)
-    let panel
+    try {
+      await h.open(A)
+      await h.click()
+      assert.equal(h.draftOf(A), REWRITTEN, name)
+      assert.equal(env.questionPanel, undefined, name)
+      assert.deepEqual(net.paths, ['/dsh-easy-prompt/api/improve'], name)
+      const { clientId, ...body } = net.sent[0]
+      assert.match(clientId, /^[a-f0-9]{32}$/u, name)
+      assert.deepEqual(body, { sessionId: A, text: ORIGINAL, ...(native ? { nativeQuestions: true } : {}) }, name)
+    } finally { await h.unmountAll(); net.restore(); env.dispose() }
+  }
+})
+
+for (const outcome of ['star', 'plane', 'edited draft', 'recreated shell', 'unobserved card', 'cancel']) {
+  test(`native question takeover (${outcome}) leaves sending with the checked composer`, async () => {
+    const env = await bootClient({ navigation: true, native: true })
+    const net = stubFetch(['hold'])
+    const h = host(env)
     try {
       await act(() => env.current.set({ key: A }))
       await h.open(A)
-      await h.click('dsep-send')
-      await act(() => net.held[0]({ json: async () => ({ ok: true, ask: { runId: 'plane-run', questions: [{ id: 'q1', question: 'Which endpoint?' }] } }) }))
-      const matched = env.pending.get(A)
-      assert.ok(matched)
+      await h.click(outcome === 'star' ? 'dsep-btn' : 'dsep-send')
+      assert.equal(net.sent[0].nativeQuestions, true)
+      assert.equal(net.sent[0].sendAfterRefine, outcome === 'star' ? undefined : true)
+      assert.equal(Object.hasOwn(net.sent[0], 'interactive'), false)
+      assert.equal(env.questionPanel, undefined, 'no plugin panel is required for this card')
+      if (outcome === 'unobserved card') await act(() => env.current.set({ key: B }))
+      else await act(() => env.nativePending.set(new Map([[A, {
+        kind: 'question', questions: [{ id: 'dsh-easy-prompt-native-q1' }],
+      }]])))
       await h.unmountAll()
-      if (outcome === 'navigate') await act(() => { env.current.set({ key: B }); env.current.set({ key: A }) })
-      await act(() => { panel = TestRenderer.create(React.createElement(env.questionPanel, { matched, t })) })
-      const button = (suffix) => panel.root.findAllByType('button').find((b) => b.props.className.endsWith(suffix))
-      assert.equal(button('dsep-ask-submit').children[0], 'askSubmitSend')
-      assert.equal(button('dsep-ask-skip').children[0], 'askSkipSend')
-      assert.deepEqual(h.submissions, [])
-      if (outcome === 'answer') await act(() => panel.root.findByType('textarea').props.onChange({ target: { value: 'Login' } }))
-      const control = outcome === 'cancel' ? 'dsep-ask-close' : outcome === 'skip' ? 'dsep-ask-skip' : 'dsep-ask-submit'
-      await act(() => button(control).props.onClick())
+      if (outcome === 'edited draft') h.edit(A, 'Changed while the card was open')
+      if (outcome === 'recreated shell') h.dispose(A)
+      await act(() => env.nativePending.set(new Map()))
+      await act(() => net.held[0]({ json: async () => outcome === 'cancel'
+        ? { ok: false, code: 'ABORTED' }
+        : { ok: true, text: REWRITTEN, meta: { ...meta, nativeQuestionShown: true } } }))
+      assert.deepEqual(h.submissions, [], 'card settlement never sends through a detached composer')
+      assert.equal(h.writes.length, 0)
+      await act(() => env.current.set({ key: A }))
       await h.open(A)
-      if (outcome === 'cancel') {
-        assert.deepEqual(net.sent[1], { runId: 'plane-run' })
-        assert.equal(h.draftOf(A), ORIGINAL)
-      } else {
-        assert.deepEqual(net.sent[1].answers, outcome === 'answer' ? [{ id: 'q1', selected: [], custom: 'Login' }] : [])
-        assert.equal(h.draftOf(A), REWRITTEN)
-      }
-      assert.equal(h.submissions.length, outcome === 'answer' || outcome === 'skip' || outcome === 'navigate' ? 1 : 0)
-    } finally { await h.unmountAll(); await act(() => panel?.unmount()); net.restore(); env.dispose() }
+      await flush()
+      assert.equal(h.submissions.length, outcome === 'plane' || outcome === 'unobserved card' ? 1 : 0)
+      if (outcome === 'edited draft') {
+        assert.equal(h.draftOf(A), 'Changed while the card was open')
+        assert.equal(h.capsule('dsep-apply').length, 1)
+      } else assert.equal(h.draftOf(A), outcome === 'cancel' ? ORIGINAL : REWRITTEN)
+      await h.unmountAll()
+      await h.open(A)
+      assert.equal(h.submissions.length, outcome === 'plane' || outcome === 'unobserved card' ? 1 : 0, 'no repeat send on remount')
+      assert.deepEqual(net.paths, ['/dsh-easy-prompt/api/improve'], 'native answers never use the legacy plugin HTTP endpoints')
+    } finally { await h.unmountAll(); net.restore(); env.dispose() }
   })
 }
 

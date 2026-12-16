@@ -20,12 +20,6 @@
  * `.dsep-onboard` — the first-use window, floating above the composer by the star like the
  * status bubble (same surface, border and shadow tokens)
  *
- * `.dsep-ask` — the follow-up panel in the composer seat, framed like the host's own
- * question card (same seat padding, card radius, surface and elevation tokens)
- *   `.dsep-ask-original` — the draft being refined, read-only and scrollable
- *   `.dsep-ask-q` — one question: `.dsep-completion` (pop/burst on click), `.dsep-candidate-answer` checkboxes,
- *   `.dsep-ask-error` (last Completion note), `.dsep-ask-own` (own words)
- *
  * @module dsh-easy-prompt/client/styles
  */
 
@@ -46,22 +40,9 @@ const FOCUS_RING = 'inset 0 0 0 2px var(--dsw-alias-state-business-primary)'
 const BUBBLE_SHADOW = 'var(--dsw-shadow-lv3,0 4px 14px rgba(0,0,0,.18))'
 /** Failure bubble border: the host's error colour at half strength, as the bubble had before. */
 const ERROR_BORDER = 'color-mix(in srgb,var(--dsw-alias-state-error-primary) 50%,transparent)'
-/**
- * Follow-up panel surface: the tokens the host's question card uses, so the panel reads as
- * the same kind of seat takeover. Fallbacks cover hosts without the newer tokens.
- */
-const PANEL_BG = 'var(--dsw-specific-input-major,var(--dsw-alias-bg-elevated,var(--dsw-alias-bg-base)))'
-const PANEL_SHADOW = 'var(--dsw-elevation-panel,' + BUBBLE_SHADOW + ')'
-const PANEL_RADIUS = 'var(--dsw-radius-xl,16px)'
-/** Panel height cap: the host question card's, so the transcript above stays visible. */
-const PANEL_MAX_HEIGHT = 'min(60vh,520px)'
-/** Submit: the host's primary button fill and its foreground label colour. */
+/** The host's primary button fill and its foreground label colour. */
 const PRIMARY_FILL = 'var(--dsw-alias-button-primary-fill,var(--dsw-alias-state-business-primary))'
 const PRIMARY_LABEL = 'var(--dsw-alias-label-primary-foreground,#fff)'
-/** Outline focus ring for elements whose inset ring would be hidden (checkboxes, text fields). */
-const FOCUS_OUTLINE = '2px solid var(--dsw-alias-state-business-primary)'
-/** The original draft block's height cap (about five lines); longer drafts scroll inside it. */
-const ORIGINAL_MAX_HEIGHT = '110px'
 /** First-use window width, and its gap from the composer card's right edge (where the star sits). */
 const ONBOARD_WIDTH = '300px'
 const ONBOARD_INSET = '8px'
@@ -78,41 +59,6 @@ const SLIDE_THUMB_MOVE = '140ms cubic-bezier(.2,.8,.2,1)'
 const SLIDE_Z_INDEX = '2000'
 /** The bar's padding: its frame less its border (the bar is border-box). */
 const SLIDE_PAD_PX = SLIDE.insetPx - SLIDE.borderPx
-/**
- * One written line of the Detailed glyph while a rewrite runs: unhurried, like handwriting, and
- * slower than the other modes' loops.
- */
-const PEN_WRITE = '1.4s ease-in-out infinite'
-/** One strike of the Light glyph while a rewrite runs: a fast flash, then a short pause. */
-const BOLT_STRIKE = '.9s ease-out infinite'
-/**
- * The Inspiration rays on the star while the composer is empty, and the X they close into while the
- * prompts panel is open (user decision). Each ray is one arm drawn from the glyph's centre
- * (8, 8) to a corner tip, on the 16x16 glyph grid, and only a dash of it shows: a short dash near
- * the tip for a ray, a longer one from the centre for an arm of the X. A dash transition (supported
- * by every engine, unlike a path-shape transition) slides each ray inwards into its arm.
- */
-export const INSPIRATION_RAYS = Object.freeze({
-  /** Where each arm ends: the corner tips of the Inspiration glyph's rays. */
-  tips: Object.freeze([[13.6, 2.4], [2.4, 2.4], [13.6, 13.6], [2.4, 13.6]] as const),
-  centre: 8,
-  /** A ray: where its dash starts along the arm, and its length (the Inspiration glyph's rays). */
-  rayStart: 5.94,
-  rayLength: 1.98,
-  /** An arm of the X: its length from the centre (an X about as wide as the panel's close icon). */
-  crossLength: 3.6,
-  /** A gap longer than any arm, so one dash shows per arm. */
-  gap: 99,
-  /** Ray stroke width (glyph units), drawn on a box larger than the icon: about the mode glyph's weight. */
-  strokeWidth: 1,
-})
-/**
- * The ray layer's box: larger than the 14px mode glyph, so the rays sit outside it (they would
- * cross the Detailed page glyph's corner otherwise); the X it closes into stays icon-sized.
- */
-const INSPIRATION_RAYS_BOX = '22px'
-/** The icon fading out and the rays closing into an X (and back). */
-const INSPIRATION_RAYS_MORPH = '260ms cubic-bezier(.2,.8,.2,1)'
 /** Inspiration cards per row (user decision: two side by side), and below what panel width one column is used. */
 export const INSPIRATION_COLUMNS = 2
 const INSPIRATION_ONE_COLUMN_BELOW = '420px'
@@ -128,7 +74,7 @@ const INSPIRATION_DOCK_INSET = 'var(--dsh-composer-dock-inset,8px)'
 const INSPIRATION_TUCK = '3px'
 /** The dock panel's top corners: the host's large radius, as on its queue panel. */
 const INSPIRATION_RADIUS = 'var(--dsw-radius-lg,12px)'
-/** Length of one Inspiration pop/burst; short enough to never delay reading the new candidate answers. */
+/** Length of one Inspiration pop/burst; short enough to read the new prompts right away. */
 const SPARKLE_POP = '420ms cubic-bezier(.2,.8,.2,1) both'
 
 export const css = [
@@ -157,20 +103,6 @@ export const css = [
   '.dsep-icon{width:14px;height:14px;flex:none;display:block}',
   '.dsep-capsule-icon{display:block;flex:none}',
 
-  /* ---------- empty composer: inspiration rays around the mode glyph; an X while the prompts are open ---------- */
-  // The ray layer is always mounted, so appearing and closing into an X are transitions. It is hidden
-  // unless the composer is empty (data-inspiration), so a draft shows the star exactly as before.
-  '.dsep-btn{position:relative}',
-  '.dsep-rays{position:absolute;left:50%;top:50%;width:' + INSPIRATION_RAYS_BOX + ';height:' + INSPIRATION_RAYS_BOX + ';',
-  'transform:translate(-50%,-50%);overflow:visible;pointer-events:none;opacity:0;transition:opacity ' + INSPIRATION_RAYS_MORPH + '}',
-  '.dsep-ray{stroke-dasharray:' + String(INSPIRATION_RAYS.rayLength) + ' ' + String(INSPIRATION_RAYS.gap) + ';stroke-dashoffset:' + String(-INSPIRATION_RAYS.rayStart) + ';',
-  'transition:stroke-dasharray ' + INSPIRATION_RAYS_MORPH + ',stroke-dashoffset ' + INSPIRATION_RAYS_MORPH + '}',
-  '.dsep-root[data-inspiration] .dsep-rays{opacity:1}',
-  '.dsep-icon{transition:opacity ' + INSPIRATION_RAYS_MORPH + ',transform ' + INSPIRATION_RAYS_MORPH + '}',
-  // Open: the mode glyph fades out and the rays slide in and lengthen into the arms of an X.
-  '.dsep-root[data-inspiration="open"] .dsep-icon{opacity:0;transform:scale(.6)}',
-  '.dsep-root[data-inspiration="open"] .dsep-ray{stroke-dasharray:' + String(INSPIRATION_RAYS.crossLength) + ' ' + String(INSPIRATION_RAYS.gap) + ';stroke-dashoffset:0}',
-
   // The star takes horizontal touch slides (the mode bar) and leaves vertical ones to the page.
   // Only the star carries data-mode; the Revert | Retry capsule does not switch modes.
   // A long press must not start a text selection or the touch callout either.
@@ -192,19 +124,12 @@ export const css = [
   '.dsep-slide-seg[data-selected="true"]{color:var(--dsw-alias-label-primary);font-weight:500}',
   '.dsep-slide-icon{width:14px;height:14px;flex:none;display:block}',
 
-  /* ---------- busy: the click cancels; the glyph runs its mode's animation, so the wait is visible ---------- */
+  /* ---------- busy: the primary colour indicates progress and the click cancels ---------- */
   '.dsep-root[data-busy="true"] .dsep-btn{cursor:progress;color:var(--dsw-alias-state-business-primary)}',
   '.dsep-root[data-busy="true"] .dsep-send{cursor:progress;color:var(--dsw-alias-label-secondary)}',
   '.dsep-root[data-send-busy="true"] .dsep-send{color:var(--dsw-alias-state-business-primary)}',
-  // Standard: the sparkle spins, as before.
+  // The Standard glyph also spins to indicate progress.
   '.dsep-root[data-busy="true"] .dsep-icon[data-mode="standard"]{animation:dsep-icon-spin .8s linear infinite}',
-  // Detailed: the pen writes its line over and over. The ink is drawn on (a dash of the whole,
-  // normalised length sliding into view) while the pen travels along it in step, then the line
-  // fades and the pen goes back to the line's start. Same duration for both, so they stay in step.
-  '.dsep-root[data-busy="true"] .dsep-glyph-ink{stroke-dasharray:1;animation:dsep-ink-draw ' + PEN_WRITE + '}',
-  '.dsep-root[data-busy="true"] .dsep-glyph-pen{animation:dsep-pen-write ' + PEN_WRITE + '}',
-  // Light: the bolt strikes — a quick double flash with a jolt in size, then a dim pause.
-  '.dsep-root[data-busy="true"] .dsep-icon[data-mode="light"]{animation:dsep-bolt-strike ' + BOLT_STRIKE + '}',
 
   /* ---------- sidebar row: fixed icon size for running, waiting and unread ---------- */
   '.dsep-sidebar-activity{display:inline-flex;flex:none;color:var(--dsw-alias-label-secondary,currentColor)}',
@@ -251,7 +176,11 @@ export const css = [
   '.dsep-set-label{font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary)}',
   '.dsep-set-hint{margin:2px 0 0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}',
   '.dsep-set-control{flex:none;max-width:60%}',
-  '.dsep-set-dedicated{display:grid;gap:10px;padding:12px 0 12px 4px;border-top:.5px solid var(--dsw-alias-border-l2)}',
+  // Let the settings panel's width, not the viewport, determine when these fields wrap.
+  '.dsep-set-dedicated{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 12px;padding:12px 0 12px 4px;border-top:.5px solid var(--dsw-alias-border-l2)}',
+  '.dsep-set-dedicated>.dsep-set-field{flex:1 1 280px;max-width:420px}',
+  '.dsep-set-dedicated>.dsep-set-effort-field{flex-basis:160px;max-width:200px}',
+  '.dsep-set-dedicated>.dsep-set-error{flex:0 0 100%}',
   '.dsep-set-field{display:grid;gap:4px;min-width:0}',
   '.dsep-set-select,.dsep-set-number{height:32px;padding:0 8px;font:inherit;font-size:13px;color:var(--dsw-alias-label-primary);',
   'background:var(--dsw-alias-bg-base);border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md)}',
@@ -350,20 +279,18 @@ export const css = [
   '.dsep-drafts-head{display:flex;align-items:center;min-height:20px;padding:0 4px 2px}',
   '.dsep-drafts-title{color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:500}',
   '.dsep-drafts-list{display:flex;flex-direction:column;gap:2px;max-height:142px;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:0;list-style:none}',
-  '.dsep-draft-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;min-width:0;padding:3px 4px;border-left:2px solid transparent;border-radius:var(--dsw-radius-sm,4px)}',
-  '.dsep-draft-row[data-active="true"]{border-left-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-bg-l1,var(--dsw-alias-bg-base))}',
-  '.dsep-draft-preview{display:flex;align-items:center;gap:7px;min-width:0}',
-  '.dsep-draft-index{flex:none;width:14px;color:var(--dsw-alias-label-tertiary);font-size:11px;text-align:center}',
+  '.dsep-draft-row{display:block;min-width:0;border-radius:var(--dsw-radius-sm,4px)}',
+  '.dsep-draft-row[data-active="true"]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 6%,var(--dsw-alias-bg-base));',
+  'box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--dsw-alias-state-business-primary) 65%,var(--dsw-alias-border-l2))}',
+  '.dsep-draft-preview{display:flex;align-items:center;width:100%;min-height:28px;box-sizing:border-box;border:0;border-radius:var(--dsw-radius-sm,4px);outline:none;background:transparent;',
+  'color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer}',
+  '.dsep-draft-preview{min-width:0;padding:4px 8px;text-align:start}',
   '.dsep-draft-text{min-width:0;max-height:36px;overflow:hidden;color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}',
-  '.dsep-draft-row[data-empty="true"] .dsep-draft-text{color:var(--dsw-alias-label-tertiary);font-style:italic}',
-  '.dsep-draft-active{flex:none;color:var(--dsw-alias-state-business-primary);font-size:10px;white-space:nowrap}',
-  '.dsep-draft-actions{display:flex;align-items:center;justify-content:flex-end;gap:2px}',
-  '.dsep-draft-action{flex:none;min-height:26px;padding:3px 5px;border:0;border-radius:var(--dsw-radius-sm,4px);outline:none;background:transparent;',
-  'color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:16px;white-space:nowrap;cursor:pointer}',
-  '.dsep-draft-action:hover:not(:disabled){background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
-  '.dsep-draft-action:focus-visible{box-shadow:' + FOCUS_RING + '}',
-  '.dsep-draft-action:disabled{color:var(--dsw-alias-label-quaternary,var(--dsw-alias-label-tertiary));cursor:default}',
-  '@media (max-width:560px){.dsep-drafts{padding:0 4px}.dsep-draft-row{grid-template-columns:minmax(0,1fr);gap:2px}.dsep-draft-actions{justify-content:flex-end}.dsep-draft-action{min-height:24px}}',
+  '.dsep-draft-row[data-empty="true"] .dsep-draft-text,.dsep-draft-preview:disabled .dsep-draft-text{color:var(--dsw-alias-label-tertiary)}',
+  '.dsep-draft-row[data-active="false"] .dsep-draft-preview:hover:not(:disabled){background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
+  '.dsep-draft-preview:focus-visible{box-shadow:' + FOCUS_RING + '}',
+  '.dsep-draft-preview:disabled{color:var(--dsw-alias-label-quaternary,var(--dsw-alias-label-tertiary));cursor:default}',
+  '@media (max-width:560px){.dsep-drafts{padding:0 4px}}',
 
   /* ---------- inspiration prompts (composer dock, above the card) ---------- */
   // In the composer's own flow, like the host's message queue (conversation.input.dock): the same
@@ -392,7 +319,7 @@ export const css = [
   'transition:background-color .12s,border-color .12s}',
   '.dsep-inspiration-item:hover{background:' + HOVER_BG + ';border-color:var(--dsw-alias-border-l4,var(--dsw-alias-border-l2))}',
   '.dsep-inspiration-item:focus-visible{box-shadow:' + FOCUS_RING + '}',
-  // The note on the left, the Completion "more" button on the right (the follow-up panel's Completion style).
+  // The note on the left and the button to generate more inspiration on the right.
   '.dsep-inspiration-foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 0 4px}',
   '.dsep-inspiration-note{margin:0;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
   '.dsep-inspiration-note[data-kind="error"]{color:var(--dsw-alias-state-error-primary)}',
@@ -400,76 +327,23 @@ export const css = [
   '.dsep-inspiration-item[data-loading="true"]{cursor:progress;background:' + HOVER_BG + ';border-style:dashed;animation:dsep-inspiration-pulse 1.2s ease-in-out infinite}',
   '@keyframes dsep-inspiration-pulse{0%,100%{opacity:.55}50%{opacity:1}}',
 
-  /* ---------- follow-up panel (composer seat) ---------- */
-  // Same seat frame as the host's question card, so swapping the composer for the panel
-  // does not shift the column.
-  '.dsep-ask{display:flex;justify-content:center;padding:6px calc(var(--dsh-composer-side-clearance,16px) + 16px) 10px}',
-  '.dsep-ask-card{width:100%;max-width:var(--dsh-chat-content-width,100%);max-height:' + PANEL_MAX_HEIGHT + ';display:flex;flex-direction:column;',
-  'box-sizing:border-box;overflow:hidden;outline:none;border-radius:' + PANEL_RADIUS + ';background:' + PANEL_BG + ';box-shadow:' + PANEL_SHADOW + ';',
-  'color:var(--dsw-alias-label-primary);font-size:14px;line-height:22px}',
-  '.dsep-ask-card *{box-sizing:border-box}',
-  '.dsep-ask-head{flex:none;display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:16px 16px 8px 20px}',
-  '.dsep-ask-title{margin:0;font-size:15px;font-weight:500;line-height:22px}',
-  '.dsep-ask-close{flex:none;display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:999px;outline:none;',
-  'background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}',
-  '.dsep-ask-close:hover{background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
-  '.dsep-ask-close-icon{display:block}',
-  '.dsep-ask-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;padding:0 20px 4px}',
-  '.dsep-ask-label{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
-  '.dsep-ask-original{flex:none;max-height:' + ORIGINAL_MAX_HEIGHT + ';overflow-y:auto;margin-top:-8px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere;',
-  'font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-base);',
-  'border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);outline:none}',
-  '.dsep-ask-q{flex:none;display:flex;flex-direction:column;gap:6px;padding-top:12px;border-top:.5px solid var(--dsw-alias-border-l2)}',
-  '.dsep-ask-q-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}',
-  '.dsep-ask-q-text{margin:0;flex:1;min-width:0;font-weight:500;overflow-wrap:anywhere}',
-  '.dsep-candidate-answers{display:flex;flex-direction:column;gap:1px}',
-  '.dsep-candidate-answer{display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border-radius:var(--dsw-radius-md);cursor:pointer;transition:background-color .12s}',
-  '.dsep-candidate-answer:hover{background:' + HOVER_BG + '}',
-  '.dsep-candidate-answer-check{flex:none;width:14px;height:14px;margin:4px 0 0;accent-color:var(--dsw-alias-state-business-primary);cursor:pointer}',
-  '.dsep-candidate-answer-text{flex:1;min-width:0;overflow-wrap:anywhere}',
-  '.dsep-candidate-answer-source{flex:none;padding:0 6px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;',
-  'font-size:11px;line-height:18px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}',
-  '.dsep-ask-error{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
-  '.dsep-ask-error[data-kind="error"]{color:var(--dsw-alias-state-error-primary)}',
-  '.dsep-ask-own{display:block;width:100%;min-height:44px;resize:vertical;padding:8px 12px;font:inherit;font-size:14px;line-height:22px;',
-  'color:var(--dsw-alias-label-primary);caret-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-bg-base);',
-  'border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);outline:none}',
-  '.dsep-ask-own::placeholder{color:var(--dsw-alias-label-tertiary)}',
-  '.dsep-ask-own:focus{border-color:var(--dsw-alias-state-business-primary)}',
-  '.dsep-ask-foot{flex:none;display:flex;justify-content:flex-end;gap:8px;padding:10px 16px 14px}',
-  '.dsep-ask-btn{height:30px;padding:0 14px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;outline:none;',
-  'background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:1;cursor:pointer;transition:background-color .15s,color .15s}',
-  '.dsep-ask-skip:hover{background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
-  '.dsep-ask-submit{border-color:transparent;background:' + PRIMARY_FILL + ';color:' + PRIMARY_LABEL + ';font-weight:500}',
-  '.dsep-ask-submit:hover{background:var(--dsw-alias-button-primary-hover,' + PRIMARY_FILL + ')}',
-  '.dsep-ask-close:focus-visible,.dsep-ask-btn:focus-visible,.dsep-completion:focus-visible,.dsep-inspiration-more:focus-visible{box-shadow:' + FOCUS_RING + '}',
-  '.dsep-ask-original:focus-visible,.dsep-candidate-answer-check:focus-visible,.dsep-ask-card:focus-visible{outline:' + FOCUS_OUTLINE + ';outline-offset:2px}',
-  '.dsep-ask-card:focus-visible{outline-offset:-2px}',
-
-  /* ---------- the Completion and Inspiration buttons share a star glyph with burst rays that pops on every click ---------- */
-  '.dsep-completion,.dsep-inspiration-more{flex:none;display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px 0 8px;box-sizing:border-box;',
+  /* ---------- the More inspiration button's sparkle and burst rays ---------- */
+  '.dsep-inspiration-more{flex:none;display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px 0 8px;box-sizing:border-box;',
   'border:1px solid var(--dsw-alias-border-l2);border-radius:999px;outline:none;background:transparent;',
   'color:var(--dsw-alias-state-business-primary);font:inherit;font-size:12px;line-height:1;white-space:nowrap;cursor:pointer;transition:background-color .15s}',
-  '.dsep-completion:hover:not(:disabled),.dsep-inspiration-more:hover:not(:disabled){background:' + HOVER_BG + '}',
-  '.dsep-completion:disabled,.dsep-inspiration-more:disabled{cursor:progress}',
+  '.dsep-inspiration-more:focus-visible{box-shadow:' + FOCUS_RING + '}',
+  '.dsep-inspiration-more:hover:not(:disabled){background:' + HOVER_BG + '}',
+  '.dsep-inspiration-more:disabled{cursor:progress}',
   '.dsep-sparkle-glyph{width:16px;height:16px;flex:none;display:block;overflow:visible}',
   // SVG transforms resolve against the 16x16 view box by default, so (8, 8) is the glyph's centre.
   '.dsep-sparkle-star,.dsep-sparkle-rays{transform-origin:8px 8px}',
   '.dsep-sparkle-glyph[data-pop="true"] .dsep-sparkle-star{animation:dsep-sparkle-pop ' + SPARKLE_POP + '}',
   '.dsep-sparkle-glyph[data-pop="true"] .dsep-sparkle-rays{animation:dsep-sparkle-burst ' + SPARKLE_POP + '}',
-  // While candidate answers are on the way, the glyph turns like the composer star does while busy.
-  '.dsep-completion[data-busy="true"] .dsep-sparkle-glyph,.dsep-inspiration-more[data-busy="true"] .dsep-sparkle-glyph{animation:dsep-icon-spin .8s linear infinite}',
+  // The glyph turns while more inspiration is on the way.
+  '.dsep-inspiration-more[data-busy="true"] .dsep-sparkle-glyph{animation:dsep-icon-spin .8s linear infinite}',
 
   /* ---------- keyframes ---------- */
   '@keyframes dsep-icon-spin{to{transform:rotate(360deg)}}',
-  // The pen's point (8, 12) starts on the ink line's start (3.5, 12.6) and follows its wave to the
-  // line's end (7.7, 12.2), next to where the pen rests (16x16 glyph units).
-  '@keyframes dsep-pen-write{0%{transform:translate(-4.5px,.6px)}18%{transform:translate(-3.5px,0)}36%{transform:translate(-2.3px,.6px)}',
-  '54%{transform:translate(-1.2px,.1px)}72%,86%{transform:translate(0,0)}100%{transform:translate(-4.5px,.6px)}}',
-  '@keyframes dsep-ink-draw{0%{stroke-dashoffset:1;opacity:1}72%{stroke-dashoffset:0;opacity:1}86%{stroke-dashoffset:0;opacity:1}100%{stroke-dashoffset:0;opacity:0}}',
-  // No glow: the capsule stays free of glow effects (see the header); the flash is opacity and size.
-  '@keyframes dsep-bolt-strike{0%{opacity:.35;transform:scale(.9)}6%{opacity:1;transform:scale(1.18)}',
-  '12%{opacity:.3;transform:scale(1)}18%{opacity:1;transform:scale(1.1)}40%{opacity:1;transform:scale(1)}100%{opacity:.35;transform:scale(.9)}}',
   '@keyframes dsep-slide-in{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}',
   '@keyframes dsep-bar-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}',
   '@keyframes dsep-bar-out{from{opacity:1;transform:none}to{opacity:0;transform:translateY(6px)}}',
@@ -478,8 +352,8 @@ export const css = [
 
   /* ---------- motion preferences ---------- */
   '@media (prefers-reduced-motion: reduce){',
-  '.dsep-icon,.dsep-slide,.dsep-slide-thumb,.dsep-slide-seg,.dsep-btn,.dsep-send,.dsep-revert,.dsep-retry,.dsep-iterate,.dsep-apply,.dsep-bar,.dsep-bar-retry,.dsep-candidate-answer,.dsep-ask-btn,.dsep-completion,.dsep-inspiration-more,.dsep-onboard,',
-  '.dsep-root,.dsep-rays,.dsep-ray,.dsep-inspiration,.dsep-inspiration-item,.dsep-inspiration-item[data-loading="true"],',
-  '.dsep-sidebar-sparkle,.dsep-sparkle-glyph,.dsep-sparkle-star,.dsep-sparkle-rays,.dsep-glyph-pen,.dsep-glyph-ink{animation:none!important;transition-duration:.01ms!important}',
+  '.dsep-icon,.dsep-slide,.dsep-slide-thumb,.dsep-slide-seg,.dsep-btn,.dsep-send,.dsep-revert,.dsep-retry,.dsep-iterate,.dsep-apply,.dsep-bar,.dsep-bar-retry,.dsep-inspiration-more,.dsep-onboard,',
+  '.dsep-root,.dsep-inspiration,.dsep-inspiration-item,.dsep-inspiration-item[data-loading="true"],',
+  '.dsep-sidebar-sparkle,.dsep-sparkle-glyph,.dsep-sparkle-star,.dsep-sparkle-rays{animation:none!important;transition-duration:.01ms!important}',
   '}',
 ].join('\n')

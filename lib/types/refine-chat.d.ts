@@ -1,12 +1,9 @@
 /**
  * One refinement as one model conversation.
  *
- * Every model call of a refinement - the first rewrite, each Completion request for candidate answers, the
- * rewrite with the user's answers, the repair — appends to the same conversation, and the
- * system prompt and tool list are fixed when the refinement starts. Each call therefore
- * sends the previous call's request unchanged as its prefix, which is what a provider's
- * prompt cache matches on: later calls pay full price only for what was appended. It also
- * means lookup results found in one step stay in front of the model in every later step.
+ * Rewrite, follow-up and repair calls append to one conversation. Unless the route
+ * falls back to tool-free messages, the instructions and tools stay fixed, and earlier
+ * messages are sent unchanged as a cacheable prefix.
  *
  * A step that fails or is cancelled is taken out again, so the conversation only ever holds
  * finished exchanges (a tool call without its result would make the next request invalid).
@@ -17,6 +14,7 @@ import type { ResolvedConfig } from './config.js';
 import type { ConversationEffort } from './settings-fields.js';
 import { type CallResult, type LlmFace, type Route, type TokenUsage } from './llm-call.js';
 import { Lookups, type RoundBudget } from './lookups.js';
+import { type NativeQuestions } from './native-questions.js';
 /** Token use of a whole refinement, in the plugin's report format. */
 export interface UsageReport {
     /** Input tokens that missed the cache: uncached input plus input written to the cache. */
@@ -50,6 +48,7 @@ export interface ChatSetup {
     readonly system: (withTools: boolean) => string;
     /** Every lookup the conversation offers; their tools are declared on every call. */
     readonly lookups: Lookups;
+    readonly questions?: NativeQuestions | undefined;
 }
 /** The append-only conversation of one refinement. */
 export declare class RefineChat {
@@ -61,20 +60,18 @@ export declare class RefineChat {
     private queue;
     constructor(setup: ChatSetup);
     /**
-     * Run one step: add the user turn and ask the model. While the model calls tools and the
-     * budget has rounds left, run them, add the results and ask again; the step ends with the
-     * first reply that calls no tool. The tools stay declared after the budget ran out (the
-     * declaration is part of the cached prefix): a reply that then calls tools and also wrote
-     * text ends the step with that text, its calls answered as not run; a reply with only
-     * calls fails the step as a tool call.
+     * Run a user turn and replay the results of its lookups and native question batches before
+     * taking the final text. Native questions use their own budget and can only run in the
+     * initial rewrite. A lookup-only reply past its budget ends with any text it included.
      *
      * @param turn - the user turn that opens the step.
      * @param budget - lookup rounds this step may use.
      * @param allowed - names of the tools this step may run.
      * @param signal - cancels the step; the conversation is then left as it was before it.
+     * @param allowQuestions - whether this step may display native questions.
      * @returns the final reply, or the failure.
      */
-    step(turn: Turn, budget: RoundBudget, allowed: ReadonlySet<string>, signal: AbortSignal): Promise<CallResult>;
+    step(turn: Turn, budget: RoundBudget, allowed: ReadonlySet<string>, signal: AbortSignal, allowQuestions?: boolean): Promise<CallResult>;
     private run;
     private record;
     /** One call over the conversation so far. */

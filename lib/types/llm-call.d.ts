@@ -168,6 +168,8 @@ export interface CallRequest {
     readonly config: ResolvedConfig;
     readonly signal: AbortSignal;
     readonly conversationEffort?: ConversationEffort | undefined;
+    /** Keep a route or legacy effort only when a host with capability discovery advertises it. */
+    readonly checkRouteEffort?: boolean;
 }
 /** Reason a route could not be resolved. */
 export declare class NoRouteError extends Error {

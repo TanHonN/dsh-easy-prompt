@@ -2,27 +2,24 @@
  * The composer star's mode switch: the active improvement mode, and the press-and-slide on the
  * star that picks it.
  *
- * The mode has one store: the host Config field `defaultMode` of this plugin's entry, the field
- * the settings page edits. The star reads and writes it through the shared `configForms` entry
- * form the settings section is built over, so a slide and a settings-page Save change the same
- * document, and each side sees the other's change through that form's snapshot. The one extra
- * value kept here is the mode a slide has just written and the host has not confirmed yet: the
- * star shows it at once, and the next slide starts from it. It goes when that write settles.
+ * The active mode lives in the host Config field `newMode`. The settings page edits the same
+ * shared configForms entry, so a slide and a settings-page Save write the same field, and each
+ * sees the other's change through the form's snapshot. The extra value kept here is the mode a slide has just written
+ * and the host has not confirmed yet: the star shows it at once, and the next slide starts from it.
+ * It goes when that write settles.
  *
  * @module dsh-easy-prompt/client/mode
  */
 
 import React from 'react'
-import { DEFAULT_AUTO_INSPIRATION, DEFAULT_MODE, DEFAULT_MULTI_DRAFTS_ENABLED, DEFAULT_REFINE_AND_SEND, DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, MODE_VALUES, SHORTCUT_DEFAULTS, SHOW_SIDEBAR_REFINE_STATUS_FIELD, isOneOf, shortcutOf, type Mode, type ShortcutField } from '../settings-fields.js'
+import {
+  DEFAULT_AUTO_INSPIRATION, DEFAULT_MODE, DEFAULT_MULTI_DRAFTS_ENABLED, DEFAULT_REFINE_AND_SEND,
+  DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, MODE_FIELD, MODE_VALUES, SHORTCUT_DEFAULTS, SHOW_SIDEBAR_REFINE_STATUS_FIELD,
+  savedMode, shortcutOf, type Mode, type ShortcutField,
+} from '../settings-fields.js'
 import { asRecord } from '../values.js'
 import { FIELD } from './settings.js'
 import { revokeAllSendIntents, setSidebarRefineStatusEnabled } from './store.js'
-
-/**
- * The modes as the star lays them out, left to right (user decision). Not MODE_VALUES, which is
- * the settings page's display order with the default first.
- */
-export const MODE_ORDER: readonly Mode[] = Object.freeze<Mode[]>(['detailed', 'standard', 'light'])
 
 /**
  * The press-and-slide on the star, and the mode bar it opens. The bar's geometry is shared with
@@ -54,7 +51,7 @@ export const SLIDE = Object.freeze({
 })
 
 /** The bar's full width, in CSS pixels: the segments and the padding on both sides. */
-export const SLIDE_BAR_WIDTH_PX = MODE_ORDER.length * SLIDE.segmentPx + 2 * SLIDE.insetPx
+export const SLIDE_BAR_WIDTH_PX = MODE_VALUES.length * SLIDE.segmentPx + 2 * SLIDE.insetPx
 
 /** `PointerEvent.button` of the main button (left mouse button, touch or pen contact). */
 const MAIN_BUTTON = 0
@@ -95,8 +92,8 @@ function isSlide(dx: number, dy: number): boolean {
  */
 export function slideMode(start: Mode, dx: number): Mode {
   const steps = Math.sign(dx) * Math.floor(Math.abs(dx) / SLIDE.segmentPx + 0.5)
-  const index = Math.min(Math.max(MODE_ORDER.indexOf(start) + steps, 0), MODE_ORDER.length - 1)
-  return MODE_ORDER[index] ?? start
+  const index = Math.min(Math.max(MODE_VALUES.indexOf(start) + steps, 0), MODE_VALUES.length - 1)
+  return MODE_VALUES[index] ?? start
 }
 
 /** The slice of a host `ConfigForm` (`configForms.get(entryId)`, ui-settings) the switch uses. */
@@ -114,7 +111,6 @@ function isModeForm(value: unknown): value is ModeForm {
 /** What the star shows, and whether a slide may change it. */
 export interface ModeState extends Readonly<Record<ShortcutField, string>> {
   readonly mode: Mode
-  /** The host serves this plugin's settings and accepts writes; otherwise a slide changes nothing. */
   readonly switchable: boolean
   /** The saved auto-inspiration default, read from the same entry form as the mode. */
   readonly autoInspiration: boolean
@@ -150,18 +146,18 @@ function refresh(): void {
     const value = asRecord(snapshot.value)
     const showSidebarStatus = value[SHOW_SIDEBAR_REFINE_STATUS_FIELD]
     if (typeof showSidebarStatus === 'boolean') sidebarEnabled = showSidebarStatus
-    const saved = value[FIELD.mode]
     const auto = value[FIELD.autoInspiration]
     const multiDraftsEnabled = value[FIELD.multiDraftsEnabled]
     const refineAndSend = value[FIELD.refineAndSend]
     next = {
-      mode: pending !== null ? pending.mode : isOneOf(saved, MODE_VALUES) ? saved : DEFAULT_MODE,
+      mode: pending?.mode ?? savedMode(value[MODE_FIELD]),
       switchable: snapshot.status === FORM_READY && snapshot.writable === true,
       autoInspiration: typeof auto === 'boolean' ? auto : DEFAULT_AUTO_INSPIRATION,
       multiDraftsEnabled: typeof multiDraftsEnabled === 'boolean' ? multiDraftsEnabled : DEFAULT_MULTI_DRAFTS_ENABLED,
       refineShortcut: shortcutOf('refineShortcut', value.refineShortcut),
       refineAndSend: typeof refineAndSend === 'boolean' ? refineAndSend : DEFAULT_REFINE_AND_SEND,
       refineAndSendShortcut: shortcutOf('refineAndSendShortcut', value.refineAndSendShortcut),
+      nextDraftShortcut: shortcutOf('nextDraftShortcut', value.nextDraftShortcut),
       revertShortcut: shortcutOf('revertShortcut', value.revertShortcut),
       retryShortcut: shortcutOf('retryShortcut', value.retryShortcut),
       iterateShortcut: shortcutOf('iterateShortcut', value.iterateShortcut),
@@ -169,10 +165,11 @@ function refresh(): void {
     }
   }
   setSidebarRefineStatusEnabled(sidebarEnabled)
-  if (next.mode === state.mode && next.switchable === state.switchable && next.autoInspiration === state.autoInspiration
-    && next.multiDraftsEnabled === state.multiDraftsEnabled
+  if (next.mode === state.mode && next.switchable === state.switchable
+    && next.autoInspiration === state.autoInspiration && next.multiDraftsEnabled === state.multiDraftsEnabled
     && next.refineShortcut === state.refineShortcut && next.refineAndSend === state.refineAndSend
-    && next.refineAndSendShortcut === state.refineAndSendShortcut && next.revertShortcut === state.revertShortcut
+    && next.refineAndSendShortcut === state.refineAndSendShortcut && next.nextDraftShortcut === state.nextDraftShortcut
+    && next.revertShortcut === state.revertShortcut
     && next.retryShortcut === state.retryShortcut && next.iterateShortcut === state.iterateShortcut
     && next.onboardingSeen === state.onboardingSeen) return
   if (next.refineAndSend === false && state.refineAndSend) revokeAllSendIntents()
@@ -182,7 +179,7 @@ function refresh(): void {
   }
 }
 
-/** Current saved preference, also used by session-owned completions after their UI unmounts. */
+/** Current saved preference, also used when a refine finishes after its composer unmounts. */
 export function refineAndSendEnabled(): boolean { return state.refineAndSend }
 
 /**
@@ -230,7 +227,7 @@ function selectMode(next: Mode): void {
   try {
     // The settings page's field, entry form and host write path: the host folds the write into the
     // shared settings mirror, so the settings page shows the new mode as well.
-    void target.set(FIELD.mode, next).then(settle, settle)
+    void target.set(MODE_FIELD, next).then(settle, settle)
   } catch {
     settle()
   }
@@ -277,8 +274,6 @@ export function useModeState(): ModeState {
 
 /** The open mode bar: what it selects, and where it floats in the window. */
 export interface SlideBarView {
-  /** The mode the star showed when the press began; the bar opens with it selected. */
-  readonly start: Mode
   readonly selected: Mode
   /** Distance of the bar's left edge from the window's left edge, in CSS pixels. */
   readonly left: number
@@ -300,7 +295,7 @@ export interface SlideBarView {
 function placeBar(start: Mode, pressX: number, starTop: number): Pick<SlideBarView, 'left' | 'bottom' | 'originX'> {
   const width = typeof window !== 'undefined' && typeof window.innerWidth === 'number' ? window.innerWidth : 0
   const height = typeof window !== 'undefined' && typeof window.innerHeight === 'number' ? window.innerHeight : 0
-  const centred = pressX - SLIDE.insetPx - (MODE_ORDER.indexOf(start) + 0.5) * SLIDE.segmentPx
+  const centred = pressX - SLIDE.insetPx - (MODE_VALUES.indexOf(start) + 0.5) * SLIDE.segmentPx
   // In a window narrower than the bar, the left edge wins: the bar starts at the left margin.
   const left = Math.max(SLIDE.edgePx, Math.min(centred, width - SLIDE_BAR_WIDTH_PX - SLIDE.edgePx))
   return { left, bottom: height - starTop + SLIDE.gapPx, originX: pressX - left }
@@ -380,7 +375,7 @@ export function useModeSlide(): ModeSlide {
       if (current === null || opened.current || !state.switchable) return
       opened.current = true
       capture(current.element, current.pointerId)
-      setBar({ start: current.start, selected: slideMode(current.start, travel.current), ...placeBar(current.start, current.x, current.starTop) })
+      setBar({ selected: slideMode(current.start, travel.current), ...placeBar(current.start, current.x, current.starTop) })
     }
     const ownPointer = (event: Pick<PointerEvent, 'pointerId'>): Press | null => {
       const current = press.current

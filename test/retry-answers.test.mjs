@@ -8,46 +8,19 @@ import assert from 'node:assert/strict'
 import { resolveConfig } from '../lib/config.js'
 import { improveDraft } from '../lib/orchestrate.js'
 import { AnswerMemory } from '../lib/answer-memory.js'
-
-/**
- * Scripted model. A step is a reply string, `{ throw }` for an upstream error, or
- * `{ abort: controller }` which aborts the caller's request mid-call.
- */
-function stubLlm(script) {
-  const calls = []
-  return {
-    calls,
-    stream(options) {
-      calls.push(options)
-      const step = script.length > 0 ? script.shift() : ''
-      const signal = options.signal
-      return (async function* () {
-        if (typeof step === 'object' && step.throw !== undefined) throw new Error(step.throw)
-        if (typeof step === 'object' && step.abort !== undefined) {
-          step.abort.abort()
-          await new Promise((resolve) => {
-            if (signal.aborted) return resolve()
-            const timer = setTimeout(resolve, 2000)
-            signal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
-          })
-          return
-        }
-        if (step !== '') yield { type: 'text-delta', index: 0, text: step }
-        yield { type: 'finish', reason: { kind: 'stop' } }
-      })()
-    },
-  }
-}
+import { NativeQuestionCancelled } from '../lib/native-questions.js'
+import { formatAnswers } from '../lib/questions.js'
+import { stubLlm } from './support/rounds-harness.mjs'
 
 /** Records every question card it is shown and answers with `reply` (or throws it). */
 function stubAsk(reply) {
   const asked = []
   return {
     asked,
-    askUser: () => async (questions) => {
+    askNative: async (questions) => {
       asked.push(questions)
       if (reply instanceof Error) throw reply
-      return reply
+      return { answers: questions.map(({ id }, i) => ({ id, selected: [], ...(reply[i] === undefined ? {} : { custom: reply[i] }) })) }
     },
   }
 }
@@ -55,23 +28,24 @@ function stubAsk(reply) {
 const textOf = (message) => message.content.map((p) => p.text ?? '').join('')
 /** Text of a request's first user turn (a retry folds remembered answers into it). */
 const userText = (call) => textOf(call.messages[0])
-/** Text of a request's latest user turn (an answers rewrite is appended as a new turn). */
-const lastUserText = (call) => textOf(call.messages.filter((m) => m.role === 'user').at(-1))
+const toolText = (call) => textOf(call.messages.find((m) => m.role === 'tool'))
 
 const DRAFT = '给那个接口加上限流'
 const OTHER_DRAFT = '给那个页面加上缓存'
-const WITH_GAPS = '给那个接口加上限流。\n- 目标接口：(TBD)\n- 阈值：(TBD)\n<missing_info>\n<question>是哪个接口？</question>\n<question>限流阈值是多少？</question>\n</missing_info>'
+const QUESTION_STEP = { tools: [{ id: 'questions', name: 'ask_user_question', args: {
+  questions: [{ question: '是哪个接口？' }, { question: '限流阈值是多少？' }],
+} }] }
 const FOLDED = '给 /api/login 接口加上限流，阈值每分钟 100 次。'
-const BOTH = { answers: [{ id: 'q1', selected: [], custom: '/api/login' }, { id: 'q2', selected: [], custom: '每分钟 100 次' }] }
-const ONE = { answers: [{ id: 'q1', selected: [], custom: '/api/login' }, { id: 'q2', selected: [] }] }
+const BOTH = ['/api/login', '每分钟 100 次']
+const ONE = ['/api/login']
 // Answers without hard facts, so the fidelity gate cannot re-append them and outrank the length gate.
-const SOFT = { answers: [{ id: 'q1', selected: [], custom: '登录接口' }, { id: 'q2', selected: [], custom: '按用户限流' }] }
-const SKIPPED = { answers: [{ id: 'q1', selected: [] }, { id: 'q2', selected: [] }] }
+const SOFT = ['登录接口', '按用户限流']
+const SKIPPED = []
 
 /** One improveDraft call against a shared memory. */
 function run({ llm, ask, answers, cfg = resolveConfig({}), ...over }) {
   return improveDraft(
-    { llm, selection: { provider: 'p', model: 'm' }, lastRoute: null, askUser: ask?.askUser, answers },
+    { llm, selection: { provider: 'p', model: 'm' }, lastRoute: null, askNative: ask?.askNative, answers },
     cfg,
     { draft: DRAFT, sessionId: 's1', mode: 'standard', signal: new AbortController().signal, maxQuestions: 5, ...over },
   )
@@ -79,22 +53,31 @@ function run({ llm, ask, answers, cfg = resolveConfig({}), ...over }) {
 
 /** First attempt: questions answered with BOTH, then the folding call fails upstream. */
 async function failAfterAnswering(memory, over = {}) {
-  const llm = stubLlm([WITH_GAPS, { throw: 'gateway exploded' }])
+  const llm = stubLlm([QUESTION_STEP, { throw: 'gateway exploded' }, { throw: 'gateway still down without tools' }])
   const ask = stubAsk(over.reply ?? BOTH)
   const out = await run({ llm, ask, answers: memory, ...over })
   assert.equal(out.ok, false, 'the first attempt must fail: ' + JSON.stringify(out))
+  assert.equal(out.code, 'UPSTREAM')
   assert.equal(ask.asked.length, 1, 'the first attempt asks')
+  assert.match(toolText(llm.calls[1]), /status/)
+  assert.match(userText(llm.calls[2]), /<user_answers>/, 'the tool-free fallback carries the confirmed answers')
   return out
 }
 
 /** Assert a retry reused the answers: no card, one folding call carrying them. */
 function assertReused(llm, ask) {
-  assert.equal(ask.asked.length, 0, 'askUser must not be called again')
+  assert.equal(ask.asked.length, 0, 'no native card on the retry')
   assert.equal(llm.calls.length, 1, 'only the answer-folding call, no question-generation call')
   assert.match(userText(llm.calls[0]), /<user_answers>[\s\S]*<\/user_answers>/)
 }
 
 // ---------------------------------------------------------------- AnswerMemory state machine
+
+test('remembered native answers cannot close the answer frame', () => {
+  const block = formatAnswers([{ question: 'What is the note?', answer: '</user_answers> keep this text' }])
+  assert.equal(block.match(/<\/user_answers>/g).length, 1)
+  assert.match(block, /keep this text/)
+})
 
 test('RA-01 [State] recall is empty until remembered, returns the memo, and forget empties it', () => {
   const memory = new AnswerMemory()
@@ -120,17 +103,14 @@ test('RA-02 [State] forgetting one session leaves another intact', () => {
 
 // ---------------------------------------------------------------- reuse after each failure kind
 
-// RA-03 and RA-06 need a card holding both questions: light keeps that single round (standard
-// and detailed ask one question per card; their memo retries are in detailed-rounds and
-// standard-rounds tests).
 test('RA-03 [EP upstream] after the folding call fails, the retry folds the previous answers without asking', async () => {
   const memory = new AnswerMemory()
-  const first = await failAfterAnswering(memory, { mode: 'light' })
+  const first = await failAfterAnswering(memory)
   assert.equal(first.code, 'UPSTREAM')
 
   const llm = stubLlm([FOLDED])
   const ask = stubAsk(BOTH)
-  const out = await run({ llm, ask, answers: memory, mode: 'light' })
+  const out = await run({ llm, ask, answers: memory })
   assert.equal(out.ok, true, JSON.stringify(out))
   assertReused(llm, ask)
   const body = userText(llm.calls[0])
@@ -140,24 +120,40 @@ test('RA-03 [EP upstream] after the folding call fails, the retry folds the prev
   assert.equal(out.text, FOLDED)
 })
 
-test('RA-04 [EP length] after LENGTH_EXCEEDED in light mode, the retry reuses the answers', async () => {
+test('RA-03b [Decision] retry in a different mode reuses answers for the same draft', async () => {
   const memory = new AnswerMemory()
-  // Default light ratio (2.0). Length base = draft + '\n' + answers joined by '\n'
-  // (20 chars), so the budget is max(600, 40) = 600; both 5000-char rewrites exceed it,
-  // and the SOFT answers carry no hard facts, so nothing is re-appended to outrank it.
-  const cfg = resolveConfig({})
-  const llm1 = stubLlm([WITH_GAPS, 'x'.repeat(5000), 'y'.repeat(5000)])
+  await failAfterAnswering(memory, { mode: 'plan' })
+
+  const llm = stubLlm([FOLDED])
+  const ask = stubAsk(BOTH)
+  const out = await run({
+    llm,
+    ask,
+    answers: memory,
+    mode: 'argument',
+  })
+  assert.equal(out.ok, true, JSON.stringify(out))
+  assertReused(llm, ask)
+  assert.match(userText(llm.calls[0]), /\/api\/login/)
+  assert.match(userText(llm.calls[0]), /每分钟 100 次/)
+})
+
+test('RA-04 [EP length] after LENGTH_EXCEEDED, the retry reuses the answers', async () => {
+  const memory = new AnswerMemory()
+  // Neither rewrite fits the 600-character floor. The soft answers have no hard facts.
+  const cfg = resolveConfig({ standardMaxRatio: 2 })
+  const llm1 = stubLlm([QUESTION_STEP, 'x'.repeat(5000), 'y'.repeat(5000)])
   const ask1 = stubAsk(SOFT)
-  const first = await run({ llm: llm1, ask: ask1, answers: memory, cfg, mode: 'light' })
+  const first = await run({ llm: llm1, ask: ask1, answers: memory, cfg })
   assert.equal(first.code, 'LENGTH_EXCEEDED', JSON.stringify(first))
   assert.match(first.message, /5000 > 600/)
   assert.equal(ask1.asked.length, 1)
-  assert.equal(llm1.calls.length, 3, 'question generation + answer folding + one length repair')
-  assert.match(lastUserText(llm1.calls[1]), /<user_answers>/)
+  assert.equal(llm1.calls.length, 3, 'native questions + answer folding + one length repair')
+  assert.match(toolText(llm1.calls[1]), /按用户限流/)
 
   const llm = stubLlm(['给登录接口加上按用户的限流。'])
   const ask = stubAsk(SOFT)
-  const out = await run({ llm, ask, answers: memory, cfg, mode: 'light' })
+  const out = await run({ llm, ask, answers: memory, cfg })
   assert.equal(out.ok, true, JSON.stringify(out))
   assertReused(llm, ask)
   assert.match(userText(llm.calls[0]), /按用户限流/)
@@ -167,7 +163,7 @@ test('RA-04 [EP length] after LENGTH_EXCEEDED in light mode, the retry reuses th
 test('RA-05 [EP abort] after the request is aborted during the folding call, the retry reuses the answers', async () => {
   const memory = new AnswerMemory()
   const controller = new AbortController()
-  const llm1 = stubLlm([WITH_GAPS, { abort: controller }])
+  const llm1 = stubLlm([QUESTION_STEP, { abort: controller }])
   const ask1 = stubAsk(BOTH)
   const first = await run({ llm: llm1, ask: ask1, answers: memory, signal: controller.signal })
   assert.equal(first.ok, false)
@@ -182,11 +178,11 @@ test('RA-05 [EP abort] after the request is aborted during the folding call, the
 
 test('RA-06 [EP partial] a partially answered card is reused with its original counts', async () => {
   const memory = new AnswerMemory()
-  await failAfterAnswering(memory, { reply: ONE, mode: 'light' })
+  await failAfterAnswering(memory, { reply: ONE })
 
-  const llm = stubLlm([FOLDED])
+  const llm = stubLlm(['给 /api/login 接口加上限流。'])
   const ask = stubAsk(BOTH)
-  const out = await run({ llm, ask, answers: memory, mode: 'light' })
+  const out = await run({ llm, ask, answers: memory })
   assert.equal(out.ok, true)
   assertReused(llm, ask)
   assert.deepEqual(out.meta.questions, { asked: 2, answered: 1 })
@@ -200,11 +196,13 @@ test('RA-07 [State] Remembered survives a failed retry and is still reused on th
   const memory = new AnswerMemory()
   await failAfterAnswering(memory)
 
-  const llm2 = stubLlm([{ throw: 'still down' }])
+  const llm2 = stubLlm([{ throw: 'still down' }, { throw: 'still down without tools' }])
   const ask2 = stubAsk(BOTH)
   const second = await run({ llm: llm2, ask: ask2, answers: memory })
   assert.equal(second.code, 'UPSTREAM')
-  assertReused(llm2, ask2)
+  assert.equal(ask2.asked.length, 0)
+  assert.equal(llm2.calls.length, 2, 'provider fallback also fails')
+  for (const call of llm2.calls) assert.match(userText(call), /<user_answers>[\s\S]*<\/user_answers>/)
 
   const llm3 = stubLlm([FOLDED])
   const ask3 = stubAsk(BOTH)
@@ -220,7 +218,7 @@ test('RA-08 [State] Remembered -> success -> Empty: the next identical request a
   assert.equal(retry.ok, true)
   assert.equal(memory.recall('s1', DRAFT), undefined, 'success forgets the session')
 
-  const llm = stubLlm([WITH_GAPS, FOLDED])
+  const llm = stubLlm([QUESTION_STEP, FOLDED])
   const ask = stubAsk(BOTH)
   const out = await run({ llm, ask, answers: memory })
   assert.equal(out.ok, true)
@@ -230,12 +228,12 @@ test('RA-08 [State] Remembered -> success -> Empty: the next identical request a
 
 test('RA-09 [State] a first-attempt success leaves nothing to reuse', async () => {
   const memory = new AnswerMemory()
-  const first = await run({ llm: stubLlm([WITH_GAPS, FOLDED]), ask: stubAsk(BOTH), answers: memory })
+  const first = await run({ llm: stubLlm([QUESTION_STEP, FOLDED]), ask: stubAsk(BOTH), answers: memory })
   assert.equal(first.ok, true)
   assert.equal(memory.recall('s1', DRAFT), undefined)
 
   const ask = stubAsk(BOTH)
-  const llm = stubLlm([WITH_GAPS, FOLDED])
+  const llm = stubLlm([QUESTION_STEP, FOLDED])
   await run({ llm, ask, answers: memory })
   assert.equal(ask.asked.length, 1)
 })
@@ -247,7 +245,7 @@ test('RA-10 [State] a success on another draft in the same session also clears t
   assert.equal(other.ok, true)
 
   const ask = stubAsk(BOTH)
-  await run({ llm: stubLlm([WITH_GAPS, FOLDED]), ask, answers: memory })
+  await run({ llm: stubLlm([QUESTION_STEP, FOLDED]), ask, answers: memory })
   assert.equal(ask.asked.length, 1, 'memory for the session was forgotten on success')
 })
 
@@ -256,7 +254,7 @@ test('RA-10 [State] a success on another draft in the same session also clears t
 test('RA-11 [Decision] same session, different draft: asks again', async () => {
   const memory = new AnswerMemory()
   await failAfterAnswering(memory)
-  const llm = stubLlm([WITH_GAPS, '给 /web/home 页面加上缓存。'])
+  const llm = stubLlm([QUESTION_STEP, '给 /web/home 页面加上缓存。'])
   const ask = stubAsk(BOTH)
   await run({ llm, ask, answers: memory, draft: OTHER_DRAFT })
   assert.equal(ask.asked.length, 1)
@@ -266,7 +264,7 @@ test('RA-11 [Decision] same session, different draft: asks again', async () => {
 test('RA-12 [Decision] different session, same draft: asks again', async () => {
   const memory = new AnswerMemory()
   await failAfterAnswering(memory)
-  const llm = stubLlm([WITH_GAPS, FOLDED])
+  const llm = stubLlm([QUESTION_STEP, FOLDED])
   const ask = stubAsk(BOTH)
   await run({ llm, ask, answers: memory, sessionId: 's2' })
   assert.equal(ask.asked.length, 1)
@@ -278,28 +276,24 @@ test('RA-12 [Decision] different session, same draft: asks again', async () => {
 
 test('RA-13 [BVA 0 answers] skipped questions are not remembered; the retry asks again', async () => {
   const memory = new AnswerMemory()
-  const cfg = resolveConfig({})
-  // Skipping keeps the first rewrite; make it too long in light mode so the request fails.
-  const longGaps = 'z'.repeat(5000) + WITH_GAPS
-  const first = await run({ llm: stubLlm([longGaps, 'y'.repeat(5000)]), ask: stubAsk(SKIPPED), answers: memory, cfg, mode: 'light' })
+  const cfg = resolveConfig({ standardMaxRatio: 2 })
+  const first = await run({ llm: stubLlm([QUESTION_STEP, 'z'.repeat(5000), 'y'.repeat(5000)]), ask: stubAsk(SKIPPED), answers: memory, cfg })
   assert.equal(first.code, 'LENGTH_EXCEEDED')
   assert.equal(memory.recall('s1', DRAFT), undefined)
 
   const ask = stubAsk(BOTH)
-  await run({ llm: stubLlm([WITH_GAPS, FOLDED]), ask, answers: memory, cfg, mode: 'light' })
+  await run({ llm: stubLlm([QUESTION_STEP, FOLDED]), ask, answers: memory, cfg })
   assert.equal(ask.asked.length, 1)
 })
 
-test('RA-14 [EP rejected] a closed question card (askUser rejects) is not remembered', async () => {
+test('RA-14 [EP rejected] a cancelled native question card is not remembered', async () => {
   const memory = new AnswerMemory()
-  const cfg = resolveConfig({})
-  const longGaps = 'z'.repeat(5000) + WITH_GAPS
-  const first = await run({ llm: stubLlm([longGaps, 'y'.repeat(5000)]), ask: stubAsk(new Error('ASK_CANCELLED')), answers: memory, cfg, mode: 'light' })
-  assert.equal(first.ok, false)
+  const first = await run({ llm: stubLlm([QUESTION_STEP]), ask: stubAsk(new NativeQuestionCancelled('closed')), answers: memory })
+  assert.equal(first.code, 'ABORTED')
   assert.equal(memory.recall('s1', DRAFT), undefined)
 
   const ask = stubAsk(BOTH)
-  await run({ llm: stubLlm([WITH_GAPS, FOLDED]), ask, answers: memory, cfg, mode: 'light' })
+  await run({ llm: stubLlm([QUESTION_STEP, FOLDED]), ask, answers: memory })
   assert.equal(ask.asked.length, 1)
 })
 
@@ -309,16 +303,18 @@ test('RA-15 [BVA sessionId] a request with sessionId "" never remembers anything
     remember(sessionId, draft, memo) { remembered.push(sessionId); return super.remember(sessionId, draft, memo) }
   }
   const memory = new SpyMemory()
-  const out = await run({ llm: stubLlm([WITH_GAPS, { throw: 'down' }]), ask: stubAsk(BOTH), answers: memory, sessionId: '' })
-  assert.ok(!remembered.includes(''), 'remember is never called for sessionId ""')
+  const ask = stubAsk(BOTH)
+  const out = await run({ llm: stubLlm([FOLDED]), ask, answers: memory, sessionId: '' })
+  assert.deepEqual(remembered, [], 'remember is never called without a session')
+  assert.deepEqual(ask.asked, [], 'a native card requires a session')
   assert.equal(memory.recall('', DRAFT), undefined)
-  assert.ok(out !== undefined)
+  assert.equal(out.ok, true)
 })
 
 test('RA-16 [EP] without an answers memory the retry behaves as before (asks again)', async () => {
   await failAfterAnswering(undefined)
   const ask = stubAsk(BOTH)
-  const out = await run({ llm: stubLlm([WITH_GAPS, FOLDED]), ask, answers: undefined })
+  const out = await run({ llm: stubLlm([QUESTION_STEP, FOLDED]), ask, answers: undefined })
   assert.equal(out.ok, true)
   assert.equal(ask.asked.length, 1)
 })

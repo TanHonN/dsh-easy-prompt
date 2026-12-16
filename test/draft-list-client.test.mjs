@@ -10,9 +10,17 @@ const { act } = TestRenderer
 
 async function loadClient(storage = new Map()) {
   let captured
+  const listeners = new Map()
   globalThis.window = {
     __ModuleLoader__: { load: (module) => { captured = module } },
     localStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value) } },
+    addEventListener(type, listener) {
+      const set = listeners.get(type) ?? new Set()
+      set.add(listener)
+      listeners.set(type, set)
+    },
+    removeEventListener(type, listener) { listeners.get(type)?.delete(listener) },
+    dispatchEvent(event) { for (const listener of listeners.get(event.type) ?? []) listener(event) },
   }
   await import('../lib/client.js?draft-list=' + String(Date.now()) + Math.random())
   return captured.factory((id) => {
@@ -29,6 +37,7 @@ function composer(sessionId = 'draft-session') {
   const notices = []
   const beganCommands = []
   const submittedClaims = []
+  const focusCalls = []
   let occurrenceId = 0
 
   const detectOffsetToText = (offset) => {
@@ -59,10 +68,6 @@ function composer(sessionId = 'draft-session') {
   }
   const actions = {
     setDraft: updateDraft,
-    captureInsertion: () => {
-      const caret = textOffsetToDetect(state.draft.length)
-      return { start: caret, end: caret, draftRev: state.draftRev }
-    },
     insertText: (text, span) => {
       if (span.draftRev !== state.draftRev || state.phase !== 'plain') return false
       const start = detectOffsetToText(span.start)
@@ -106,7 +111,7 @@ function composer(sessionId = 'draft-session') {
       state.claim = undefined
       state.phase = 'sending'
     },
-    focus() {},
+    focus() { focusCalls.push(true) },
     notify: (level, text) => { notices.push({ level, text }) },
   }
   const props = () => ({
@@ -130,10 +135,10 @@ function composer(sessionId = 'draft-session') {
     state.occurrences = []
     state.claim = undefined
   }
-  return { state, submissions, notices, beganCommands, submittedClaims, actions, sessionInput, props, resolveClaim, setText, settleFailure, settleSuccess }
+  return { state, submissions, notices, beganCommands, submittedClaims, focusCalls, actions, sessionInput, props, resolveClaim, setText, settleFailure, settleSuccess }
 }
 
-async function boot(c, storage, multiDraftsEnabled = true) {
+async function boot(c, storage, multiDraftsEnabled = true, createNodeMock = () => null) {
   const module = await loadClient(storage)
   const registered = []
   const scope = {}
@@ -174,20 +179,82 @@ async function boot(c, storage, multiDraftsEnabled = true) {
   const injected = entry.options.inject('draft-session')
   let renderer
   const render = async () => act(async () => {
-    if (renderer === undefined) renderer = TestRenderer.create(React.createElement(entry.component, { ...injected, ...c.props() }))
+    if (renderer === undefined) renderer = TestRenderer.create(React.createElement(entry.component, { ...injected, ...c.props() }), { createNodeMock })
     else renderer.update(React.createElement(entry.component, { ...injected, ...c.props() }))
   })
   const rows = () => renderer.root.findAll((node) => node.type === 'li' && node.props.className === 'dsep-draft-row')
   const buttons = (row) => row.findAll((node) => node.type === 'button')
-  const click = (button) => act(async () => { button.props.onClick() })
+  const rowText = (i) => rows()[i].findByProps({ className: 'dsep-draft-text' }).children[0]
+  const preview = (i) => buttons(rows()[i]).find((button) => button.props.className === 'dsep-draft-preview')
+  const click = (button) => act(async () => { if (!button.props.disabled) button.props.onClick() })
   await render()
   const unmountNow = () => {
     renderer.unmount()
     renderer = undefined
   }
   const unmount = () => act(async () => { unmountNow() })
-  return { renderer, render, rows, buttons, click, unmount, unmountNow, setMultiDraftsEnabled: (enabled) => configForm.set('multiDraftsEnabled', enabled) }
+  return { renderer, render, rows, buttons, rowText, preview, click, unmount, unmountNow, setMultiDraftsEnabled: (enabled) => configForm.set('multiDraftsEnabled', enabled) }
 }
+
+test('Ctrl+[ cycles drafts from the composer and list, wraps, and ignores unrelated or consumed keys', async () => {
+  const c = composer()
+  const listFocus = { insideDraftList: true, closest: () => null }
+  const seat = {}
+  const root = {
+    isConnected: true,
+    contains: (target) => target?.insideDraftList === true,
+    closest: (selector) => selector === '[data-composer-seat]' ? seat : null,
+  }
+  const editor = { closest: (selector) => {
+    if (['[data-composer-input][contenteditable="true"]', '[data-composer-input="true"]', '[contenteditable="true"]'].includes(selector)) return editor
+    if (selector === '[data-composer-seat]') return seat
+    return null
+  } }
+  const ui = await boot(c, undefined, true, (element) => element.props.className === 'dsep-drafts' ? root : null)
+  const press = async (target, extra = {}) => {
+    let preventedByShortcut = false
+    const event = {
+      type: 'keydown', target, code: 'BracketLeft', key: '[', ctrlKey: true, defaultPrevented: false,
+      preventDefault() { preventedByShortcut = true; this.defaultPrevented = true }, repeat: false, ...extra,
+    }
+    await act(async () => { globalThis.window.dispatchEvent(event); await Promise.resolve() })
+    return preventedByShortcut
+  }
+  try {
+    c.setText('First draft')
+    await ui.render()
+    await ui.click(ui.preview(1))
+    c.setText('Second draft')
+    await ui.render()
+    assert.deepEqual(ui.rows().map((_, i) => ui.rowText(i)), ['First draft', 'Second draft', 'draftEmpty'])
+
+    assert.equal(await press(editor), true)
+    assert.equal(c.state.draft, '', 'the next item is the single blank draft')
+    assert.equal(ui.preview(2).props['aria-current'], true)
+    assert.equal(c.focusCalls.length, 2, 'the shortcut reuses the existing composer focus behavior')
+    c.setText('Third draft')
+    await ui.render()
+    assert.deepEqual(ui.rows().map((_, i) => ui.rowText(i)), ['First draft', 'Second draft', 'Third draft', 'draftEmpty'])
+
+    assert.equal(await press(listFocus), true)
+    assert.equal(c.state.draft, '', 'the first shortcut advances from the last content draft to the blank slot')
+    assert.equal(ui.preview(3).props['aria-current'], true)
+    assert.equal(await press(listFocus), true)
+    assert.equal(c.state.draft, 'First draft', 'the shortcut wraps from the last item to the first')
+    assert.equal(ui.preview(0).props['aria-current'], true)
+    assert.equal(await press(editor), true)
+    assert.equal(c.state.draft, 'Second draft')
+
+    assert.equal(await press({ closest: () => null }), false, 'other UI does not trigger draft switching')
+    const foreignSeat = {}
+    const foreignEditor = { closest: (selector) => ['[data-composer-input][contenteditable="true"]', '[data-composer-input="true"]', '[contenteditable="true"]'].includes(selector)
+      ? foreignEditor : selector === '[data-composer-seat]' ? foreignSeat : null }
+    assert.equal(await press(foreignEditor), false, 'a different conversation composer is ignored')
+    assert.equal(await press(editor, { defaultPrevented: true }), false, 'an earlier DSH handler keeps the key')
+    assert.equal(await press(editor, { isComposing: true }), false, 'IME composition keeps the key')
+    assert.equal(c.state.draft, 'Second draft')
+  } finally { await ui.unmount() }
+})
 
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
 
@@ -196,7 +263,7 @@ test('multi-draft list is hidden when disabled and can be toggled without losing
   const ui = await boot(c, undefined, false)
   assert.equal(ui.rows().length, 0)
   await act(async () => { await ui.setMultiDraftsEnabled(true) })
-  assert.equal(ui.rows().length, 2)
+  assert.equal(ui.rows().length, 1)
   c.setText('Keep this draft')
   await ui.render()
   assert.equal(ui.rows()[0].findByProps({ className: 'dsep-draft-text' }).children[0], 'Keep this draft')
@@ -207,54 +274,85 @@ test('multi-draft list is hidden when disabled and can be toggled without losing
   await ui.unmount()
 })
 
-test('draft list keeps two slots, autosaves, loads, inserts without switching, and deletes', async () => {
+test('drafts start with one blank and keep exactly one blank while switching and clearing', async () => {
   const c = composer()
   const ui = await boot(c)
-  assert.equal(ui.rows().length, 2, 'at least two draft slots are shown')
-  assert.equal(ui.buttons(ui.rows()[0])[0].props.disabled, true, 'the active draft is already loaded')
+  assert.deepEqual(ui.rows().map((_, i) => ui.rowText(i)), ['draftEmpty'])
+  assert.equal(ui.preview(0).props['aria-current'], true)
+  assert.equal(ui.rows()[0].props['data-active'], 'true', 'the current row carries its selected state')
 
-  await act(async () => { c.setText('First task') })
+  c.setText('First task')
   await ui.render()
-  assert.equal(ui.rows().length, 2, 'the pre-existing second blank remains available')
-  assert.equal(ui.rows()[0].findByProps({ className: 'dsep-draft-text' }).children[0], 'First task')
+  assert.deepEqual(ui.rows().map((_, i) => ui.rowText(i)), ['First task', 'draftEmpty'])
+  for (const row of ui.rows()) {
+    assert.deepEqual(ui.buttons(row).map((button) => button.props.className), ['dsep-draft-preview'], 'each row exposes only the draft switch')
+  }
 
-  await ui.click(ui.buttons(ui.rows()[1])[0])
+  await ui.click(ui.preview(1))
   await ui.render()
-  assert.equal(c.state.draft, '', 'loading the blank saves the first draft and clears the native editor')
-  assert.equal(ui.rows()[0].findByProps({ className: 'dsep-draft-text' }).children[0], 'First task')
+  assert.equal(c.state.draft, '')
+  assert.equal(ui.rowText(0), 'First task', 'switching autosaves the first draft')
+  assert.deepEqual(ui.rows().map((row) => row.props['data-active']), ['false', 'true'], 'the current-row highlight follows the switch')
+  assert.equal(ui.preview(0).props['aria-current'], undefined)
+  assert.equal(ui.preview(1).props['aria-current'], true)
+  assert.equal(c.focusCalls.length, 1, 'switching puts the focus back in the composer')
+  assert.deepEqual(c.submissions, [], 'selecting a row never submits it')
 
-  await act(async () => { c.setText('Second task') })
+  c.setText('Second task')
   await ui.render()
-  await ui.click(ui.buttons(ui.rows()[0])[1])
-  await ui.render()
-  assert.equal(c.state.draft, 'Second taskFirst task', 'Insert writes at the native caret')
-  assert.equal(ui.rows()[1].props['data-active'], 'true', 'Insert does not change the active draft')
+  assert.deepEqual(ui.rows().map((_, i) => ui.rowText(i)), ['First task', 'Second task', 'draftEmpty'])
 
-  await ui.click(ui.buttons(ui.rows()[0])[3])
+  c.setText('')
   await ui.render()
-  assert.equal(ui.rows().length, 2, 'deleting a non-active draft preserves the two-slot minimum')
-  assert.equal(c.state.draft, 'Second taskFirst task', 'deleting another row leaves the current composer untouched')
+  assert.deepEqual(ui.rows().map((_, i) => ui.rowText(i)), ['First task', 'draftEmpty'])
+  assert.equal(ui.preview(1).props['aria-current'], true, 'the cleared active slot replaces the spare')
+  await ui.click(ui.preview(0))
+  c.setText('')
+  await ui.render()
+  assert.deepEqual(ui.rows().map((_, i) => ui.rowText(i)), ['draftEmpty'])
+  assert.equal(ui.preview(0).props['aria-current'], true)
 })
 
-test('a send that the native input refuses immediately does not delete or strand the draft', async () => {
+test('Enter selects a draft only when released and never submits it', async () => {
   const c = composer()
-  c.sessionInput.submit = () => { c.submissions.push({ mode: 'queue', source: 'click' }) }
   const ui = await boot(c)
-  c.setText('Keep when submit is refused')
+  c.setText('Keep editing this')
   await ui.render()
-  await ui.click(ui.buttons(ui.rows()[0])[2])
-  await ui.render()
-  assert.equal(ui.rows()[0].findByProps({ className: 'dsep-draft-text' }).children[0], 'Keep when submit is refused')
-  assert.equal(ui.buttons(ui.rows()[0])[2].props.disabled, false, 'the draft remains available for retry')
-  assert.equal(c.state.draft, 'Keep when submit is refused')
+  let prevented = 0
+  const enter = { key: 'Enter', nativeEvent: {}, preventDefault: () => { prevented++ } }
+  await act(async () => { ui.preview(1).props.onKeyUp(enter) })
+  assert.equal(c.focusCalls.length, 0, 'a release that started elsewhere must not load a draft')
+  await act(async () => {
+    ui.preview(1).props.onKeyDown(enter)
+    ui.preview(1).props.onKeyDown({ ...enter, repeat: true })
+  })
+  assert.equal(c.state.draft, 'Keep editing this', 'the down event and its repeats must not move focus')
+  assert.equal(c.focusCalls.length, 0)
+  await act(async () => { ui.preview(1).props.onKeyUp(enter) })
+  assert.equal(c.state.draft, '')
+  assert.equal(c.focusCalls.length, 1)
+  assert.equal(prevented, 3)
+  assert.deepEqual(c.submissions, [])
 })
 
-test('load and send are disabled when the host exposes no draft writer', async () => {
+test('switching saves the latest native draft even if its preview has not rendered yet', async () => {
+  const c = composer()
+  const ui = await boot(c)
+  c.setText('Visible draft')
+  await ui.render()
+  c.setText('Latest native edit')
+  await ui.click(ui.preview(1))
+  await ui.render()
+  assert.deepEqual(ui.rows().map((_, i) => ui.rowText(i)), ['Latest native edit', 'draftEmpty'])
+  assert.equal(c.state.draft, '')
+})
+
+test('draft selection is disabled when the host exposes no draft writer', async () => {
   const c = composer()
   const ui = await boot(c)
   c.setText('First saved prompt')
   await ui.render()
-  await ui.click(ui.buttons(ui.rows()[1])[0])
+  await ui.click(ui.preview(1))
   await ui.render()
   c.setText('Current prompt')
   await ui.render()
@@ -263,89 +361,54 @@ test('load and send are disabled when the host exposes no draft writer', async (
   c.props = () => ({ ...originalProps(), inputActions: {}, sessionInput: undefined, inputTriggers: undefined })
   await ui.render()
 
-  assert.equal(ui.buttons(ui.rows()[0])[0].props.disabled, true, 'load cannot pretend to replace the native draft')
-  assert.equal(ui.buttons(ui.rows()[0])[2].props.disabled, true, 'send cannot submit a draft it cannot install first')
-  assert.equal(ui.buttons(ui.rows()[1])[3].props.disabled, true, 'delete cannot remove the active draft without a replacement writer')
+  assert.equal(ui.preview(0).props.disabled, true)
+  assert.equal(c.state.draft, 'Current prompt')
 })
 
-test('Insert restores semantic references and leaves the active composer draft selected', async () => {
+test('native send keeps failed drafts and folds a committed draft into one blank without loading another', async () => {
   const c = composer()
   const ui = await boot(c)
-  const ref = { source: 'file', ref: '/tmp/item', offset: 7, length: 5, label: 'item', clipboardText: '@item' }
-  c.state.draft = 'source @item,next'
-  c.state.draftRev += 1
-  c.state.occurrences = [{ ...ref, occurrenceId: 1 }]
+  c.setText('Keep this prompt')
+  await ui.render()
+  await ui.click(ui.preview(1))
+  c.setText('Send this prompt')
   await ui.render()
 
-  await ui.click(ui.buttons(ui.rows()[1])[0])
+  c.sessionInput.submit('queue', 'enter')
   await ui.render()
-  c.setText('Keep ')
-  await ui.render()
-  await ui.click(ui.buttons(ui.rows()[0])[1])
-  await ui.render()
-
-  assert.equal(c.state.draft, 'Keep source @item,next', 'protective native spacing is removed after the reference chip is inserted')
-  assert.equal(c.state.occurrences.length, 1)
-  assert.equal(c.state.occurrences[0].offset, 12)
-  assert.equal(ui.rows()[1].props['data-active'], 'true', 'Insert does not switch the active draft')
-})
-
-test('send removes only an accepted draft and retains a failed draft', async () => {
-  const c = composer()
-  const ui = await boot(c)
-  await act(async () => { c.setText('Send this prompt') })
-  await ui.render()
-  await ui.click(ui.buttons(ui.rows()[1])[0])
-  await ui.render()
-  await act(async () => { c.setText('Keep this prompt') })
-  await ui.render()
-  assert.equal(ui.rows().length, 3, 'filling the last blank appends a new one')
-
-  await ui.click(ui.buttons(ui.rows()[0])[2])
-  assert.deepEqual(c.submissions[0], { mode: 'queue', source: 'click' })
-  await ui.render()
-  assert.equal(ui.rows()[0].props['data-active'], 'true')
+  assert.equal(ui.preview(0).props.disabled, true, 'switching is disabled while DSH submits')
   c.settleFailure()
   await ui.render()
-  assert.equal(ui.rows().length, 3, 'failed send remains in the list')
-  assert.equal(ui.rows()[0].findByProps({ className: 'dsep-draft-text' }).children[0], 'Send this prompt')
-  assert.equal(ui.buttons(ui.rows()[0])[2].props.disabled, false, 'retry becomes available after failure')
+  assert.deepEqual(ui.rows().map((_, i) => ui.rowText(i)), ['Keep this prompt', 'Send this prompt', 'draftEmpty'])
+  assert.equal(c.state.draft, 'Send this prompt')
 
-  await ui.click(ui.buttons(ui.rows()[0])[2])
-  await ui.render()
+  c.sessionInput.submit('queue', 'click')
   c.settleSuccess()
   await ui.render()
-  await flush()
-  assert.equal(ui.rows().length, 2, 'accepted send removes only the sent draft')
-  assert.equal(ui.rows()[0].findByProps({ className: 'dsep-draft-text' }).children[0], 'Keep this prompt')
-  assert.equal(c.state.draft, 'Keep this prompt', 'the remaining draft is restored into the native composer')
+  assert.deepEqual(ui.rows().map((_, i) => ui.rowText(i)), ['Keep this prompt', 'draftEmpty'])
+  assert.equal(c.state.draft, '', 'settlement must not load another prompt into the editor')
+  assert.equal(ui.preview(1).props['aria-current'], true)
+  assert.deepEqual(c.submissions, [{ mode: 'queue', source: 'enter' }, { mode: 'queue', source: 'click' }])
 })
 
-test('an accepted send settles after the draft panel remounts', async () => {
+test('a native send accepted while the panel is unmounted leaves the other drafts intact', async () => {
   const c = composer()
   const ui = await boot(c)
-  c.setText('Sent while the panel is away')
-  await ui.render()
-  await ui.click(ui.buttons(ui.rows()[1])[0])
-  await ui.render()
   c.setText('Keep for after send')
   await ui.render()
-
-  const sendButton = ui.buttons(ui.rows()[0])[2]
-  await act(async () => {
-    sendButton.props.onClick()
-    ui.unmountNow()
-  })
-  assert.equal(c.state.phase, 'sending', 'the native composer owns the in-flight send')
+  await ui.click(ui.preview(1))
+  c.setText('Sent while the panel is away')
+  await ui.render()
+  c.sessionInput.submit('queue', 'enter')
+  await ui.unmount()
   c.settleSuccess()
   await ui.render()
 
-  assert.equal(ui.rows().length, 2, 'the accepted draft is removed when the panel resumes observing')
-  assert.equal(ui.rows()[0].findByProps({ className: 'dsep-draft-text' }).children[0], 'Keep for after send')
-  assert.equal(c.state.draft, 'Keep for after send', 'the next draft is restored after remount')
+  assert.deepEqual(ui.rows().map((_, i) => ui.rowText(i)), ['Keep for after send', 'draftEmpty'])
+  assert.equal(c.state.draft, '')
 })
 
-test('claimed commands remain intact during a failed native send', async () => {
+test('a transient empty composer during native sending does not prune the saved active draft', async () => {
   const c = composer()
   const ui = await boot(c)
   c.state.draft = '/goal keep this command'
@@ -353,24 +416,24 @@ test('claimed commands remain intact during a failed native send', async () => {
   c.state.claim = { token: '/goal ' }
   c.state.draftRev += 1
   await ui.render()
-  assert.equal(ui.buttons(ui.rows()[0])[2].props.disabled, false, 'a claimed native command can be sent from its draft row')
 
-  await ui.click(ui.buttons(ui.rows()[0])[2])
-  await flush()
-  assert.equal(c.state.phase, 'sending')
-  assert.equal(c.state.claim, undefined, 'the host clears its transient claim while sending')
+  c.sessionInput.submit('queue', 'enter')
+  c.state.draft = ''
   await ui.render()
-  assert.equal(ui.rows()[0].findByProps({ className: 'dsep-draft-text' }).children[0], '/goal keep this command',
-    'the frozen preview does not overwrite its command snapshot while the host hides the claim')
+  assert.deepEqual(ui.rows().map((_, i) => ui.rowText(i)), ['/goal keep this command', 'draftEmpty'])
+
+  c.state.draft = '/goal keep this command'
   c.settleFailure()
   await ui.render()
   assert.equal(c.state.phase, 'claimed')
-  assert.equal(c.state.claim?.token, '/goal ')
-  assert.equal(ui.rows()[0].findByProps({ className: 'dsep-draft-text' }).children[0], '/goal keep this command')
-  assert.equal(ui.buttons(ui.rows()[0])[2].props.disabled, false, 'claimed draft can be retried after failure')
+  assert.equal(ui.rowText(0), '/goal keep this command')
+  await ui.click(ui.preview(1))
+  await ui.click(ui.preview(0))
+  await flush()
+  assert.equal(c.state.claim?.token, '/goal ', 'switching back still restores the native claim')
 })
 
-test('sending a non-active slash draft restores its native command claim before submit', async () => {
+test('a non-active slash draft restores the native command claim without submitting', async () => {
   const c = composer()
   const ui = await boot(c)
   c.state.draft = '/goal continue this task'
@@ -378,19 +441,17 @@ test('sending a non-active slash draft restores its native command claim before 
   c.state.claim = { token: '/goal ' }
   c.state.draftRev += 1
   await ui.render()
-  await ui.click(ui.buttons(ui.rows()[1])[0])
-  await ui.render()
-
-  await ui.click(ui.buttons(ui.rows()[0])[2])
+  await ui.click(ui.preview(1))
+  await ui.click(ui.preview(0))
   await flush()
 
   assert.deepEqual(c.beganCommands, [{ token: '/goal ', name: 'goal' }])
-  assert.deepEqual(c.submissions, [{ mode: 'queue', source: 'click' }])
-  assert.deepEqual(c.submittedClaims, [{ token: '/goal ', name: 'goal' }], 'native submit sees the restored command claim')
-  assert.equal(c.state.phase, 'sending')
+  assert.deepEqual(c.submissions, [], 'submission is a separate action owned by DSH')
+  c.sessionInput.submit('queue', 'enter')
+  assert.deepEqual(c.submittedClaims, [{ token: '/goal ', name: 'goal' }])
 })
 
-test('an unresolved slash draft is retained and not submitted', async () => {
+test('an unresolved slash draft is retained without sending and survives another switch', async () => {
   const c = composer()
   c.resolveClaim = async () => undefined
   const ui = await boot(c)
@@ -399,23 +460,21 @@ test('an unresolved slash draft is retained and not submitted', async () => {
   c.state.claim = { token: '/missing ' }
   c.state.draftRev += 1
   await ui.render()
-  await ui.click(ui.buttons(ui.rows()[1])[0])
-  await ui.render()
-
-  await ui.click(ui.buttons(ui.rows()[0])[2])
+  await ui.click(ui.preview(1))
+  await ui.click(ui.preview(0))
   await flush()
 
   assert.deepEqual(c.submissions, [])
   assert.equal(c.state.draft, '/missing retain this task')
-  assert.equal(ui.rows()[0].findByProps({ className: 'dsep-draft-text' }).children[0], '/missing retain this task')
+  assert.equal(ui.rowText(0), '/missing retain this task')
   assert.deepEqual(c.notices, [{ level: 'error', text: 'draftRestoreFailed' }])
 
   c.resolveClaim = async (token) => ({ token: token + ' ', name: token.slice(1) })
-  await ui.click(ui.buttons(ui.rows()[0])[2])
+  await ui.click(ui.preview(1))
+  await ui.click(ui.preview(0))
   await flush()
-  assert.deepEqual(c.beganCommands, [{ token: '/missing ', name: 'missing' }],
-    'the stored command snapshot survives the failed attempt and is used by retry')
-  assert.deepEqual(c.submissions, [{ mode: 'queue', source: 'click' }])
+  assert.deepEqual(c.beganCommands, [{ token: '/missing ', name: 'missing' }])
+  assert.deepEqual(c.submissions, [])
 })
 
 test('loading restores native command claims and references without changing punctuation', async () => {
@@ -428,11 +487,11 @@ test('loading restores native command claims and references without changing pun
   c.state.phase = 'claimed'
   c.state.occurrences = [{ ...ref, occurrenceId: 1 }]
   await ui.render()
-  assert.equal(ui.rows().length, 2, 'the populated initial slot autosaves while the second blank remains')
+  assert.equal(ui.rows().length, 2, 'populating the initial slot opens one blank slot')
 
-  await ui.click(ui.buttons(ui.rows()[1])[0])
+  await ui.click(ui.preview(1))
   await ui.render()
-  await ui.click(ui.buttons(ui.rows()[0])[0])
+  await ui.click(ui.preview(0))
   await ui.render()
   await flush()
   assert.equal(c.state.draft, '/goal use @item,next', 'temporary separator handling preserves punctuation exactly')
@@ -452,9 +511,9 @@ test('unmount aborts a pending slash-claim restore before it mutates the native 
   c.state.draftRev += 1
   await ui.render()
 
-  await ui.click(ui.buttons(ui.rows()[1])[0])
+  await ui.click(ui.preview(1))
   await ui.render()
-  await ui.click(ui.buttons(ui.rows()[0])[0])
+  await ui.click(ui.preview(0))
   await ui.render()
   assert.equal(typeof resolveClaim, 'function', 'loading a command starts asynchronous claim resolution')
 
@@ -466,7 +525,34 @@ test('unmount aborts a pending slash-claim restore before it mutates the native 
   assert.deepEqual(c.notices, [], 'an unmounted panel does not publish a late error')
 })
 
-test('multiple references survive loading and insertion when punctuation needs temporary spacing', async () => {
+test('switching drafts cancels a pending command claim without touching the new draft', async () => {
+  const c = composer()
+  let pending
+  c.resolveClaim = (_token, signal) => new Promise((resolve) => { pending = { signal, resolve } })
+  const ui = await boot(c)
+  c.state.draft = '/goal keep this command'
+  c.state.phase = 'claimed'
+  c.state.claim = { token: '/goal ' }
+  c.state.draftRev += 1
+  await ui.render()
+  await ui.click(ui.preview(1))
+  c.setText('Unrelated draft')
+  await ui.render()
+
+  await ui.click(ui.preview(0))
+  assert.equal(pending.signal.aborted, false)
+  await ui.click(ui.preview(1))
+  assert.equal(pending.signal.aborted, true)
+  pending.resolve({ token: '/goal ', name: 'goal' })
+  await flush()
+
+  assert.equal(c.state.draft, 'Unrelated draft')
+  assert.equal(ui.preview(1).props['aria-current'], true)
+  assert.deepEqual(c.beganCommands, [])
+  assert.deepEqual(c.notices, [])
+})
+
+test('multiple references survive loading when punctuation needs temporary spacing', async () => {
   const c = composer()
   const ui = await boot(c)
   const references = [
@@ -478,26 +564,14 @@ test('multiple references survive loading and insertion when punctuation needs t
   c.state.occurrences = references.map((reference, index) => ({ ...reference, occurrenceId: index + 1 }))
   await ui.render()
 
-  await ui.click(ui.buttons(ui.rows()[1])[0])
+  await ui.click(ui.preview(1))
   await ui.render()
-  await ui.click(ui.buttons(ui.rows()[0])[0])
+  await ui.click(ui.preview(0))
   await ui.render()
   await flush()
 
   assert.equal(c.state.draft, 'source @one,@two,end', 'loading keeps punctuation adjacent to both chips')
   assert.deepEqual(c.state.occurrences.map((reference) => reference.offset), [7, 12])
-  assert.deepEqual(c.notices, [])
-
-  await ui.click(ui.buttons(ui.rows()[1])[0])
-  await ui.render()
-  c.setText('Keep ')
-  await ui.render()
-  await ui.click(ui.buttons(ui.rows()[0])[1])
-  await ui.render()
-
-  assert.equal(c.state.draft, 'Keep source @one,@two,end', 'insertion uses the same punctuation-preserving mapping')
-  assert.deepEqual(c.state.occurrences.map((reference) => reference.offset), [12, 17])
-  assert.equal(ui.rows()[1].props['data-active'], 'true', 'inserting does not switch the selected draft')
   assert.deepEqual(c.notices, [])
 })
 
@@ -506,7 +580,7 @@ test('a rejected reference restoration keeps both the active draft and saved ref
   const ui = await boot(c)
   c.setText('Keep active draft')
   await ui.render()
-  await ui.click(ui.buttons(ui.rows()[1])[0])
+  await ui.click(ui.preview(1))
   await ui.render()
 
   const reference = { source: 'file', ref: '/tmp/item', offset: 8, length: 5, label: 'item', clipboardText: '@item' }
@@ -514,13 +588,13 @@ test('a rejected reference restoration keeps both the active draft and saved ref
   c.state.draftRev += 1
   c.state.occurrences = [{ ...reference, occurrenceId: 1 }]
   await ui.render()
-  await ui.click(ui.buttons(ui.rows()[0])[0])
+  await ui.click(ui.preview(0))
   await ui.render()
   assert.equal(ui.rows()[0].props['data-active'], 'true', 'the original draft is active before attempting restoration')
 
   const insertReference = c.sessionInput.insertReference
   c.sessionInput.insertReference = () => false
-  await ui.click(ui.buttons(ui.rows()[1])[0])
+  await ui.click(ui.preview(1))
   await ui.render()
   await flush()
 
@@ -528,80 +602,62 @@ test('a rejected reference restoration keeps both the active draft and saved ref
   assert.equal(c.state.draft, 'Keep active draft', 'failed restoration rolls the native composer back')
 
   c.sessionInput.insertReference = insertReference
-  await ui.click(ui.buttons(ui.rows()[1])[0])
+  await ui.click(ui.preview(1))
   await ui.render()
   await flush()
   assert.equal(c.state.draft, 'Restore @item,')
   assert.deepEqual(c.state.occurrences.map((item) => item.offset), [8], 'the original semantic reference remains available')
 })
 
-test('a failed active-draft removal leaves the draft list unchanged', async () => {
+test('a saved list with several old blank slots keeps only its active blank and nonempty drafts', async () => {
+  const storage = new Map([['dsh-easy-prompt.drafts.v1:draft-session', JSON.stringify({
+    items: [
+      { id: 'blank-a', snapshot: { text: '', references: [] } },
+      { id: 'kept', snapshot: { text: 'Keep stored content', references: [] } },
+      { id: 'blank-active', snapshot: { text: '', references: [] } },
+      { id: 'blank-b', snapshot: { text: '', references: [] } },
+    ],
+    activeId: 'blank-active',
+  })]])
   const c = composer()
-  const ui = await boot(c)
-  c.setText('Active plain draft')
-  await ui.render()
-  await ui.click(ui.buttons(ui.rows()[1])[0])
-  await ui.render()
-
-  const reference = { source: 'file', ref: '/tmp/item', offset: 5, length: 5, label: 'item', clipboardText: '@item' }
-  c.state.draft = 'Next @item,'
-  c.state.draftRev += 1
-  c.state.occurrences = [{ ...reference, occurrenceId: 1 }]
-  await ui.render()
-  await ui.click(ui.buttons(ui.rows()[0])[0])
-  await ui.render()
-
-  const insertReference = c.sessionInput.insertReference
-  c.sessionInput.insertReference = () => false
-  await ui.click(ui.buttons(ui.rows()[0])[3])
-  await ui.render()
-
-  assert.equal(ui.rows()[0].props['data-active'], 'true', 'the plain draft stays selected when the replacement cannot be restored')
-  assert.equal(ui.rows()[0].findByProps({ className: 'dsep-draft-text' }).children[0], 'Active plain draft')
-  assert.equal(ui.rows()[1].findByProps({ className: 'dsep-draft-text' }).children[0], 'Next @item,',
-    'the removed row and its structured snapshot remain available')
-  assert.equal(c.state.draft, 'Active plain draft')
-
-  c.sessionInput.insertReference = insertReference
+  const ui = await boot(c, storage)
+  assert.deepEqual(ui.rows().map((_, i) => ui.rowText(i)), ['Keep stored content', 'draftEmpty'])
+  assert.equal(ui.preview(1).props['aria-current'], true)
+  await ui.click(ui.preview(0))
+  assert.equal(c.state.draft, 'Keep stored content')
 })
 
-test('a failed structured-draft restoration does not start a send', async () => {
+test('native sends keep any text the host retains after committing the sent part', async () => {
   const c = composer()
   const ui = await boot(c)
-  c.setText('Keep as the active draft')
+  c.setText('Content to send')
   await ui.render()
-  await ui.click(ui.buttons(ui.rows()[1])[0])
+  c.sessionInput.submit('queue', 'enter')
   await ui.render()
-
-  const reference = { source: 'file', ref: '/tmp/item', offset: 5, length: 5, label: 'item', clipboardText: '@item' }
-  c.state.draft = 'Next @item,'
-  c.state.draftRev += 1
-  c.state.occurrences = [{ ...reference, occurrenceId: 1 }]
+  c.settleSuccess()
+  c.setText('New suffix typed during send')
   await ui.render()
-  await ui.click(ui.buttons(ui.rows()[0])[0])
-  await ui.render()
-
-  c.sessionInput.insertReference = () => false
-  await ui.click(ui.buttons(ui.rows()[1])[2])
-  await ui.render()
-
-  assert.deepEqual(c.submissions, [], 'native submit is not called for a partially restored draft')
-  assert.equal(ui.rows()[0].props['data-active'], 'true')
-  assert.equal(c.state.draft, 'Keep as the active draft')
-  assert.equal(ui.rows()[1].findByProps({ className: 'dsep-draft-text' }).children[0], 'Next @item,')
+  assert.deepEqual(ui.rows().map((_, i) => ui.rowText(i)), ['New suffix typed during send', 'draftEmpty'])
+  assert.equal(ui.preview(0).props['aria-current'], true)
 })
 
-test('uploaded attachments block draft switching and list sends', async () => {
+test('an attachment-only composer is not blank and current uploads block switching', async () => {
   const c = composer()
-  const ui = await boot(c)
-  c.setText('Draft with current uploads')
-  await ui.render()
+  const storage = new Map()
+  const ui = await boot(c, storage)
   c.state.attachmentIds = ['upload-image-1']
   await ui.render()
-  assert.equal(ui.buttons(ui.rows()[1])[0].props.disabled, true, 'cannot load another draft across current uploads')
-  assert.equal(ui.buttons(ui.rows()[0])[2].props.disabled, true, 'cannot send list drafts with current uploads')
-  assert.equal(ui.buttons(ui.rows()[0])[3].props.disabled, true, 'cannot delete the active draft holding uploads')
+  assert.deepEqual(ui.rows().map((_, i) => ui.rowText(i)), ['draftWithAttachments', 'draftEmpty'])
+  assert.equal(ui.rows()[0].props['data-empty'], 'false')
+  assert.equal(ui.preview(1).props.disabled, true, 'cannot load another draft across current uploads')
+  assert.deepEqual(c.state.attachmentIds, ['upload-image-1'])
+  assert.ok([...storage.values()].every((record) => !/upload-image-1|activeHasAttachments/u.test(record)))
   assert.deepEqual(c.submissions, [])
+
+  c.state.attachmentIds = []
+  await ui.render()
+  assert.deepEqual(ui.rows().map((_, i) => ui.rowText(i)), ['draftEmpty'])
+  assert.equal(ui.preview(0).props['aria-current'], true)
 })
 
 test('draft previews persist across client reloads alongside the native active draft', async () => {

@@ -1,12 +1,9 @@
 /**
  * One refinement as one model conversation.
  *
- * Every model call of a refinement - the first rewrite, each Completion request for candidate answers, the
- * rewrite with the user's answers, the repair — appends to the same conversation, and the
- * system prompt and tool list are fixed when the refinement starts. Each call therefore
- * sends the previous call's request unchanged as its prefix, which is what a provider's
- * prompt cache matches on: later calls pay full price only for what was appended. It also
- * means lookup results found in one step stay in front of the model in every later step.
+ * Rewrite, follow-up and repair calls append to one conversation. Unless the route
+ * falls back to tool-free messages, the instructions and tools stay fixed, and earlier
+ * messages are sent unchanged as a cacheable prefix.
  *
  * A step that fails or is cancelled is taken out again, so the conversation only ever holds
  * finished exchanges (a tool call without its result would make the next request invalid).
@@ -21,7 +18,9 @@ import {
   type CallResult, type LlmFace, type Route, type TokenUsage, type ToolCall,
 } from './llm-call.js'
 import { Lookups, type LookupResult, type RoundBudget } from './lookups.js'
+import { NativeQuestionCancelled, QUESTION_TOOL, type NativeQuestions } from './native-questions.js'
 import { escapeClosingTag, referenceBlock } from './prompts.js'
+import { formatAnswers, type AnsweredQuestion } from './questions.js'
 
 /** Token use of a whole refinement, in the plugin's report format. */
 export interface UsageReport {
@@ -70,6 +69,7 @@ export interface ChatSetup {
   readonly system: (withTools: boolean) => string
   /** Every lookup the conversation offers; their tools are declared on every call. */
   readonly lookups: Lookups
+  readonly questions?: NativeQuestions | undefined
 }
 
 /** One model reply that called tools, and the results it got back. */
@@ -86,6 +86,8 @@ interface Step {
   readonly turn: Turn
   readonly user: unknown
   readonly exchanges: ToolExchange[]
+  /** Native answers to keep if this step must be replayed without tools. */
+  confirmed?: readonly AnsweredQuestion[]
   /**
    * The final reply's text, and the reply itself when it is not already the last exchange's
    * (a reply that called tools after the rounds ran out ends the step as that exchange).
@@ -111,35 +113,34 @@ export class RefineChat {
   private queue: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly setup: ChatSetup) {
-    this.withTools = setup.lookups.tools().length > 0
+    this.withTools = setup.lookups.tools().length > 0 || setup.questions !== undefined
   }
 
   /**
-   * Run one step: add the user turn and ask the model. While the model calls tools and the
-   * budget has rounds left, run them, add the results and ask again; the step ends with the
-   * first reply that calls no tool. The tools stay declared after the budget ran out (the
-   * declaration is part of the cached prefix): a reply that then calls tools and also wrote
-   * text ends the step with that text, its calls answered as not run; a reply with only
-   * calls fails the step as a tool call.
+   * Run a user turn and replay the results of its lookups and native question batches before
+   * taking the final text. Native questions use their own budget and can only run in the
+   * initial rewrite. A lookup-only reply past its budget ends with any text it included.
    *
    * @param turn - the user turn that opens the step.
    * @param budget - lookup rounds this step may use.
    * @param allowed - names of the tools this step may run.
    * @param signal - cancels the step; the conversation is then left as it was before it.
+   * @param allowQuestions - whether this step may display native questions.
    * @returns the final reply, or the failure.
    */
-  step(turn: Turn, budget: RoundBudget, allowed: ReadonlySet<string>, signal: AbortSignal): Promise<CallResult> {
-    const run = this.queue.then(() => this.run(turn, budget, allowed, signal))
+  step(turn: Turn, budget: RoundBudget, allowed: ReadonlySet<string>, signal: AbortSignal, allowQuestions = false): Promise<CallResult> {
+    const run = this.queue.then(() => this.run(turn, budget, allowed, signal, allowQuestions))
     this.queue = run.catch(() => undefined)
     return run
   }
 
-  private async run(turn: Turn, budget: RoundBudget, allowed: ReadonlySet<string>, signal: AbortSignal): Promise<CallResult> {
+  private async run(turn: Turn, budget: RoundBudget, allowed: ReadonlySet<string>, signal: AbortSignal, allowQuestions: boolean): Promise<CallResult> {
     const aborted: CallResult = { ok: false, failure: { code: 'ABORTED' }, usage: undefined }
     if (signal.aborted) return aborted
     const step: Step = { turn, user: userMessage(turn.text, turn.content ?? []), exchanges: [] }
     this.steps.push(step)
     const fail = (result: CallResult): CallResult => { this.steps.pop(); return result }
+    let stalled = false
     for (;;) {
       const result = await this.call(signal)
       if (!result.ok) return fail(result)
@@ -147,7 +148,45 @@ export class RefineChat {
         step.final = { reply: result.reply, text: result.text }
         return result
       }
-      if (budget.left() > 0) {
+      const questions = this.setup.questions
+      if (questions !== undefined && result.toolCalls.some((call) => call.name === QUESTION_TOOL.name)) {
+        const lookups = result.toolCalls.filter((call) => call.name !== QUESTION_TOOL.name)
+        const ranLookups = lookups.length > 0 && budget.left() > 0
+        if (ranLookups) budget.spend()
+        const lookupResults = ranLookups ? await this.setup.lookups.runRound(lookups, allowed, signal) : Lookups.refuseAll(lookups)
+        let lookupIndex = 0
+        let batch = false
+        let displayed = false
+        const replies: LookupResult[] = []
+        for (const call of result.toolCalls) {
+          if (call.name !== QUESTION_TOOL.name) {
+            replies.push({ callId: call.id, output: lookupResults[lookupIndex++]?.output ?? '' })
+            continue
+          }
+          let output: string
+          if (!allowQuestions) output = questions.refusal('finish_without_asking')
+          else if (batch) output = questions.refusal('one_question_batch_per_reply')
+          else {
+            batch = true
+            try {
+              const asked = await questions.run(call, signal)
+              output = asked.output
+              displayed = asked.displayed
+              if (displayed) step.confirmed = [...questions.confirmed]
+            } catch (error) {
+              if (signal.aborted || error instanceof NativeQuestionCancelled) return fail(aborted)
+              throw error
+            }
+          }
+          replies.push({ callId: call.id, output })
+        }
+        this.record(step, result, replies)
+        const noProgress = !displayed && !ranLookups
+        // Give one tool-result turn to finish after a refusal; a stubborn model then gets a
+        // tool-free request with the confirmed answers instead of an unbounded wait loop.
+        if (noProgress && stalled) this.withTools = false
+        stalled = noProgress
+      } else if (budget.left() > 0) {
         budget.spend()
         this.record(step, result, await this.setup.lookups.runRound(result.toolCalls, allowed, signal))
       } else {
@@ -172,7 +211,9 @@ export class RefineChat {
   /** One call over the conversation so far. */
   private async call(signal: AbortSignal): Promise<CallResult> {
     for (;;) {
-      const tools = this.withTools ? this.setup.lookups.tools() : []
+      const tools = this.withTools ? [
+        ...this.setup.lookups.tools(), ...(this.setup.questions !== undefined ? [QUESTION_TOOL] : []),
+      ] : []
       const result = await callModel(this.setup.llm, {
         route: this.setup.route, config: this.setup.config, signal,
         conversationEffort: this.setup.conversationEffort,
@@ -219,8 +260,12 @@ export class RefineChat {
 
   /** A step's user turn with the results of its lookups appended as a reference block. */
   private inlineLookups(step: Step): string {
-    const lookups = step.exchanges.flatMap((exchange) => exchange.calls.map((call, position) =>
-      escapeClosingTag(call.name + ' ' + call.arguments) + '\n' + (exchange.results[position]?.output ?? '')))
-    return step.turn.text + '\n\n' + referenceBlock(INLINE_LOOKUPS.tag, INLINE_LOOKUPS.description, 'them', lookups.join('\n\n'))
+    const lookups = step.exchanges.flatMap((exchange) => exchange.calls.flatMap((call, position) =>
+      call.name === QUESTION_TOOL.name ? [] : [escapeClosingTag(call.name + ' ' + call.arguments) + '\n' + (exchange.results[position]?.output ?? '')]))
+    const answers = step.confirmed ?? []
+    return [step.turn.text,
+      ...(lookups.length > 0 ? [referenceBlock(INLINE_LOOKUPS.tag, INLINE_LOOKUPS.description, 'them', lookups.join('\n\n'))] : []),
+      ...(answers.length > 0 ? [formatAnswers(answers)] : []),
+    ].join('\n\n')
   }
 }

@@ -55,7 +55,7 @@ for (const accepted of [true, false]) {
     const first = 'Start with the behavior of the endpoint.'
     const repair = 'Explain the behavior of the endpoint in src/api.ts.'
     const requests = []
-    const replies = [first, accepted ? repair : '<missing_info><question>Which endpoint?</question></missing_info>']
+    const replies = [first, accepted ? repair : '---']
     let attempts = 0
     const llm = {
       resolveModelInfo: async () => ({ reasoning: { efforts: [], defaultEffort: attempts === 0 ? 'high' : 'max' } }),
@@ -66,7 +66,7 @@ for (const accepted of [true, false]) {
       },
     }
     const result = await improveDraft({ llm, selection: route }, config, {
-      draft, mode: 'light', sessionId: '', signal: new AbortController().signal,
+      draft, mode: 'standard', sessionId: '', signal: new AbortController().signal,
     })
     assert.equal(result.ok, true)
     assert.equal(result.text, accepted ? repair : first + '\n\n保留原始细节 / Preserved original details:\n- src/api.ts')

@@ -1,19 +1,18 @@
 /** DSH Host entry: wire services and per-instance state to the plugin's operations. */
-import z from '@deepseek-ai/schemastery'
-import { MODE_VALUES, maxRatioFor, readLiveSettings, resolveConfig, type LiveSettings, type Mode, type ResolvedConfig } from './config.js'
-import { improveDraft, modelFor, type ImproveDeps } from './orchestrate.js'
+import { readLiveSettings, resolveConfig, type LiveSettings, type ResolvedConfig } from './config.js'
+import { improveDraft, modelFor, type ImproveDeps, type ImproveOutcome } from './orchestrate.js'
 import type { LlmFace, Route } from './llm-call.js'
 import { AnswerMemory } from './answer-memory.js'
 import { readAttachments, type AttachmentServices } from './attachments.js'
-import { FollowUpDesk, type Exchange } from './follow-up.js'
+import { Refinements } from './refinements.js'
+import { NativeQuestionCancelled, type NativeAsk } from './native-questions.js'
 import { liveMessages } from './history.js'
 import { hostSessions } from './host-sessions.js'
 import { InspirationBook, type InspirationOutcome } from './inspiration.js'
-import type { WebFace } from './lookups.js'
-import { isOneOf } from './settings-fields.js'
-import { errorMessage } from './values.js'
+import { isOneOf, MODE_VALUES } from './settings-fields.js'
+import { asRecord, errorMessage } from './values.js'
 import { createHttpRoute } from './http-route.js'
-import { PLUGIN_ID } from './api-routes.js'
+import { NATIVE_QUESTION_ID_PREFIX, PLUGIN_ID } from './api-routes.js'
 
 /**
  * The slice of the Cordis host context this plugin touches.
@@ -75,9 +74,11 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
 
   // One per plugin instance: answers outlive a failed request so its retry does not ask again.
   const answers = new AnswerMemory()
-  // Refinements whose follow-up questions are open in a composer panel.
-  const desk = new FollowUpDesk()
-  ctx.effect(() => () => { desk.dispose() }, 'dsh-easy-prompt: follow-up questions')
+  const refinements = new Refinements()
+  ctx.effect(() => () => { refinements.dispose() }, 'dsh-easy-prompt: refinements')
+  // DSH broadcasts native cards by Agent, not by originating client. Keep at most one
+  // Easy Prompt card open per session without serializing or cancelling its refinements.
+  const nativeCards = new Set<string>()
 
   // The draft's attachments. Images go through the host's prompt admission, the same
   // validation and content-addressed storage a sent prompt uses (sending the draft later
@@ -95,13 +96,6 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
       },
       readFile: (ref, signal) => store.readFileStream!(ref, signal),
     }
-  }
-
-  // DSH's web search service (`@deepseek-ai/dsh-web`), the one its own `web_search` tool
-  // uses, with whichever provider the user configured. Absent on hosts without it.
-  const webSearch = (): WebFace | undefined => {
-    const web = service('web') as { search?: WebFace['search'] } | undefined
-    return typeof web?.search === 'function' ? { search: (request, signal) => web.search!(request, signal) } : undefined
   }
 
   // Inspiration prompts per session; one generation per point of a conversation.
@@ -153,7 +147,6 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
       lastRoute,
       sessions: sessions(),
       answers,
-      web: webSearch(),
       readAttachments: attachments !== undefined
         ? (sessionId: string, wire: readonly unknown[], signal: AbortSignal) => readAttachments(attachments, sessionId, wire, signal)
         : undefined,
@@ -164,41 +157,72 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   ctx.effect(() => (ctx as HostContext & {
     webServer: { register(route: ReturnType<typeof createHttpRoute>): () => void }
   }).webServer.register(createHttpRoute({
-    publicConfig: () => ({
-      ok: true, defaultMode: readLiveSettings(rawConfig).mode, modes: MODE_VALUES,
-      maxRatio: Object.fromEntries(MODE_VALUES.map((mode) => [mode, maxRatioFor(config, mode)])),
-      smartContext: config.smartContext,
-    }),
+    publicConfig: () => {
+      const settings = readLiveSettings(rawConfig)
+      return {
+        ok: true, defaultMode: settings.mode, modes: MODE_VALUES,
+        maxRatio: Object.fromEntries(MODE_VALUES.map((mode) => [mode, config.standardMaxRatio])),
+        smartContext: config.smartContext,
+      }
+    },
     maxImageBytes: () => (service('attachments') as AttachmentStoreFace | undefined)?.imageLimits?.maxMessageImageBytes,
-    startRefine, desk, inspiration,
+    startRefine, inspiration,
     warn: (message) => { if (config.logFailures) log?.warn?.(LOG_PREFIX + message) },
   })), 'dsh-easy-prompt: improve api')
 
-  /**
-   * Start one refinement from an `/improve` body. A request that says its client can show
-   * the follow-up panel (and names a session) may get questions back instead of a result.
-   */
-  function startRefine(input: Record<string, unknown>, signal: AbortSignal): Promise<Exchange> {
+  /** Bind the native card to the exact live Agent; never start an Agent or turn to ask. */
+  function nativeAnswerer(sessionId: string, draft: string, willSend: boolean): NativeAsk | undefined {
+    const questions = service('userQuestions') as { ask(input: {
+      agent: unknown; questions: readonly unknown[]; signal: AbortSignal
+    }): ReturnType<NativeAsk> } | undefined
+    const agents = service('agents') as { get?: (id: string) => unknown } | undefined
+    const agent = agents?.get?.(sessionId)
+    if (agent == null || typeof questions?.ask !== 'function') return undefined
+    const detail = willSend ? /\p{Script=Han}/u.test(draft)
+      ? '继续补全后，如草稿未更改，将发送到当前会话。'
+      : 'After refinement, the prompt will be sent to this conversation if the draft is unchanged.' : undefined
+    return async (items, signal) => {
+      signal.throwIfAborted()
+      if (nativeCards.has(sessionId)) throw new Error('Another Easy Prompt native card is already open')
+      nativeCards.add(sessionId)
+      try {
+        const reply = await questions.ask({ agent, signal, questions: items.map((item) => ({
+          ...item, id: NATIVE_QUESTION_ID_PREFIX + item.id, ...(detail !== undefined ? { detail } : {}),
+        })) })
+        return { answers: reply.answers?.flatMap((item) => typeof item.id === 'string' && item.id.startsWith(NATIVE_QUESTION_ID_PREFIX)
+          ? [{ ...item, id: item.id.slice(NATIVE_QUESTION_ID_PREFIX.length) }] : []) ?? [] }
+      } catch (error) {
+        const { code } = asRecord(error)
+        if (code === 'ASK_CANCELLED' || code === 'ASK_ABORTED') throw new NativeQuestionCancelled('Native question was cancelled')
+        throw error
+      } finally {
+        nativeCards.delete(sessionId)
+      }
+    }
+  }
+
+  /** The rewrite, including any native questions, is one HTTP request. */
+  function startRefine(input: Record<string, unknown>, signal: AbortSignal, nativeInteractionAllowed: boolean, clientId: string | undefined): Promise<ImproveOutcome> {
     // One settings snapshot per refinement: a save landing mid-refinement cannot mix values.
     const settings = readLiveSettings(rawConfig)
     const draft = typeof input.text === 'string' ? input.text : ''
     const sessionId = typeof input.sessionId === 'string' && input.sessionId !== '' ? input.sessionId : ''
+    // Requests without a client ID share a lane, but a caller without answering permission cannot evict an owner's run.
+    const scope = sessionId === '' ? undefined : JSON.stringify([sessionId, clientId ?? null, nativeInteractionAllowed])
     const attachments = Array.isArray(input.attachments) ? input.attachments as unknown[] : []
     // The settings page owns the mode; a request may still name one explicitly.
-    const mode: Mode = isOneOf(input.mode, MODE_VALUES) ? input.mode : settings.mode
-    const interactive = input.interactive === true && sessionId !== ''
-    return desk.start(sessionId, signal, (ask, runSignal) => improveDraft(
-      { ...deps(settings), askUser: interactive ? () => ask : undefined },
-      config,
-      {
-        draft, sessionId, mode, signal: runSignal, attachments,
-        conversationReasoningEffort: settings.conversationReasoningEffort,
-        maxQuestions: settings.maxQuestions,
-        lookupRounds: settings.sessionLookupRounds,
-        completionAnswers: settings.completionAnswers,
-        completionRounds: settings.completionRounds,
-        completionWebSearch: settings.completionWebSearch,
-      },
+    const mode = isOneOf(input.mode, MODE_VALUES) ? input.mode : settings.mode
+    const modelInput = {
+      draft, sessionId, mode, attachments,
+      answerScope: scope,
+      conversationReasoningEffort: settings.conversationReasoningEffort,
+      maxQuestions: settings.maxQuestions,
+      lookupRounds: settings.sessionLookupRounds,
+    }
+    const askNative = nativeInteractionAllowed && input.nativeQuestions === true
+      && sessionId !== '' && settings.maxQuestions > 0 ? nativeAnswerer(sessionId, draft, input.sendAfterRefine === true) : undefined
+    return refinements.start(scope, signal, (runSignal) => improveDraft(
+      { ...deps(settings), askNative }, config, { ...modelInput, signal: runSignal },
     ))
   }
 }

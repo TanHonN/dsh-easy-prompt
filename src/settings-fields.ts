@@ -8,12 +8,8 @@
  * @module dsh-easy-prompt/settings-fields
  */
 
-/**
- * Settings-page mode choices, in display order. `detailed` is `standard` with a different
- * prompt template only, so every mode-keyed decision outside the template treats it as
- * `standard` (same length ceiling, same optional acceptance clause).
- */
-export const MODE_VALUES = ['standard', 'detailed', 'light'] as const
+/** Settings-page mode choices, in display order. */
+export const MODE_VALUES = ['standard', 'plan', 'argument'] as const
 /** Settings-page model-source choices, in display order. */
 export const MODEL_SOURCE_VALUES = ['conversation', 'dedicated'] as const
 
@@ -28,6 +24,13 @@ export type ModelSource = typeof MODEL_SOURCE_VALUES[number]
 
 /** Mode used when none is saved. */
 export const DEFAULT_MODE: Mode = 'standard'
+/** The existing profile field for these modes. */
+export const MODE_FIELD = 'newMode'
+
+export function savedMode(value: unknown): Mode {
+  return isOneOf(value, MODE_VALUES) ? value : DEFAULT_MODE
+}
+
 /** Model source used when none is saved. */
 export const DEFAULT_MODEL_SOURCE: ModelSource = 'conversation'
 
@@ -46,23 +49,6 @@ export const DEFAULT_LOOKUP_ROUNDS = 3
  * composer, so the setting is capped at a value with headroom over the default.
  */
 export const MAX_LOOKUP_ROUNDS = 10
-
-/** Fewest candidate answers one Completion click may return. */
-export const MIN_COMPLETION_ANSWERS = 1
-/** Default number of candidate answers per Completion click (user-chosen). */
-export const DEFAULT_COMPLETION_ANSWERS = 4
-/** Maximum candidate answers per Completion click (user-chosen): each one lengthens the reply. */
-export const MAX_COMPLETION_ANSWERS = 8
-
-/** Minimum lookup rounds per Completion click; 0 means answers without search. */
-export const MIN_COMPLETION_ROUNDS = 0
-/** Default lookup rounds per Completion click (user-chosen): one round keeps a click quick. */
-export const DEFAULT_COMPLETION_ROUNDS = 1
-/** Most lookup rounds per Completion click (user-chosen); each round is one more model call per click. */
-export const MAX_COMPLETION_ROUNDS = 10
-
-/** Whether Completion may search the web when nothing is saved (user-chosen: off). */
-export const DEFAULT_COMPLETION_WEB_SEARCH = false
 
 /**
  * Whether inspiration prompts run on their own after every agent reply when nothing is saved.
@@ -85,14 +71,15 @@ export const DEFAULT_REFINE_AND_SEND = true
 export const SHORTCUT_DEFAULTS = {
   refineShortcut: 'Ctrl+P',
   refineAndSendShortcut: 'Ctrl+Shift+P',
+  nextDraftShortcut: 'Ctrl+[',
   revertShortcut: '',
   retryShortcut: '',
   iterateShortcut: '',
 } as const
 export type ShortcutField = keyof typeof SHORTCUT_DEFAULTS
 
-/** Empty disables the binding; letter or digit combos require Ctrl, Alt or Meta. */
-export const REFINE_SHORTCUT_PATTERN = /^(?:|ShiftLeft\+ShiftRight|(?=(?:Ctrl|Alt|Meta)\+)(?:Ctrl\+)?(?:Alt\+)?(?:Meta\+)?(?:Shift\+)?[A-Z0-9])$/u
+/** Empty disables the binding; ordinary keys require Ctrl, Alt or Meta. */
+export const REFINE_SHORTCUT_PATTERN = /^(?:|ShiftLeft\+ShiftRight|(?=(?:Ctrl|Alt|Meta)\+)(?:Ctrl\+)?(?:Alt\+)?(?:Meta\+)?(?:Shift\+)?(?:[A-Z0-9]|\[))$/u
 
 export function shortcutOf(field: ShortcutField, value: unknown): string {
   return typeof value === 'string' && REFINE_SHORTCUT_PATTERN.test(value) ? value : SHORTCUT_DEFAULTS[field]

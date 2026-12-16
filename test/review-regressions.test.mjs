@@ -66,7 +66,7 @@ function mountPlugin(rawConfig, services = {}) {
     get: (name) => all[name],
     webServer: { register(route) { routes.push(route); return () => {} } },
   }
-  apply(ctx, rawConfig)
+  apply(ctx, rawConfig ?? {})
   assert.equal(routes.length, 1)
   return { route: routes[0], warnings }
 }
@@ -105,14 +105,14 @@ test('RR-01 [EP] the plugin registers one prefix route on the API namespace', ()
 })
 
 test('RR-02 [EP] GET config with and without trailing slash returns the public config', async () => {
-  const { route } = mountPlugin({ lightMaxRatio: 3, smartContext: false, defaultMode: { get: () => 'light' } })
+  const { route } = mountPlugin({ standardMaxRatio: 3, smartContext: false, newMode: { get: () => 'plan' } })
   for (const path of [API + '/config', API + '/config/']) {
     const reply = await request(route, 'GET', path)
     assert.equal(reply.status, 200, path)
     assert.match(reply.headers['content-type'], /application\/json/)
     assert.deepEqual(reply.json, {
-      ok: true, defaultMode: 'light', modes: ['standard', 'detailed', 'light'],
-      maxRatio: { light: 3, standard: 0, detailed: 0 }, smartContext: false,
+      ok: true, defaultMode: 'plan', modes: ['standard', 'plan', 'argument'],
+      maxRatio: { standard: 3, plan: 3, argument: 3 }, smartContext: false,
     }, path)
   }
 })
@@ -140,7 +140,7 @@ test('RR-04 [EP] a non-POST improve answers 405 UNKNOWN', async () => {
 
 test('each command has an exact POST path and accepts one optional trailing slash', async () => {
   const { route } = mountPlugin(undefined)
-  for (const command of ['improve', 'answer', 'cancel', 'completion', 'inspiration']) {
+  for (const command of ['improve', 'inspiration']) {
     for (const suffix of ['', '/']) {
       const url = `${API}/${command}${suffix}`
       assert.equal((await request(route, 'GET', url)).status, 405, url)
@@ -148,6 +148,15 @@ test('each command has an exact POST path and accepts one optional trailing slas
     }
     assert.equal((await request(route, 'POST', `${API}/${command}//`, '{}')).status, 404)
     assert.equal((await request(route, 'POST', `${API}/${command}?extra`, '{}')).status, 404)
+  }
+})
+
+test('the retired panel endpoints no longer accept requests', async () => {
+  const { route } = mountPlugin(undefined)
+  for (const endpoint of ['answer', 'cancel', 'completion']) {
+    const reply = await request(route, 'POST', `${API}/${endpoint}`, '{}')
+    assert.equal(reply.status, 404, endpoint)
+    assert.equal(reply.json.code, 'UNKNOWN', endpoint)
   }
 })
 
@@ -223,16 +232,18 @@ test('RR-07 [BVA] an attachments service with an image limit widens the cap by 4
   assert.equal(over.json.code, 'BAD_BODY')
 })
 
-test('RR-08 [Decision] request mode x settings defaultMode -> meta.mode', async () => {
+test('RR-08 [Decision] request mode x saved mode -> meta.mode', async () => {
   const rows = [
     // [rawConfig, body mode, expected]
     [undefined, undefined, 'standard'],
-    [{ defaultMode: 'light' }, undefined, 'light'],
-    [{ defaultMode: { get: () => 'light' } }, 'turbo', 'light'],
-    [{ defaultMode: { get: () => 'light' } }, 'standard', 'standard'],
-    [{ defaultMode: 'standard' }, 'light', 'light'],
-    [{ defaultMode: 'standard' }, 'LIGHT', 'standard'],
-    [{ defaultMode: { get: () => 'bogus' } }, 42, 'standard'],
+    [{ newMode: 'argument' }, undefined, 'argument'],
+    [{ newMode: { get: () => 'argument' } }, 'turbo', 'argument'],
+    [{ newMode: { get: () => 'argument' } }, 'standard', 'standard'],
+    [{ newMode: 'standard' }, 'plan', 'plan'],
+    [{ newMode: 'argument' }, 'light', 'argument'],
+    [{ newMode: 'plan' }, 'detailed', 'plan'],
+    [{ newMode: 'standard' }, 'PLAN', 'standard'],
+    [{ newMode: { get: () => 'bogus' } }, 42, 'standard'],
   ]
   for (const [raw, mode, expected] of rows) {
     const { route } = mountPlugin(raw)
@@ -245,11 +256,11 @@ test('RR-08 [Decision] request mode x settings defaultMode -> meta.mode', async 
 
 test('RR-09 [State] a settings-page mode change applies to the next request', async () => {
   let mode = 'standard'
-  const { route } = mountPlugin({ defaultMode: { get: () => mode } })
+  const { route } = mountPlugin({ newMode: { get: () => mode } })
   assert.equal((await request(route, 'POST', API + '/improve', improve())).json.meta.mode, 'standard')
-  mode = 'light'
-  assert.equal((await request(route, 'POST', API + '/improve', improve())).json.meta.mode, 'light')
-  assert.equal((await request(route, 'GET', API + '/config')).json.defaultMode, 'light')
+  mode = 'plan'
+  assert.equal((await request(route, 'POST', API + '/improve', improve())).json.meta.mode, 'plan')
+  assert.equal((await request(route, 'GET', API + '/config')).json.defaultMode, 'plan')
 })
 
 test('RR-10 [EP] an error thrown while processing answers 200 UNKNOWN with its message', async () => {
@@ -265,7 +276,7 @@ test('RR-10 [EP] an error thrown while processing answers 200 UNKNOWN with its m
 // ================================================================ 2. resolveConfig
 
 const DEFAULTS = {
-  defaultMode: 'standard', lightMaxRatio: 2, standardMaxRatio: 0, acceptanceCriteria: false, temperature: 0.3,
+  defaultMode: 'standard', standardMaxRatio: 0, temperature: 0.3,
   maxTokens: 32000, timeoutMs: 180000, maxInputChars: 20000, contextTurns: 3, contextChars: 6000, smartContext: true,
   fidelityGate: true, lengthGate: true, provider: '', model: '', reasoningEffort: 'low', logFailures: true,
 }
@@ -280,7 +291,7 @@ test('RR-12 [EP] the Config schema defaults equal resolveConfig defaults', () =>
 
 test('the removed knowledgeChars is ignored when old configurations load', () => {
   assert.equal(Object.hasOwn(Config.dict, 'knowledgeChars'), false)
-  const supported = { defaultMode: 'light', contextTurns: 1 }
+  const supported = { newMode: 'plan', contextTurns: 1 }
   const expected = resolveConfig(Config({ ...supported }))
   for (const knowledgeChars of [4000, 0, 'obsolete']) {
     assert.deepEqual(resolveConfig(Config({ ...supported, knowledgeChars })), expected)
@@ -290,13 +301,13 @@ test('the removed knowledgeChars is ignored when old configurations load', () =>
 test('RR-13 [BVA] 0 is rejected for positive-only fields and kept for non-negative ones', () => {
   const zeros = resolveConfig({
     maxTokens: 0, timeoutMs: 0, maxInputChars: 0,
-    lightMaxRatio: 0, standardMaxRatio: 0, temperature: 0, contextTurns: 0, contextChars: 0,
+    standardMaxRatio: 0, temperature: 0, contextTurns: 0, contextChars: 0,
   })
-  assert.deepEqual(zeros, { ...DEFAULTS, lightMaxRatio: 0, temperature: 0, contextTurns: 0, contextChars: 0 })
+  assert.deepEqual(zeros, { ...DEFAULTS, temperature: 0, contextTurns: 0, contextChars: 0 })
 })
 
 test('RR-14 [EP] invalid numbers and flags fall back field by field', () => {
-  const numeric = ['lightMaxRatio', 'standardMaxRatio', 'temperature', 'maxTokens', 'timeoutMs', 'maxInputChars', 'contextTurns', 'contextChars']
+  const numeric = ['standardMaxRatio', 'temperature', 'maxTokens', 'timeoutMs', 'maxInputChars', 'contextTurns', 'contextChars']
   for (const bad of [-1, NaN, Infinity, '5', null, true]) {
     for (const field of numeric) {
       // A valid neighbor must survive while this field falls back.
@@ -305,11 +316,11 @@ test('RR-14 [EP] invalid numbers and flags fall back field by field', () => {
       if (field !== 'maxTokens') assert.equal(out.maxTokens, 100)
     }
   }
-  for (const field of ['acceptanceCriteria', 'smartContext', 'fidelityGate', 'lengthGate', 'logFailures']) {
+  for (const field of ['smartContext', 'fidelityGate', 'lengthGate', 'logFailures']) {
     assert.equal(resolveConfig({ [field]: 'true' })[field], DEFAULTS[field], field)
     assert.equal(resolveConfig({ [field]: !DEFAULTS[field] })[field], !DEFAULTS[field], field)
   }
-  assert.equal(resolveConfig({ defaultMode: 'turbo' }).defaultMode, 'standard')
+  for (const newMode of ['turbo', 'light', 'detailed']) assert.equal(resolveConfig({ newMode }).defaultMode, 'standard')
 })
 
 test('RR-15 [EP] strings are trimmed, volatile refs read, blank effort -> low', () => {
@@ -345,8 +356,8 @@ test('RR-18 [BVA] maxQuestions: whole number >= 1, else 5', () => {
 })
 
 test('RR-19 [EP] null / non-object raw settings resolve to defaults', () => {
-  const expected = { mode: 'standard', modelSource: 'conversation', conversationReasoningEffort: 'follow', provider: '', model: '', reasoningEffort: '', maxQuestions: 5, sessionLookupRounds: 3, completionAnswers: 4, completionRounds: 1, completionWebSearch: false, autoInspiration: false }
-  for (const raw of [undefined, null, 'light']) assert.deepEqual(readLiveSettings(raw), expected, String(raw))
+  const expected = { mode: 'standard', modelSource: 'conversation', conversationReasoningEffort: 'follow', provider: '', model: '', reasoningEffort: '', maxQuestions: 5, sessionLookupRounds: 3, autoInspiration: false }
+  for (const raw of [undefined, null, 'plan']) assert.deepEqual(readLiveSettings(raw), expected, String(raw))
 })
 
 // ================================================================ 4. improveDraft outcomes
@@ -354,12 +365,12 @@ test('RR-19 [EP] null / non-object raw settings resolve to defaults', () => {
 const runDraft = (llm, cfg, over = {}) => improveDraft(
   { llm, selection: { provider: 'p', model: 'm' }, lastRoute: null },
   cfg,
-  { draft: PLAIN_DRAFT, sessionId: '', mode: 'light', signal: new AbortController().signal, ...over },
+  { draft: PLAIN_DRAFT, sessionId: '', mode: 'plan', signal: new AbortController().signal, ...over },
 )
 
-test('RR-20 [BVA] light refusal message names the final length and the 600 floor budget', async () => {
+test('RR-20 [BVA] a length refusal names the final length and the 600 floor budget', async () => {
   const llm = stubLlm(['x'.repeat(700), 'y'.repeat(650)])
-  const out = await runDraft(llm, resolveConfig({}))
+  const out = await runDraft(llm, resolveConfig({ standardMaxRatio: 2 }))
   assert.equal(out.ok, false)
   assert.equal(out.code, 'LENGTH_EXCEEDED')
   assert.match(out.message, /650/)
@@ -367,20 +378,26 @@ test('RR-20 [BVA] light refusal message names the final length and the 600 floor
   assert.equal(llm.calls.length, 2)
 })
 
-test('RR-21 [BVA] light refusal on a 400-char draft names budget floor(400*2) = 800', async () => {
+test('RR-21 [BVA] refusal on a 400-char draft names budget floor(400*2) = 800', async () => {
   const draft = '请整理'.repeat(133) + '一'
-  const out = await runDraft(stubLlm(['x'.repeat(900), 'y'.repeat(801)]), resolveConfig({}), { draft })
+  const out = await runDraft(stubLlm(['x'.repeat(900), 'y'.repeat(801)]), resolveConfig({ standardMaxRatio: 2 }), { draft })
   assert.equal(out.code, 'LENGTH_EXCEEDED')
   assert.match(out.message, /801/)
   assert.match(out.message, /800/)
 })
 
-test('RR-22 [Decision] light: a re-appended fact suppresses the length refusal', async () => {
+test('RR-22 [Decision] a re-appended fact suppresses the length refusal', async () => {
   const draft = '把 src/a.ts 的 maxRatioFor 改成 2.5'
-  const out = await runDraft(stubLlm(['x'.repeat(900), 'y'.repeat(900)]), resolveConfig({}), { draft })
+  const llm = stubLlm(['x'.repeat(900), 'y'.repeat(900)])
+  const out = await runDraft(llm, resolveConfig({ standardMaxRatio: 2 }), { draft })
   assert.equal(out.ok, true, JSON.stringify(out))
   assert.ok(out.meta.anchors.reinjected > 0)
   assert.ok(out.text.includes('src/a.ts'))
+  assert.ok([...out.text].length > 600, 'the accepted result still exceeds the length budget')
+  assert.equal(llm.calls.length, 2, 'one repair addresses both gates')
+  const repair = llm.calls[1].messages.at(-1).content.map((part) => part.text ?? '').join('')
+  assert.match(repair, /budget of 600/)
+  assert.match(repair, /- src\/a\.ts/)
 })
 
 test('RR-23 [State] aborting while the model call is in flight -> ABORTED', async () => {

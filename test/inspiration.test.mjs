@@ -67,6 +67,21 @@ test('NS-3 the first request makes 2; asking again for the same point costs no m
   assert.equal(llm.calls[0].tools, undefined)
 })
 
+test('inspiration uses the model default when the legacy effort is unsupported', async () => {
+  for (const [info, expected] of [[{}, undefined], [{ reasoning: { efforts: [{ id: 'low' }] } }, 'low']]) {
+    const llm = stubLlm([reply('A1', 'A2')])
+    llm.resolveModelInfo = async (provider, model, signal) => {
+      assert.deepEqual({ provider, model }, ROUTE)
+      assert.equal(signal.aborted, false)
+      return info
+    }
+    const result = await new InspirationBook().request('s1', context(llm), false, live())
+    assert.deepEqual(result.prompts, ['A1', 'A2'])
+    assert.equal(llm.calls.length, 1, 'no failed generation or retry is needed')
+    assert.equal(llm.calls[0].reasoningEffort, expected)
+  }
+})
+
 test('NS-4 `more` appends 2 new ones and tells the model every earlier one to avoid', async () => {
   const llm = stubLlm([reply('A1', 'A2'), reply('A2', 'B1', 'B2')])
   const book = new InspirationBook()
@@ -117,7 +132,7 @@ function mountPlugin(raw = {}, script = [], workspaceRoot) {
     get: (name) => services[name],
     webServer: { register(route) { routes.push(route); return () => {} } },
   }
-  apply(ctx, raw)
+  apply(ctx, raw ?? {})
   return { route: routes[0], llm, listeners }
 }
 

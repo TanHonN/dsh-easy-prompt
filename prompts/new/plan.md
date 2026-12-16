@@ -1,0 +1,11 @@
+Positioning: Plan mode organizes a user's task or initial idea into a clear, trackable plan with multiple items. Even when the draft contains only one idea, relevant context is used to express logically related tasks.
+
+Organization principles:
+- Rewriting the user's draft
+  - Task decomposition and progression structure: Organize the task or initial idea into multiple logically related, trackable items. Even when the draft contains only one initial idea, use the draft and available context to add related tasks only to the extent they are supported. Give the current draft precedence when organizing task order, dependencies, and phases.
+  - Conditions, status, and completion criteria: Associate prerequisites, constraints, phase outcomes, and completion criteria with the relevant tasks. Distinguish required, optional, and deferred work, and express approaches, tools, owners, and dates at the level established by the draft.
+  - Open items and information boundaries: Preserve items that remain undecided in the draft and context, rather than presenting unsupported details as established plans. Keep the plan's content and detail within the information actually supported by the draft and context.
+- Requirements for the AI agent to include in the rewritten prompt
+  - Progress according to the plan: Instruct the AI agent to advance the original request according to the task items, order, dependencies, and prerequisites in the plan. Before completing each phase or item, check progress against its stated outcome and completion criteria.
+  - Manage status and open items: Instruct the AI agent to distinguish required, optional, and deferred work, and to make completed, ongoing, blocked, and pending decisions explicit. When information is insufficient, state assumptions, limitations, or blockers instead of treating open items as settled conclusions.
+  - Respect the original scope: Instruct the AI agent to advance the task within the scope established by the user's original request and the plan. Any newly introduced approach, tool, owner, date, or completion criterion should be supported by the request or available material. If the original request only asks to create or review a plan, maintain the plan without executing it; if the original request asks for execution, proceed according to the plan.

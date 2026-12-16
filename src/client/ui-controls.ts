@@ -16,8 +16,7 @@ export const keepComposerFocus = (event: React.MouseEvent): void => { event.prev
 
 /**
  * Stroke paths (12x12 grid) for the small line glyphs: a back-arrow for Revert, a circular
- * arrow for Retry, a double chevron up for Iterate (one more pass), a cross for closing the
- * follow-up panel.
+ * arrow for Retry, a double chevron up for Iterate (one more pass), and a cross for closing panels.
  */
 const STROKE_ICON_PATH = {
   revert: 'M4.6 2.2L1.8 5L4.6 7.8M1.8 5H7.4A3 3 0 0 1 7.4 11H5.2',
@@ -56,6 +55,12 @@ export function capsuleButton(className: string, icon: keyof typeof STROKE_ICON_
 /** Four-point sparkle outline on a 16x16 grid, centred on (8, 8). */
 const SPARKLE_PATH = 'M8 1.2l1.35 3.9a2 2 0 001.25 1.25l3.9 1.35-3.9 1.35a2 2 0 00-1.25 1.25L8 14.8l-1.35-3.9a2 2 0 00-1.25-1.25L1.5 8.3l3.9-1.35A2 2 0 006.65 5.7L8 1.2z'
 
+/** Sidebar activity is a sparkle independently of the composer mode. */
+export function StatusSparkleIcon(className: string): React.ReactElement {
+  return React.createElement('svg', { className, viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' },
+    React.createElement('path', { d: SPARKLE_PATH, fill: 'currentColor' }))
+}
+
 /** Short burst rays (16x16 grid) on the diagonals between the sparkle's four points. */
 const SPARKLE_RAYS_PATH = 'M12.2 3.8L13.6 2.4M3.8 3.8L2.4 2.4M12.2 12.2L13.6 13.6M3.8 12.2L2.4 13.6'
 /** Shrinks the sparkle about its centre so the rays fit around it. */
@@ -64,7 +69,7 @@ const SPARKLE_STAR_TRANSFORM = 'translate(8 8) scale(.68) translate(-8 -8)'
 /**
  * A four-point sparkle with burst rays. `pops` counts clicks: a new count remounts the svg,
  * which replays the pop/burst animation in styles.ts once per click.
- * Shared by the follow-up answer and inspiration buttons and the composer star's inspiration face.
+ * Used by the More inspiration button.
  * The star sits in its own group because the animation's CSS transform would otherwise
  * replace the path's shrinking transform.
  */
@@ -83,45 +88,33 @@ export function SparkleGlyph(pops: number): React.ReactElement {
   )
 }
 
-/** One path of a mode glyph: filled with the text colour, or stroked with it. */
-interface GlyphPath {
-  readonly d: string
-  readonly paint: 'fill' | 'stroke'
-  readonly transform?: string
-  /** Class of the part a running animation moves (styles.ts); absent on still parts. */
-  readonly className?: string
-  /**
-   * Class of a group drawn around the path, for an animation that must not replace the path's
-   * own transform attribute (a CSS transform on the path itself would).
-   */
-  readonly groupClassName?: string
-  /** Normalised path length, so a stroke can be drawn on with a dash of 1 whatever its real length. */
-  readonly pathLength?: string
-}
-
-/** Stroke width of the outlined glyph parts (16x16 grid), as heavy as the filled parts read at 14px. */
+/** Stroke width of the outlined glyphs (16x16 grid). */
 const GLYPH_STROKE_WIDTH = '1.2'
 
-/**
- * The star's glyph per mode, on the same 16x16 grid as the sparkle (user decision):
- * - standard: the original sparkle, unchanged.
- * - detailed: the sparkle stretched into a pen, its lower point on the end of the last
- *   (handwritten) line of a page.
- * - light: a lightning bolt.
- */
-const MODE_GLYPH: Readonly<Record<Mode, readonly GlyphPath[]>> = {
-  standard: [{ d: SPARKLE_PATH, paint: 'fill' }],
-  detailed: [
-    // The page with a gap in its right edge where the pen crosses it, and three written lines.
-    { d: 'M8.5 9.6V2.5H1.5v12h7v-1.6M3.5 5.5h3M3.5 8h3M3.5 10.5h2.2', paint: 'stroke' },
-    // The handwriting stroke the pen is drawing; it ends at the pen's point. While a rewrite runs
-    // it is written out again and again (styles.ts).
-    { d: 'M3.5 12.6c.8-.7 1.5.6 2.3 0s1.2-.4 1.9-.4', paint: 'stroke', className: 'dsep-glyph-ink', pathLength: '1' },
-    // The sparkle, narrowed and lengthened, tilted 40 degrees so its lower point lands at (8, 12).
-    // While a rewrite runs it travels along the handwriting stroke (styles.ts).
-    { d: SPARKLE_PATH, paint: 'fill', transform: 'translate(11.41 7.94) rotate(40) scale(.42 .78) translate(-8 -8)', groupClassName: 'dsep-glyph-pen' },
+/** The empty composer's standalone bulb, replaced by a close mark while its panel is open. */
+export function InspirationIcon(open: boolean): React.ReactElement {
+  return React.createElement('svg', { className: 'dsep-icon', viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' },
+    React.createElement('path', {
+      d: open ? 'm4.5 4.5 7 7m0-7-7 7' : 'M6 11.2v-.7c0-.8-.4-1.4-1-2a4.2 4.2 0 1 1 6 0c-.6.6-1 1.2-1 2v.7H6ZM6.6 13.6h2.8',
+      fill: 'none', stroke: 'currentColor', strokeWidth: open ? '1.4' : GLYPH_STROKE_WIDTH, strokeLinecap: 'round', strokeLinejoin: 'round',
+    }))
+}
+
+/** Mode glyphs: a document edit, a checklist and converging premises. */
+const MODE_GLYPH: Readonly<Record<Mode, readonly string[]>> = {
+  standard: [
+    'M3.2 1.5h8v13h-8z',
+    'M5.3 4.5h4M5.3 7h4M5.3 9.5h2.8',
+    'M8.3 12.3l4-4 1.5 1.5-4 4-1.8.3z',
   ],
-  light: [{ d: 'M9.6 1.2L3.2 9.2h4.1l-1 5.6 6.5-8.1H8.6l1-5.5z', paint: 'fill' }],
+  plan: [
+    'M2 4.3l1.3 1.4 2.2-2.5M7.2 4.8h6.3M2 8l1.3 1.4L5.5 7M7.2 8.5h6.3M2 11.7l1.3 1.4 2.2-2.5M7.2 12.2h6.3',
+  ],
+  argument: [
+    'M4 3.2h2.5l4.2 4.2M4 12.8h2.5l4.2-4.2M10.7 8h1.3',
+    'M4 3.2a1.5 1.5 0 1 1-3 0a1.5 1.5 0 0 1 3 0M4 12.8a1.5 1.5 0 1 1-3 0a1.5 1.5 0 0 1 3 0',
+    'M15 8a1.5 1.5 0 1 1-3 0a1.5 1.5 0 0 1 3 0',
+  ],
 }
 
 /**
@@ -133,13 +126,9 @@ const MODE_GLYPH: Readonly<Record<Mode, readonly GlyphPath[]>> = {
  */
 export function ModeIcon(className: string, mode: Mode): React.ReactElement {
   return React.createElement('svg', { className, viewBox: '0 0 16 16', 'data-mode': mode, 'aria-hidden': 'true', focusable: 'false' },
-    ...MODE_GLYPH[mode].map((part, index) => {
-      const shape = { d: part.d, transform: part.transform, className: part.className, pathLength: part.pathLength }
-      const path = React.createElement('path', part.paint === 'fill'
-        ? { key: index, ...shape, fill: 'currentColor' }
-        : { key: index, ...shape, fill: 'none', stroke: 'currentColor', strokeWidth: GLYPH_STROKE_WIDTH, strokeLinecap: 'round', strokeLinejoin: 'round' })
-      return part.groupClassName !== undefined ? React.createElement('g', { key: index, className: part.groupClassName }, path) : path
-    }),
+    ...MODE_GLYPH[mode].map((d) => React.createElement('path', {
+      key: d, d, fill: 'none', stroke: 'currentColor', strokeWidth: GLYPH_STROKE_WIDTH, strokeLinecap: 'round', strokeLinejoin: 'round',
+    })),
   )
 }
 

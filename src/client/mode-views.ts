@@ -1,18 +1,17 @@
 /** Mode selection and its first-use explanation. */
 import React from 'react'
-import { DEFAULT_MODE, type Mode } from '../settings-fields.js'
+import { DEFAULT_MODE, MODE_VALUES, type Mode } from '../settings-fields.js'
 import { hostModule } from './host-modules.js'
-import type { TFn } from './locales.js'
-import { MODE_ORDER, SLIDE, useModeState, type SlideBarView } from './mode.js'
+import { modeCopyFor, type TFn } from './locales.js'
+import { SLIDE, useModeState, type SlideBarView } from './mode.js'
 import { dismissOnboarding, useOnboardingOpen } from './onboarding.js'
-import { MODE_COPY } from './settings.js'
 import { keepComposerFocus, keepInOverlay, ModeIcon, StrokeIcon } from './ui-controls.js'
 
 /**
  * The mode bar's segment names: shorter than the settings page's mode names (user decision), so
  * each fits its segment.
  */
-const SLIDE_LABEL: Readonly<Record<Mode, string>> = Object.freeze({ detailed: 'slideDetailed', standard: 'slideStandard', light: 'slideLight' })
+const SLIDE_LABEL: Readonly<Record<Mode, string>> = Object.freeze({ standard: 'slideStandard', plan: 'slidePlan', argument: 'slideArgument' })
 
 /** Host module that draws the mode bar into the page body. */
 const REACT_DOM_MODULE = 'react-dom'
@@ -37,7 +36,7 @@ export function SlideBar(props: { view: SlideBarView; t: TFn }): React.ReactElem
   const { view, t } = props
   const createPortal = loadCreatePortal()
   if (createPortal === null || typeof document === 'undefined' || document.body === null || document.body === undefined) return null
-  const index = MODE_ORDER.indexOf(view.selected)
+  const index = MODE_VALUES.indexOf(view.selected)
   return createPortal(React.createElement('div', {
     className: 'dsep-slide',
     role: 'listbox',
@@ -45,7 +44,7 @@ export function SlideBar(props: { view: SlideBarView; t: TFn }): React.ReactElem
     style: { left: view.left, bottom: view.bottom, transformOrigin: String(view.originX) + 'px 100%' },
   },
   React.createElement('span', { className: 'dsep-slide-thumb', 'aria-hidden': 'true', style: { transform: 'translateX(' + String(index * SLIDE.segmentPx) + 'px)' } }),
-  ...MODE_ORDER.map((mode) => React.createElement('span', {
+  ...MODE_VALUES.map((mode) => React.createElement('span', {
     key: mode,
     className: 'dsep-slide-seg',
     role: 'option',
@@ -76,13 +75,16 @@ export function OnboardingWindow(props: { t: TFn }): React.ReactElement | null {
       React.createElement('p', { id: titleId, className: 'dsep-onboard-title' }, t('onboardingTitle')),
       React.createElement('button', { type: 'button', className: 'dsep-onboard-close', 'aria-label': t('onboardingClose'), title: t('onboardingClose'), onMouseDown: keepComposerFocus, onClick: dismissOnboarding },
         StrokeIcon('dsep-onboard-close-icon', 'close'))),
-    React.createElement('p', { className: 'dsep-onboard-text' }, t('onboardingDrag')),
+    React.createElement('p', { className: 'dsep-onboard-text' }, t('onboardingDragGeneric')),
     React.createElement('ul', { className: 'dsep-onboard-modes' },
-      ...MODE_ORDER.map((value) => React.createElement('li', { key: value, className: 'dsep-onboard-mode', 'data-mode': value, 'data-active': value === mode ? 'true' : 'false' },
-        ModeIcon('dsep-onboard-icon', value),
-        React.createElement('span', { className: 'dsep-onboard-desc' },
-          t(MODE_COPY[value].hint),
-          value === DEFAULT_MODE ? React.createElement('span', { className: 'dsep-onboard-tag' }, t('onboardingDefault')) : null)))),
+      ...MODE_VALUES.map((value) => {
+        const copy = modeCopyFor(value)
+        return React.createElement('li', { key: value, className: 'dsep-onboard-mode', 'data-mode': value, 'data-active': value === mode ? 'true' : 'false' },
+          ModeIcon('dsep-onboard-icon', value),
+          React.createElement('span', { className: 'dsep-onboard-desc' },
+            t(copy.hint),
+            value === DEFAULT_MODE ? React.createElement('span', { className: 'dsep-onboard-tag' }, t('onboardingDefault')) : null))
+      })),
     React.createElement('p', { className: 'dsep-onboard-text dsep-onboard-note' }, t('onboardingSettings')),
     React.createElement('div', { className: 'dsep-onboard-foot' },
       React.createElement('button', { type: 'button', className: 'dsep-onboard-ok', onMouseDown: keepComposerFocus, onClick: dismissOnboarding }, t('onboardingDismiss'))),

@@ -39,63 +39,15 @@ export interface Meta {
   contextUsed: string
   /** Follow-up questions; absent from hosts older than this client. */
   questions?: { asked: number; answered: number }
+  nativeQuestionShown?: true
   /** Session lookup rounds used; absent from hosts older than this client. */
   lookups?: number
   /**
-   * Token use summed over every model call of the refine (Completion calls included):
+   * Token use summed over every model call of the refine:
    * cache-miss input, cache-hit input, output. Absent when no call reported usage.
    */
   usage?: { input: number; cached: number; output: number }
   reasoning?: ReasoningReport
-}
-
-/**
- * One Completion candidate answer. `source` is 'web' | 'conversation' | 'proposal' today; kept
- * as a string so a candidate answer from a newer host still shows (just without a source tag).
- */
-export interface CandidateAnswer {
-  id: string
-  text: string
-  source: string
-}
-
-/** Inline note under a question: a failed Completion click, or one that found nothing new. */
-export interface AskNotice {
-  kind: 'error' | 'info'
-  text: string
-}
-
-/** One follow-up question and the user's answer draft for it. */
-export interface AskQuestion {
-  readonly id: string
-  readonly question: string
-  /** Completion candidate answers arrive in order; every click appends. */
-  readonly candidateAnswers: CandidateAnswer[]
-  /** Ids of the checked candidate answers. */
-  readonly selected: Set<string>
-  /** The user's own words. */
-  custom: string
-  /** A Completion request for this question is in flight. */
-  pending: boolean
-  /** Note left by the last Completion click; cleared when the next one starts. */
-  notice: AskNotice | null
-}
-
-/**
- * Follow-up questions the host is waiting on. The panel's drafts (candidate answers, ticks, own words)
- * live here rather than in the panel component: switching sessions unmounts the panel, and
- * Completion candidate answers cost model calls, so a remount must find them again.
- */
-export interface AskRun {
-  readonly runId: string
-  readonly questions: readonly AskQuestion[]
-  /**
-   * Aborts this run's Completion requests when the panel closes: the candidate answers would have nowhere
-   * to show, and the host should not keep extending the refine's conversation for them.
-   */
-  readonly completion: AbortController
-  /** Withdraws the panel from the composer seat; set once it is published, safe to call twice. */
-  unpublish: () => void
 }
 
 /**
@@ -145,6 +97,8 @@ export interface RefineVersion {
 /** The plane authorized one send for this run; its target shell is weakly held by the baseline. */
 export interface SendIntent {
   eligible: boolean
+  /** Do not send through a detached input when a native question temporarily took its seat. */
+  waitForMountedComposer?: boolean
 }
 
 /** Per-session state. */
@@ -185,11 +139,6 @@ export interface SessionState {
    * instance must know the bubble was already shown (it showed again on every return).
    */
   doneBubbleOwner: object | null
-  /**
-   * The open follow-up questions, or null. Only set while `phase` is 'busy' (the refine waits
-   * for the answers); the draft they are about is `backup`.
-   */
-  ask: AskRun | null
   /** Inspiration prompts (independent of the refine phase above). */
   inspiration: InspirationState
 }
@@ -199,6 +148,26 @@ const listeners = new Map<string, Set<() => void>>()
 // Undefined means host navigation is unavailable; null means no conversation is visible.
 let visibleRefineSession: string | null | undefined
 let navigationRevision = 0
+let nativeQuestionSessions: ReadonlySet<string> = new Set()
+let canObserveNativeQuestions = false
+
+export function nativeQuestionsAvailable(): boolean { return canObserveNativeQuestions }
+export function hasNativeQuestion(sessionId: string | undefined): boolean {
+  return sessionId !== undefined && nativeQuestionSessions.has(sessionId)
+}
+
+/** Track only our native cards, not questions from the conversation's Agent. */
+export function setNativeQuestions(sessions: ReadonlySet<string>, available: boolean): void {
+  const previous = nativeQuestionSessions
+  nativeQuestionSessions = sessions
+  canObserveNativeQuestions = available
+  for (const sessionId of sessions) {
+    const state = states.get(sessionId)
+    if (state?.sendIntent != null) state.sendIntent.waitForMountedComposer = true
+    if (!previous.has(sessionId)) notify(sessionId)
+  }
+  for (const sessionId of previous) if (!sessions.has(sessionId)) notify(sessionId)
+}
 
 /** Revoke outstanding one-shot sends when the saved feature setting is turned off. */
 export function revokeAllSendIntents(): void {
@@ -222,7 +191,7 @@ export function isVisibleRefineSession(sessionId: string): boolean { return visi
 let sidebarRefineStatusEnabled: boolean = DEFAULT_SHOW_SIDEBAR_REFINE_STATUS
 
 function fresh(): SessionState {
-  return { phase: 'idle', unreadRefine: false, baseline: null, sendIntent: null, backup: '', mode: null, trail: [], enhanced: '', meta: null, error: null, controller: null, actions: null, attachmentIds: [], serialize: null, doneBubbleOwner: null, ask: null,
+  return { phase: 'idle', unreadRefine: false, baseline: null, sendIntent: null, backup: '', mode: null, trail: [], enhanced: '', meta: null, error: null, controller: null, actions: null, attachmentIds: [], serialize: null, doneBubbleOwner: null,
     inspiration: { prompts: [], key: '', current: false, open: false, waitingForReply: false, dismissedKey: '', controller: null, generating: false, error: null } }
 }
 
@@ -271,7 +240,7 @@ export function setVisibleRefineSession(sessionId: string | null | undefined): v
 export function refineActivity(sessionId: string): 'running' | 'waiting' | 'unread' | null {
   if (!sidebarRefineStatusEnabled) return null
   const state = states.get(sessionId)
-  if (state?.phase === 'busy') return state.ask === null ? 'running' : 'waiting'
+  if (state?.phase === 'busy') return hasNativeQuestion(sessionId) ? 'waiting' : 'running'
   return state?.unreadRefine === true ? 'unread' : null
 }
 
@@ -292,20 +261,6 @@ export function notify(sessionId: string): void {
   for (const listener of set) {
     try { listener() } catch { /* one bad subscriber must not stop the rest */ }
   }
-}
-
-/**
- * Withdraw one session's follow-up panel, if open. Does not notify: every caller settles the
- * phase right after and notifies once for both changes.
- *
- * @param sessionId - the session whose panel goes.
- */
-export function closeAsk(sessionId: string): void {
-  const state = storeFor(sessionId)
-  if (state.ask === null) return
-  state.ask.unpublish()
-  state.ask.completion.abort()
-  state.ask = null
 }
 
 /**

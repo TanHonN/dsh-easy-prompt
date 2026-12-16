@@ -3,8 +3,8 @@
  * the two physical Shift keys without consuming their events.
  *
  * The editor carries `data-composer-input` and
- * the star is mounted inside that editor's `data-composer-card`; comparing the two cards keeps
- * a resident or hidden composer from refining another session's draft.
+ * the star is mounted inside that editor's `data-composer-card`. The draft list sits beside the
+ * card in `data-composer-seat`. These boundaries keep commands in their owning composer.
  *
  * @module dsh-easy-prompt/client/shortcut
  */
@@ -19,6 +19,7 @@ const RIGHT_SHIFT = 'ShiftRight'
 /** The host's composer markers (InputBar); see {@link isComposerEvent}. */
 const COMPOSER_INPUT = '[data-composer-input="true"]'
 const COMPOSER_CARD = '[data-composer-card]'
+const COMPOSER_SEAT = '[data-composer-seat]'
 /** Fallback for hosts that do not mark the editor but still expose a contenteditable. */
 const CONTENT_EDITABLE = '[contenteditable="true"]'
 
@@ -46,7 +47,19 @@ export function isComposerEvent(target: EventTarget | null, star: Element | null
   if (editor === null) return false
   if (star === null || typeof star.closest !== 'function') return true
   const card = star.closest(COMPOSER_CARD)
-  return card === null || card.contains(editor)
+  if (card !== null) return card.contains(editor)
+  const seat = star.closest(COMPOSER_SEAT)
+  return seat === null || editor.closest(COMPOSER_SEAT) === seat
+}
+
+/** A draft-list command is valid in that list or its corresponding composer editor only. */
+export function isDraftListOrComposerEvent(target: EventTarget | null, list: Element | null): boolean {
+  const element = asElement(target)
+  if (element === null || list === null || list.isConnected === false || element.closest('[inert]') !== null) return false
+  if (list.contains(element)) return true
+  const seat = list.closest(COMPOSER_SEAT)
+  const editor = element.closest('[data-composer-input][contenteditable="true"]')
+  return seat !== null && editor?.closest(COMPOSER_SEAT) === seat
 }
 
 /** Leave composition and platform text-entry gestures alone, including AltGr. */
@@ -56,36 +69,46 @@ export function isShortcutComposition(event: KeyboardEvent): boolean {
 }
 
 /** The same recorded string is used for settings and key matching. */
-export function refineShortcutFromKey(event: KeyboardEvent): string | undefined {
+export function shortcutFromKey(event: KeyboardEvent): string | undefined {
   if (isShortcutComposition(event) || !(event.ctrlKey || event.altKey || event.metaKey)) return undefined
-  const key = /^(?:Key([A-Z])|Digit([0-9]))$/u.exec(event.code)
-  if (key === null) return undefined
-  return [event.ctrlKey && 'Ctrl', event.altKey && 'Alt', event.metaKey && 'Meta', event.shiftKey && 'Shift', key[1] ?? key[2]]
+  const alphanumeric = /^(?:Key([A-Z])|Digit([0-9]))$/u.exec(event.code)
+  const key = event.code === 'BracketLeft' ? '[' : alphanumeric?.[1] ?? alphanumeric?.[2]
+  if (key === undefined) return undefined
+  return [event.ctrlKey && 'Ctrl', event.altKey && 'Alt', event.metaKey && 'Meta', event.shiftKey && 'Shift', key]
     .filter(Boolean).join('+')
 }
 
 /** Install a binding for one visible, enabled composer action. */
-export function useComposerShortcut(run: () => void, shortcut: string, enabled: boolean, rootRef: React.RefObject<Element>): void {
+export function useComposerShortcut(
+  run: () => void, shortcut: string, enabled: boolean, rootRef: React.RefObject<Element>,
+  accepts?: (target: EventTarget | null, root: Element | null) => boolean,
+): void {
   const latest = React.useRef(run)
   React.useEffect(() => { latest.current = run }, [run])
 
   React.useEffect(() => {
     if (!enabled || shortcut === '' || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
-    if (shortcut === BOTH_SHIFT_SHORTCUT) return listenForBothShifts(rootRef, () => latest.current())
+    if (shortcut === BOTH_SHIFT_SHORTCUT) return listenForBothShifts(rootRef, () => latest.current(), accepts)
     const onKeyDown = (event: KeyboardEvent): void => {
       const root = rootRef.current
-      if (event.defaultPrevented || root === null || root.isConnected === false || refineShortcutFromKey(event) !== shortcut) return
+      if (event.defaultPrevented || root === null || root.isConnected === false || shortcutFromKey(event) !== shortcut) return
       const target = asElement(event.target)
       if (target === null || target.closest('[inert]') !== null) return
-      const card = root.closest(COMPOSER_CARD)
-      const editor = target.closest(COMPOSER_INPUT)
-      if (!root.contains(target) && (card === null || editor?.closest(COMPOSER_CARD) !== card)) return
+      if (accepts !== undefined) {
+        if (!accepts(target, root)) return
+      } else if (!root.contains(target)) {
+        const editor = target.closest(COMPOSER_INPUT)
+        const card = root.closest(COMPOSER_CARD)
+        const seat = card === null ? root.closest(COMPOSER_SEAT) : null
+        if (card !== null ? editor?.closest(COMPOSER_CARD) !== card
+          : seat === null || editor?.closest(COMPOSER_SEAT) !== seat) return
+      }
       event.preventDefault()
       if (!event.repeat) latest.current()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => { window.removeEventListener('keydown', onKeyDown) }
-  }, [shortcut, enabled, rootRef])
+  }, [shortcut, enabled, rootRef, accepts])
 }
 
 /**
@@ -99,8 +122,11 @@ export function useComposerShortcut(run: () => void, shortcut: string, enabled: 
  *
  * @param star - ref to the star's root element, used to identify its composer card.
  * @param run - the star's own action.
+ * @param accepts - focus boundary for a draft list or the default composer star.
  */
-function listenForBothShifts(star: React.RefObject<Element>, run: () => void): () => void {
+function listenForBothShifts(
+  star: React.RefObject<Element>, run: () => void, accepts = isComposerEvent,
+): () => void {
   let left = false
   let right = false
   /** The current chord already ran; released only when both Shifts are up. */
@@ -118,7 +144,7 @@ function listenForBothShifts(star: React.RefObject<Element>, run: () => void): (
   const onKeyDown = (event: KeyboardEvent): void => {
     // An IME owns the keystroke; refining mid-composition would read half a draft.
     if (event.isComposing) return
-    if (!isComposerEvent(event.target, star.current)) {
+    if (!accepts(event.target, star.current)) {
       // Keys elsewhere must not leave half a chord behind for the next composer visit.
       reset()
       return
@@ -150,13 +176,13 @@ function listenForBothShifts(star: React.RefObject<Element>, run: () => void): (
   }
 
   const onFocusIn = (event: FocusEvent): void => {
-    if (!isComposerEvent(event.target, star.current)) reset()
+    if (!accepts(event.target, star.current)) reset()
   }
 
   // Losing the editor to a blank area may not fire focusin anywhere, so clear on the way out
   // too; moving focus to the star keeps the chord alive.
   const onFocusOut = (event: FocusEvent): void => {
-    if (isComposerEvent(event.target, star.current) && !isComposerEvent(event.relatedTarget, star.current)) reset()
+    if (accepts(event.target, star.current) && !accepts(event.relatedTarget, star.current)) reset()
   }
 
   window.addEventListener('keydown', onKeyDown, true)

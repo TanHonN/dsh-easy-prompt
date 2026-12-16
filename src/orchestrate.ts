@@ -14,25 +14,23 @@
 
 import { extractAnchors } from './anchors.js'
 import { splitCommand } from './command.js'
-import { maxRatioFor, type Mode, type ResolvedConfig } from './config.js'
+import type { Mode, ResolvedConfig } from './config.js'
 import { collectTurns, formatHistoryBlock, liveMessages, type HistoryTurn, type SessionsFace } from './history.js'
 import { NoRouteError, resolveRoute, type CallFailure, type LlmFace, type ReasoningReport, type Route, type RouteSources } from './llm-call.js'
 import { charLength, formatRatio } from './length-gate.js'
-import { Lookups, RoundBudget, WebLookup, type LookupSource, type WebFace } from './lookups.js'
+import { Lookups, RoundBudget } from './lookups.js'
+import { NativeQuestions, type NativeAsk } from './native-questions.js'
 import { normalizeOutput } from './normalize.js'
 import {
-  answersPrompt, answersTurn, attachmentsPrompt, buildAttachmentContent, buildSystemPrompt, buildUserMessage,
-  followUpStatus, lookupPrompt, questionsPrompt, skippedTurn, completionPrompt, completionTurn,
-  type FollowUpState,
+  answersPrompt, attachmentsPrompt, buildAttachmentContent, buildSystemPrompt, buildUserMessage,
+  lookupPrompt, questionsPrompt,
 } from './prompts.js'
-import { FOLLOW_UP_POLICY, questionsForReply } from './follow-up-policy.js'
-import { answeredQuestions, formatAnswers, parseRewrite, questionId, type SeamAnswer } from './questions.js'
+import { formatAnswers } from './questions.js'
 import { contextTrigger } from './context-trigger.js'
 import { RefineChat, type UsageReport } from './refine-chat.js'
 import { assessRewrite } from './rewrite-quality.js'
 import { SessionLookup } from './session-lookup.js'
-import { DEFAULT_CONVERSATION_EFFORT, DEFAULT_COMPLETION_ANSWERS, type ConversationEffort } from './settings-fields.js'
-import { CandidateAnswerBook, parseCandidateAnswers, type Completion, type CompletionOutcome } from './completion.js'
+import { DEFAULT_CONVERSATION_EFFORT, type ConversationEffort } from './settings-fields.js'
 import type { AnswerMemory } from './answer-memory.js'
 
 /** Stable error codes the client maps to localized copy. */
@@ -48,8 +46,6 @@ export const ERR = {
   TOOL_CALL: 'TOOL_CALL',
   LENGTH_EXCEEDED: 'LENGTH_EXCEEDED',
   UPSTREAM: 'UPSTREAM',
-  /** A follow-up request (Completion, answers, cancel) names a refinement or question that is not open. */
-  NO_RUN: 'NO_RUN',
   /** Inspiration prompts were asked for a session with no finished exchange to build on. */
   NO_CONTEXT: 'NO_CONTEXT',
   UNKNOWN: 'UNKNOWN',
@@ -68,9 +64,11 @@ export interface ImproveMeta {
   contextUsed: string
   /** Follow-up questions asked about missing information, and how many the user answered. */
   questions: { asked: number; answered: number }
-  /** Lookup rounds the model used for the rewrite (Completion rounds not included). */
+  /** This run used a native card; the client must wait for the mounted composer before sending. */
+  nativeQuestionShown?: true
+  /** Session lookup rounds the model used for the rewrite. */
   lookups: number
-  /** Tokens of every model call of the refinement, Completion included; absent when no call reported any. */
+  /** Tokens of every model call of the refinement; absent when no call reported any. */
   usage?: UsageReport
   /** Effort for the model response that supplied the final rewrite. */
   reasoning?: ReasoningReport
@@ -85,23 +83,11 @@ export type ImproveOutcome = ImproveOk | ImproveErr
 
 export type { SessionsFace }
 
-/** One follow-up question. */
-export interface FollowUpQuestion { readonly id: string; readonly question: string; readonly header: string }
-
-/**
- * Asks the user; rejects when the questions are dismissed. `completion` finds candidate answers for
- * answering one of the questions while they are open.
- */
-export type AskUser = (questions: readonly FollowUpQuestion[], signal: AbortSignal, completion: Completion) => Promise<SeamAnswer>
-
 /**
  * Turns of context every refinement carries (user requirement): the last exchange is what
  * the user just read, so a new draft most often continues it even without an anaphora.
  */
 const ALWAYS_KEPT_TURNS = 1
-
-/** Heading shown on each follow-up question. */
-const QUESTION_HEADER = 'Easy Prompt'
 
 /** Everything the orchestrator needs from the host. */
 export interface ImproveDeps {
@@ -115,13 +101,8 @@ export interface ImproveDeps {
   /** Route captured from the live `llm/stream` waterfall, when one has been seen. */
   readonly lastRoute?: Route | null
   readonly sessions?: SessionsFace | undefined
-  /**
-   * The follow-up panel of the request's conversation, or undefined when the user cannot
-   * be asked there. Without it the model is not asked for questions at all.
-   */
-  readonly askUser?: ((sessionId: string) => AskUser | undefined) | undefined
-  /** DSH's web search service, for Completion candidate answers; undefined when the host has none. */
-  readonly web?: WebFace | undefined
+  /** Native card presenter, scoped by the Host to this request. */
+  readonly askNative?: NativeAsk | undefined
   /** Answers kept across a failed refinement, so retrying the same draft does not ask again. */
   readonly answers?: AnswerMemory | undefined
   /**
@@ -137,6 +118,8 @@ export interface ImproveDeps {
 export interface ImproveInput {
   readonly draft: string
   readonly sessionId: string
+  /** Retry answers belong to this client and session; direct callers default to the session id. */
+  readonly answerScope?: string | undefined
   readonly mode: Mode
   readonly signal: AbortSignal
   readonly conversationReasoningEffort?: ConversationEffort
@@ -146,12 +129,6 @@ export interface ImproveInput {
   readonly attachments?: readonly unknown[]
   /** Most lookup rounds the rewrite steps may use together; 0 (the default) runs none. */
   readonly lookupRounds?: number
-  /** Most new candidate answers one Completion request returns; absent means {@link DEFAULT_COMPLETION_ANSWERS}. */
-  readonly completionAnswers?: number
-  /** Most lookup rounds each Completion request may use; 0 (the default) runs none. */
-  readonly completionRounds?: number
-  /** Whether Completion requests may search the web; off by default. */
-  readonly completionWebSearch?: boolean
 }
 
 /**
@@ -169,11 +146,9 @@ const MESSAGE = Object.freeze({
   EMPTY_OUTPUT: '模型没有返回内容，原文未改动',
   UNUSABLE_OUTPUT: '模型没有返回可用内容，原文未改动',
   TOOL_CALL: '模型返回了工具调用而非提示词，原文未改动',
-  NO_CANDIDATE_ANSWERS: '模型没有给出候选答案',
-  NO_RUN: '这次改写已结束或问题不存在',
   upstream: (detail: string): string => '模型调用失败：' + detail + '（原文未改动）',
   lengthExceeded: (chars: number, budget: number, ratio: string): string => '增强结果超出长度上限（' + String(chars) + ' > ' + String(budget)
-    + ' 字符，' + ratio + '），已保留原文；可切换到「轻」档或调高上限',
+    + ' 字符，' + ratio + '），已保留原文；可调高长度上限',
 })
 
 export function refuse(code: string, message: string): ImproveErr {
@@ -226,37 +201,11 @@ export function modelFor(deps: Pick<ImproveDeps, 'llm' | 'dedicated' | 'conversa
   }
 }
 
-/** A reply as composer text and the follow-up questions permitted for this turn. */
-function readRewrite(text: string, questionLimit: number): ReturnType<typeof parseRewrite> {
-  const parsed = parseRewrite(text, questionLimit)
-  return { ...parsed, text: normalizeOutput(parsed.text) }
-}
-
-/**
- * The lookup sources of one refinement. The conversation's earlier messages serve the
- * rewrite when it has rounds, and Completion when the user can be asked and Completion has
- * rounds; the web serves Completion only, and only when the user turned it on. Fixed when the
- * refinement starts, because the tool list is part of every call's cached prefix.
- */
-function lookupSources(deps: ImproveDeps, input: ImproveInput, canAsk: boolean): { session: LookupSource[]; web: LookupSource[] } {
-  const completionSearches = canAsk && (input.completionRounds ?? 0) > 0
-  const load = deps.sessionMessages
-  const sessionUsed = (input.lookupRounds ?? 0) > 0 || completionSearches
-  return {
-    session: sessionUsed && input.sessionId !== '' && load !== undefined ? [new SessionLookup(() => load(input.sessionId))] : [],
-    web: completionSearches && input.completionWebSearch === true && deps.web !== undefined ? [new WebLookup(deps.web)] : [],
-  }
-}
-
 /**
  * Run one enhancement end to end.
  *
- * Call budget: one generation call; one more when the user answered follow-up
- * questions about missing information; plus at most ONE repair call when a gate
- * complains. Each lookup round the model uses adds one call: the rewrite steps share the
- * rewrite's round limit, and every Completion request has its own Completion limit (plus one plain
- * retry if the route refuses tools). Each Completion request is one more step of the same
- * conversation.
+ * One model conversation carries the original rewrite, follow-up answers, and at most one
+ * quality repair. Rewrite lookups share a budget separate from native follow-up questions.
  *
  * @param deps - host faces (model, route sources, sessions).
  * @param cfg - resolved configuration.
@@ -314,122 +263,61 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
 
   const maxQuestions = input.maxQuestions ?? 0
   const lookupRounds = input.lookupRounds ?? 0
-  const completionAnswers = input.completionAnswers ?? DEFAULT_COMPLETION_ANSWERS
-  const completionRounds = input.completionRounds ?? 0
-  // Answers survive a failed refinement so its retry skips the question panel. Keyed by
-  // session, so a request without one (scripts) never shares answers.
+  // Answers survive a failed refinement, but a retry must never consume another client's answers.
   const memory = input.sessionId !== '' ? deps.answers : undefined
-  let memo = memory?.recall(input.sessionId, draft)
-  const policy = FOLLOW_UP_POLICY[input.mode]
+  const answerScope = input.answerScope ?? input.sessionId
+  let memo = memory?.recall(answerScope, draft)
   // Questions a recalled memo already used count against the cap.
   const recalledAsked = memo?.asked ?? 0
-  let questionsLeft = Math.max(0, maxQuestions - recalledAsked)
-  // Only invite questions when someone can answer them; otherwise the rewrite stays as before.
-  // A recalled memo ends the asking, except in a mode that asks again after answers.
-  const canAsk = maxQuestions > 0 && input.sessionId !== '' && deps.askUser !== undefined
-    && (memo === undefined || (policy.askAgain && questionsLeft > 0))
-  const ask = canAsk ? deps.askUser?.(input.sessionId) : undefined
+  const questionsLeft = Math.max(0, maxQuestions - recalledAsked)
+  const native = input.sessionId !== '' && questionsLeft > 0 && deps.askNative !== undefined
+    ? new NativeQuestions(questionsLeft, deps.askNative, (asked, answered) => {
+      if (memo === undefined && answered.length === 0) return
+      memo = { asked: recalledAsked + asked, answered: [...(memo?.answered ?? []), ...answered] }
+      memory?.remember(answerScope, draft, memo)
+    }, memo?.answered) : undefined
 
   // ---- the refinement's one conversation: system prompt and tools fixed from here on ----
-  const sources = lookupSources(deps, input, ask !== undefined)
-  const instructions = ask !== undefined
-    ? [questionsPrompt(maxQuestions), completionPrompt(completionAnswers, completionRounds), answersPrompt()]
-    : memo !== undefined ? [answersPrompt()] : []
+  const load = deps.sessionMessages
+  const sources = lookupRounds > 0 && input.sessionId !== '' && load !== undefined
+    ? [new SessionLookup(() => load(input.sessionId))] : []
+  const instructions = [answersPrompt(), ...attachmentExtra]
   const chat = new RefineChat({
     llm, route, config: cfg,
     conversationEffort: route.reasoningEffort === undefined ? input.conversationReasoningEffort ?? DEFAULT_CONVERSATION_EFFORT : undefined,
-    lookups: new Lookups([...sources.session, ...sources.web]),
-    system: (withTools) => buildSystemPrompt(input.mode, cfg, [...instructions, ...attachmentExtra, ...(withTools ? [lookupPrompt(lookupRounds)] : [])]),
+    lookups: new Lookups(sources),
+    questions: native,
+    system: (withTools) => buildSystemPrompt(input.mode, [
+      ...instructions,
+      ...(withTools && sources.length > 0 ? [lookupPrompt(lookupRounds)] : []),
+      withTools && native !== undefined ? questionsPrompt(questionsLeft)
+        : 'Follow-up questions are unavailable. Finish with the confirmed information; do not ask in the rewritten prompt on your own behalf.',
+    ]),
   })
-  // The rewrite steps share one round budget; the web serves Completion candidate answers only.
   const rewriteBudget = new RoundBudget(lookupRounds)
-  const rewriteTools = Lookups.namesOf(sources.session)
-  const noTools: ReadonlySet<string> = new Set()
+  const rewriteTools = Lookups.namesOf(sources)
 
-  let anchors = cfg.fidelityGate ? extractAnchors(draft) : []
-  const maxRatio = maxRatioFor(cfg, input.mode)
-  // Questions asked in this refinement; a recalled memo's are counted in `recalledAsked`.
-  let askedCount = 0
-
-  // Standard and Detailed end every user turn with where the questions stand; Light sends none.
-  const statusNote = (state: FollowUpState): string => (policy.roundRules ? '\n\n' + followUpStatus(state) : '')
-  const askState = (ended: 'limit' | 'unavailable'): FollowUpState =>
-    (ask !== undefined && questionsLeft > 0 ? { kind: 'open', questionsLeft } : { kind: ended })
-
-  // ---- first rewrite: may list missing information; a recalled memo answers it at once ----
+  // ---- rewrite and any native question rounds; a retry carries confirmed answers ----
   const first = await chat.step({
-    text: buildUserMessage(draft, contextBlock, '', memo !== undefined ? formatAnswers(memo.answered) : '')
-      + statusNote(askState(memo !== undefined ? 'limit' : 'unavailable')),
+    text: buildUserMessage(draft, contextBlock, '', memo !== undefined ? formatAnswers(memo.answered) : ''),
     content: attachmentContent,
-  }, rewriteBudget, rewriteTools, input.signal)
+  }, rewriteBudget, rewriteTools, input.signal, native !== undefined)
   if (!first.ok) return failureOf(first.failure, cfg)
   let reasoning = first.reasoning
-  let parsed = readRewrite(first.text, ask !== undefined ? questionsForReply(policy, questionsLeft) : 0)
-  if (parsed.text === '') return refuse(ERR.EMPTY_OUTPUT, MESSAGE.UNUSABLE_OUTPUT)
-
-  // ---- follow-up rounds, with Completion candidate answers on request ----
-  // Light runs one round; Standard and Detailed ask one question per round until nothing is
-  // missing or the cap is reached (FOLLOW_UP_POLICY).
-  const candidateAnswerTools = Lookups.namesOf([...sources.session, ...sources.web])
-  while (ask !== undefined && parsed.questions.length > 0) {
-    const asked = parsed.questions
-    askedCount += asked.length
-    questionsLeft -= asked.length
-    const questions = asked.map((question, index) => ({ id: questionId(index), question, header: QUESTION_HEADER }))
-    // Settling the questions stops any candidate-answer request still running, so the rewrite never waits for one.
-    const asking = new AbortController()
-    const candidateAnswers = new CandidateAnswerBook()
-    const completion: Completion = async (id, signal) => {
-      const question = questions.find((candidate) => candidate.id === id)
-      if (question === undefined || asking.signal.aborted) return refuse(ERR.NO_RUN, MESSAGE.NO_RUN)
-      const result = await chat.step({ text: completionTurn(id, question.question, candidateAnswers.has(id), completionAnswers) },
-        new RoundBudget(completionRounds), candidateAnswerTools, AbortSignal.any([signal, input.signal, asking.signal]))
-      if (!result.ok) return failureOf(result.failure, cfg)
-      const found = parseCandidateAnswers(result.text)
-      if (found.length === 0) return refuse(ERR.EMPTY_OUTPUT, MESSAGE.NO_CANDIDATE_ANSWERS)
-      return { ok: true, candidateAnswers: candidateAnswers.add(id, found, completionAnswers) } satisfies CompletionOutcome
-    }
-    let reply: SeamAnswer | undefined
-    try {
-      reply = await ask(questions, input.signal, completion)
-    } catch {
-      // Dismissed: the refinement is cancelled (checked below).
-      reply = undefined
-    } finally {
-      asking.abort()
-    }
-    const answered = reply !== undefined ? answeredQuestions(asked, reply) : []
-    // Remembered before the abort check: answers given just before a cancel still count.
-    if (answered.length > 0) {
-      memo = { asked: recalledAsked + askedCount, answered: [...(memo?.answered ?? []), ...answered] }
-      memory?.remember(input.sessionId, draft, memo)
-    }
-    if (input.signal.aborted) return aborted()
-
-    // Nothing answered (Skip): Light keeps the rewrite; Standard and Detailed rewrite with guesses.
-    if (answered.length === 0 && !policy.guessOnSkip) break
-
-    // ---- rewrite once more, in the same conversation ----
-    const state: FollowUpState = answered.length === 0 ? { kind: 'skipped' } : policy.askAgain ? askState('limit') : { kind: 'limit' }
-    const turn = answered.length > 0 ? answersTurn(formatAnswers(answered)) : skippedTurn()
-    const next = await chat.step({ text: turn + statusNote(state) }, rewriteBudget, rewriteTools, input.signal)
-    if (!next.ok) return failureOf(next.failure, cfg)
-    parsed = readRewrite(next.text, state.kind === 'open' ? questionsForReply(policy, questionsLeft) : 0)
-    if (parsed.text === '') return refuse(ERR.EMPTY_OUTPUT, MESSAGE.UNUSABLE_OUTPUT)
-    reasoning = next.reasoning
-  }
+  const rewrite = normalizeOutput(first.text)
+  if (rewrite === '') return refuse(ERR.EMPTY_OUTPUT, MESSAGE.UNUSABLE_OUTPUT)
 
   // The length budget covers what the user supplied: the draft plus their answers.
   const lengthBase = memo !== undefined ? draft + '\n' + memo.answered.map((a) => a.answer).join('\n') : draft
-  if (memo !== undefined && cfg.fidelityGate) anchors = extractAnchors(lengthBase)
+  const anchors = cfg.fidelityGate ? extractAnchors(lengthBase) : []
 
-  const quality = assessRewrite(parsed.text, anchors, lengthBase, maxRatio, cfg)
+  const quality = assessRewrite(rewrite, anchors, lengthBase, cfg.standardMaxRatio, cfg)
   let repaired: string | undefined
   if (quality.repairTurn !== undefined && !input.signal.aborted) {
     // The repair runs no lookups: it only reworks the rewrite already in the conversation.
-    const repair = await chat.step({ text: quality.repairTurn }, new RoundBudget(0), noTools, input.signal)
+    const repair = await chat.step({ text: quality.repairTurn }, new RoundBudget(0), new Set(), input.signal)
     if (repair.ok) {
-      const text = readRewrite(repair.text, 0).text
+      const text = normalizeOutput(repair.text)
       if (text !== '') {
         repaired = text
         reasoning = repair.reasoning
@@ -444,7 +332,7 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
   }
 
   // The answers did their job; a later click on the same draft asks afresh.
-  memory?.forget(input.sessionId)
+  memory?.forget(answerScope)
   const lookupsUsed = rewriteBudget.spent()
   const usage = chat.usage.report()
   return {
@@ -461,7 +349,8 @@ export async function improveDraft(deps: ImproveDeps, cfg: ResolvedConfig, input
       anchors: final.anchors,
       note: final.note,
       contextUsed: contextBlock !== '' ? contextReason : lookupsUsed > 0 ? 'lookup' : 'none',
-      questions: { asked: recalledAsked + askedCount, answered: memo !== undefined ? memo.answered.length : 0 },
+      questions: { asked: recalledAsked + (native?.asked ?? 0), answered: memo?.answered.length ?? 0 },
+      ...(native !== undefined && native.asked > 0 ? { nativeQuestionShown: true } : {}),
       lookups: lookupsUsed,
       ...(usage !== undefined ? { usage } : {}),
       ...(reasoning !== undefined ? { reasoning } : {}),

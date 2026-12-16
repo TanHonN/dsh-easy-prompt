@@ -18,8 +18,8 @@
  */
 
 import type { TFn } from './locales.js'
-import { INSPIRATION_REQUEST, type InspirationRequest } from '../api-routes.js'
-import { ENDPOINT, postJson, type ApiResponse } from './api.js'
+import { INSPIRATION_REQUEST, POST, type InspirationRequest } from '../api-routes.js'
+import { postJson, type ApiResponse } from './api.js'
 import { failureText, transportFailureText } from './refine.js'
 import { notify, storeFor, type InputActionsFace, type InspirationState } from './store.js'
 
@@ -48,7 +48,7 @@ async function send(sessionId: string, request: InspirationRequest, t: TFn): Pro
   notify(sessionId)
   let error: string | null = null
   try {
-    const data = await postJson(ENDPOINT.inspiration, { sessionId, request }, controller.signal)
+    const data = await postJson(POST.inspiration, { sessionId, request }, controller.signal)
     const reply = parseReply(data)
     if (reply === null) error = failureText(data, t)
     else apply(state, reply.key, reply.prompts)

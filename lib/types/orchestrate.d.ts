@@ -11,14 +11,12 @@
  *
  * @module dsh-easy-prompt/orchestrate
  */
-import { type Mode, type ResolvedConfig } from './config.js';
+import type { Mode, ResolvedConfig } from './config.js';
 import { type SessionsFace } from './history.js';
 import { type CallFailure, type LlmFace, type ReasoningReport, type Route, type RouteSources } from './llm-call.js';
-import { type WebFace } from './lookups.js';
-import { type SeamAnswer } from './questions.js';
+import { type NativeAsk } from './native-questions.js';
 import { type UsageReport } from './refine-chat.js';
 import { type ConversationEffort } from './settings-fields.js';
-import { type Completion } from './completion.js';
 import type { AnswerMemory } from './answer-memory.js';
 /** Stable error codes the client maps to localized copy. */
 export declare const ERR: {
@@ -33,8 +31,6 @@ export declare const ERR: {
     readonly TOOL_CALL: "TOOL_CALL";
     readonly LENGTH_EXCEEDED: "LENGTH_EXCEEDED";
     readonly UPSTREAM: "UPSTREAM";
-    /** A follow-up request (Completion, answers, cancel) names a refinement or question that is not open. */
-    readonly NO_RUN: "NO_RUN";
     /** Inspiration prompts were asked for a session with no finished exchange to build on. */
     readonly NO_CONTEXT: "NO_CONTEXT";
     readonly UNKNOWN: "UNKNOWN";
@@ -59,9 +55,11 @@ export interface ImproveMeta {
         asked: number;
         answered: number;
     };
-    /** Lookup rounds the model used for the rewrite (Completion rounds not included). */
+    /** This run used a native card; the client must wait for the mounted composer before sending. */
+    nativeQuestionShown?: true;
+    /** Session lookup rounds the model used for the rewrite. */
     lookups: number;
-    /** Tokens of every model call of the refinement, Completion included; absent when no call reported any. */
+    /** Tokens of every model call of the refinement; absent when no call reported any. */
     usage?: UsageReport;
     /** Effort for the model response that supplied the final rewrite. */
     reasoning?: ReasoningReport;
@@ -81,17 +79,6 @@ export interface ImproveErr {
 /** What the route returns. */
 export type ImproveOutcome = ImproveOk | ImproveErr;
 export type { SessionsFace };
-/** One follow-up question. */
-export interface FollowUpQuestion {
-    readonly id: string;
-    readonly question: string;
-    readonly header: string;
-}
-/**
- * Asks the user; rejects when the questions are dismissed. `completion` finds candidate answers for
- * answering one of the questions while they are open.
- */
-export type AskUser = (questions: readonly FollowUpQuestion[], signal: AbortSignal, completion: Completion) => Promise<SeamAnswer>;
 /** Everything the orchestrator needs from the host. */
 export interface ImproveDeps {
     readonly llm: LlmFace | undefined;
@@ -111,13 +98,8 @@ export interface ImproveDeps {
     /** Route captured from the live `llm/stream` waterfall, when one has been seen. */
     readonly lastRoute?: Route | null;
     readonly sessions?: SessionsFace | undefined;
-    /**
-     * The follow-up panel of the request's conversation, or undefined when the user cannot
-     * be asked there. Without it the model is not asked for questions at all.
-     */
-    readonly askUser?: ((sessionId: string) => AskUser | undefined) | undefined;
-    /** DSH's web search service, for Completion candidate answers; undefined when the host has none. */
-    readonly web?: WebFace | undefined;
+    /** Native card presenter, scoped by the Host to this request. */
+    readonly askNative?: NativeAsk | undefined;
     /** Answers kept across a failed refinement, so retrying the same draft does not ask again. */
     readonly answers?: AnswerMemory | undefined;
     /**
@@ -132,6 +114,8 @@ export interface ImproveDeps {
 export interface ImproveInput {
     readonly draft: string;
     readonly sessionId: string;
+    /** Retry answers belong to this client and session; direct callers default to the session id. */
+    readonly answerScope?: string | undefined;
     readonly mode: Mode;
     readonly signal: AbortSignal;
     readonly conversationReasoningEffort?: ConversationEffort;
@@ -141,12 +125,6 @@ export interface ImproveInput {
     readonly attachments?: readonly unknown[];
     /** Most lookup rounds the rewrite steps may use together; 0 (the default) runs none. */
     readonly lookupRounds?: number;
-    /** Most new candidate answers one Completion request returns; absent means {@link DEFAULT_COMPLETION_ANSWERS}. */
-    readonly completionAnswers?: number;
-    /** Most lookup rounds each Completion request may use; 0 (the default) runs none. */
-    readonly completionRounds?: number;
-    /** Whether Completion requests may search the web; off by default. */
-    readonly completionWebSearch?: boolean;
 }
 export declare function refuse(code: string, message: string): ImproveErr;
 /** The refusal for a failed model call; shared with inspiration prompts. */
@@ -166,12 +144,8 @@ export declare function modelFor(deps: Pick<ImproveDeps, 'llm' | 'dedicated' | '
 /**
  * Run one enhancement end to end.
  *
- * Call budget: one generation call; one more when the user answered follow-up
- * questions about missing information; plus at most ONE repair call when a gate
- * complains. Each lookup round the model uses adds one call: the rewrite steps share the
- * rewrite's round limit, and every Completion request has its own Completion limit (plus one plain
- * retry if the route refuses tools). Each Completion request is one more step of the same
- * conversation.
+ * One model conversation carries the original rewrite, follow-up answers, and at most one
+ * quality repair. Rewrite lookups share a budget separate from native follow-up questions.
  *
  * @param deps - host faces (model, route sources, sessions).
  * @param cfg - resolved configuration.

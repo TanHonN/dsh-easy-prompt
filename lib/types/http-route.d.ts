@@ -1,5 +1,5 @@
-import { type Exchange, type FollowUpDesk } from './follow-up.js';
 import type { InspirationOutcome } from './inspiration.js';
+import { type ImproveOutcome } from './orchestrate.js';
 interface HttpRequest {
     method?: string;
     url?: string;
@@ -14,14 +14,18 @@ interface HttpResponse {
 interface RouteOperations {
     publicConfig(): unknown;
     maxImageBytes(): number | undefined;
-    startRefine(input: Record<string, unknown>, signal: AbortSignal): Promise<Exchange>;
-    desk: Pick<FollowUpDesk, 'answer' | 'cancel' | 'completion'>;
+    startRefine(input: Record<string, unknown>, signal: AbortSignal, nativeInteractionAllowed: boolean, clientId: string | undefined): Promise<ImproveOutcome>;
     inspiration(sessionId: string, more: boolean, signal: AbortSignal): Promise<InspirationOutcome>;
     warn(message: string): void;
 }
 export declare function createHttpRoute(ops: RouteOperations): {
     kind: string;
     path: string;
-    handler: (req: HttpRequest, res: HttpResponse) => Promise<void>;
+    handler: (req: HttpRequest, res: HttpResponse, peer?: {
+        principal?: {
+            kind?: string;
+        };
+        interactions?: string;
+    }) => Promise<void>;
 };
 export {};

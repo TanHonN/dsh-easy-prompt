@@ -10,8 +10,6 @@
  *   first-use window that explains the star's mode slide. The host pins this slot's anchor at
  *   zero height to the top edge of the composer card, so neither takes layout space (the
  *   `conversation.input.dock` row the bubble used to sit in did).
- * - `conversation.composer` (chain) — the follow-up panel, which takes the composer seat while
- *   a refine waits for answers. Only on hosts with the `uiSession` pending-interaction registry.
  * - `sidebar.session.row.trailing` — the owning session's refine activity, on hosts with a row
  *   slot.
  * - `plugins.bundle.config` — the settings section, on hosts that serve settings forms.
@@ -24,17 +22,17 @@
  */
 
 import React from 'react'
+import { NATIVE_QUESTION_ID_PREFIX } from '../api-routes.js'
 import { ImproveButton } from './composer-button.js'
 import { OnboardingWindow } from './mode-views.js'
 import { SidebarRefineActivity, StatusBar } from './status-views.js'
 import { InspirationPopover } from './inspiration-panel.js'
-import { DraftListPanel } from './draft-list.js'
-import { FollowUpPanel } from './follow-up.js'
+import { DraftListPanel, type DraftListPanelProps } from './draft-list.js'
 import { hostModule } from './host-modules.js'
 import { NS, en, zh, type TFn } from './locales.js'
 import { provideModeForm } from './mode.js'
-import { asFollowUp, providePublisher, type FollowUpInteraction, type FollowUpPublisher } from './refine.js'
 import { mountSidebarNavigation, type SessionNavigationFace } from './sidebar-navigation.js'
+import { setNativeQuestions } from './store.js'
 import { STYLE_ATTR, css } from './styles.js'
 import { ENTRY_ID, PACKAGE_NAME, SETTINGS_STATE_SOURCE, SettingsSection, settingsSection, type CatalogGroup, type Primitives } from './settings.js'
 
@@ -52,39 +50,23 @@ interface ConfigFormsFace {
   get(entryId: string): unknown
   whileServed(namespaces: readonly string[], register: () => () => void): () => void
 }
-interface SessionInputFace {
-  readonly state: { getSnapshot(): { draft: string; phase: string; draftRev: number; attachmentIds: readonly string[] } }
-  setDraft(text: string): void
-  beginCommand(claim: object, span: { start: number; end: number; draftRev: number }): boolean
-  insertReference(reference: object, span: { start: number; end: number; draftRev: number }): boolean
-  submit(mode?: 'queue' | 'steer', source?: 'click' | 'enter'): void
-  focus(): void
-  notify(level: 'info' | 'error', text: string): void
-}
+type InputServiceBridge = Pick<DraftListPanelProps, 'sessionInput' | 'inputTriggers'>
 type SessionScopeFace = object
 interface SessionsFace { scope(sessionId: string): SessionScopeFace | undefined }
 interface InputTriggersFace {
-  sessionOf(context: SessionScopeFace): { resolveClaim(token: string, signal: AbortSignal): Promise<object | undefined> }
+  sessionOf(context: SessionScopeFace): NonNullable<InputServiceBridge['inputTriggers']>
 }
 interface ConversationFace {
   serializeDraftAttachments?: (ids: readonly string[]) => Promise<{ attachments?: readonly unknown[] }>
-  input?: { for(context: SessionScopeFace): SessionInputFace }
+  input?: { for(context: SessionScopeFace): NonNullable<InputServiceBridge['sessionInput']> }
 }
-interface InputServiceBridge { sessionInput?: SessionInputFace; inputTriggers?: ReturnType<InputTriggersFace['sessionOf']> }
 
 interface RemoteFace {
   $on?: (event: string, listener: () => void) => () => void
 }
-interface RemoteSessionFace {
-  modelCatalog?: () => Promise<{ ok: boolean; value?: { groups?: readonly CatalogGroup[] } }>
-}
-
-/**
- * The Remote `session` namespace is its own service, `remote.session`, provided once the
- * Host mounts it. Reading `remote.session` through the `remote` service throws unless the
- * plugin injects it, and injecting it would gate the composer button on it.
- */
-const REMOTE_SESSION_SERVICE = 'remote.session'
+type ReadCatalog = () => Promise<{ ok: boolean; value?: { groups?: readonly CatalogGroup[] } }>
+interface RemoteModelsFace { catalog?: ReadCatalog }
+interface RemoteSessionFace { modelCatalog?: ReadCatalog }
 
 interface LocaleFace {
   register(namespace: string, dicts: { zh: Record<string, string>; en: Record<string, string> }): () => void
@@ -102,14 +84,15 @@ interface SlotsFace {
     /** Keyed slots (`plugins.bundle.config`) address the entry by key. */
     key?: string
     inject?: (sessionId: string) => unknown
-    /** Chain slots (`conversation.composer`): the entry renders when this returns non-null. */
-    select?: (ownerProps: { pendingInteraction?: unknown }) => unknown
   }, component: unknown): unknown
 }
 
 /** The slice of the host `uiSession` service (`@deepseek-ai/dsh-client-ui-session`) used here. */
 interface UiSessionFace extends SessionNavigationFace {
-  registerPendingInteraction?: (precedence: (interaction: FollowUpInteraction) => number) => FollowUpPublisher
+  pendingInteractions?: {
+    getSnapshot(): ReadonlyMap<string, { kind?: string; questions?: readonly { id?: string }[] }>
+    subscribe(listener: () => void): () => void
+  }
 }
 
 interface ClientContext {
@@ -125,8 +108,8 @@ interface ClientContext {
 const CONFIG_FORMS_SERVICE = 'configForms'
 
 /**
- * Host service holding the composer seat's pending interactions. Never injected: the composer
- * button must not wait for it, so the panel is mounted whenever it appears.
+ * Host service exposing the composer seat's pending interactions. Not a plugin dependency:
+ * the composer button must remain available even without native question observation.
  */
 const UI_SESSION_SERVICE = 'uiSession'
 
@@ -135,26 +118,15 @@ const SLOT = Object.freeze({
   button: 'conversation.input.right',
   bar: 'conversation.input.overlay',
   dock: 'conversation.input.dock',
-  composer: 'conversation.composer',
   sidebarActivity: 'sidebar.session.row.trailing',
   settings: 'plugins.bundle.config',
 })
-
-/** Entry id of the follow-up panel in the composer chain. */
-const FOLLOW_UP_ENTRY_ID = 'dsh-easy-prompt-follow-up'
 
 /** Entry id of the inspiration prompts popover in the overlay slot. */
 const INSPIRATION_ENTRY_ID = 'dsh-easy-prompt-inspiration'
 
 /** Entry id of the first-use window in the overlay slot. */
 const ONBOARDING_ENTRY_ID = 'dsh-easy-prompt-onboarding'
-
-/**
- * Precedence of the follow-up panel among a session's pending interactions (larger wins).
- * Equal to the host's ordinary question card (1; its plan review is 2), so neither outranks
- * the other and a plan review still comes first.
- */
-const FOLLOW_UP_PRECEDENCE = 1
 
 /** Order of both composer entries within their slots: just before the host's submit action. */
 const COMPOSER_ORDER = 40
@@ -212,32 +184,24 @@ function registerSlotEntry(
   }, 'dsh-easy-prompt: ' + label)
 }
 
-/**
- * Make the follow-up panel available while `ctx` lives: register the pending-interaction
- * domain the panel is published through, and the composer-chain entry that renders it.
- * Without the registry (older hosts) nothing happens, and refines ask no questions.
- *
- * @param ctx - context that owns the registrations (disposed with the `uiSession` service).
- * @param uiSession - the host's Session UI service, if provided.
- * @param t - localized copy lookup.
- */
-function mountFollowUp(ctx: ClientContext, uiSession: UiSessionFace | undefined, t: TFn): void {
-  if (typeof uiSession?.registerPendingInteraction !== 'function') return
-  let publish: FollowUpPublisher
-  try {
-    publish = uiSession.registerPendingInteraction(() => FOLLOW_UP_PRECEDENCE)
-  } catch (error) {
-    console.error('[dsh-easy-prompt] follow-up registration failed; refines ask no questions', error)
-    return
-  }
-  ctx.effect(() => providePublisher(publish), 'dsh-easy-prompt: follow-up questions')
-  registerSlotEntry(ctx, {
-    name: SLOT.composer,
-    id: FOLLOW_UP_ENTRY_ID,
-    locale: NS,
-    select: ({ pendingInteraction }) => asFollowUp(pendingInteraction),
-  }, (slotProps) => React.createElement(FollowUpPanel, Object.assign({}, slotProps, { t }) as never),
-  'follow-up panel', 'follow-up panel')
+/** Observe the native seat without registering a replacement composer. */
+function mountNativeQuestions(ctx: ClientContext, uiSession: UiSessionFace | undefined): void {
+  const source = uiSession?.pendingInteractions
+  if (typeof source?.getSnapshot !== 'function' || typeof source.subscribe !== 'function') return
+  ctx.effect(() => {
+    const sync = (): void => {
+      const sessions = new Set<string>()
+      for (const [sessionId, pending] of source.getSnapshot()) {
+        if (pending.kind === 'question' && pending.questions?.some(({ id }) => typeof id === 'string' && id.startsWith(NATIVE_QUESTION_ID_PREFIX))) {
+          sessions.add(sessionId)
+        }
+      }
+      setNativeQuestions(sessions, true)
+    }
+    const stop = source.subscribe(sync)
+    sync()
+    return () => { stop(); setNativeQuestions(new Set(), false) }
+  }, 'dsh-easy-prompt: observe native questions')
 }
 
 function loadPrimitives(): Primitives | undefined {
@@ -347,15 +311,14 @@ export function apply(ctx: ClientContext): void {
       : null,
     'sidebar refine activity', 'sidebar refine activity')
 
-  // Composer seat: the follow-up panel. Like `configForms` below, `uiSession` may start after
-  // this plugin, and it is never on the inject list, so the composer button never waits for it.
+  // The native card observer is optional; the composer never waits for uiSession.
   const uiSession = (owner: ClientContext): UiSessionFace | undefined => owner.get?.(UI_SESSION_SERVICE) as UiSessionFace | undefined
   if (typeof ctx.inject === 'function') {
-    ctx.inject([UI_SESSION_SERVICE], (owner) => mountFollowUp(owner, uiSession(owner), t))
+    ctx.inject([UI_SESSION_SERVICE], (owner) => mountNativeQuestions(owner, uiSession(owner)))
     ctx.inject([UI_SESSION_SERVICE, 'layout'], (owner) => mountSidebarNavigation(owner, uiSession(owner)))
   } else {
     const session = uiSession(ctx)
-    mountFollowUp(ctx, session, t)
+    mountNativeQuestions(ctx, session)
     mountSidebarNavigation(ctx, session)
   }
 
@@ -365,9 +328,13 @@ export function apply(ctx: ClientContext): void {
   const primitives = loadPrimitives()
   const Section = primitives !== undefined ? SettingsSection(primitives) : undefined
   const loadCatalog = async (): Promise<readonly CatalogGroup[] | undefined> => {
-    // Read at call time: the namespace may mount after this plugin applies.
-    const session = ctx.get?.(REMOTE_SESSION_SERVICE) as RemoteSessionFace | undefined
-    const response = await session?.modelCatalog?.()
+    // DSH 0.3 moved the catalog from session to models. Read the namespaces directly
+    // at call time, without making either a dependency of the composer button.
+    const models = ctx.get?.('remote.models') as RemoteModelsFace | undefined
+    const read = models?.catalog !== undefined
+      ? models.catalog()
+      : (ctx.get?.('remote.session') as RemoteSessionFace | undefined)?.modelCatalog?.()
+    const response = await read
     return response?.ok === true ? response.value?.groups ?? [] : undefined
   }
   // DSH does not order client plugin start-up, so `configForms` may not exist yet when
@@ -432,9 +399,10 @@ function mountSettings(
         locale: NS,
         inject: () => ({ hooks: { [SETTINGS_STATE_SOURCE]: section.store }, ...section.actions }),
       }, (props: Record<string, unknown>) => React.createElement(Section, Object.assign({}, props, { t }) as never))) as () => void)
-      // Model list changes (new adapters, edited settings) re-read the catalog.
+      // Model list changes (new adapters or discovered models) re-read the catalog.
       const offAdapters = remote?.$on?.('llm/adapters-updated', section.actions.refreshCatalog)
-      return () => { stopServing(); offAdapters?.(); section.dispose() }
+      const offModels = remote?.$on?.('llm/models-updated', section.actions.refreshCatalog)
+      return () => { stopServing(); offAdapters?.(); offModels?.(); section.dispose() }
     } catch (error) {
       console.error('[dsh-easy-prompt] settings section registration failed', error)
       return () => {}

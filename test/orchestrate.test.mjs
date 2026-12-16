@@ -241,7 +241,7 @@ test('an anaphoric draft pulls the session history into the call', async () => {
   assert.match(llm.calls[0].messages[0].content[0].text, /FastAPI/)
 })
 
-test('a self-sufficient draft carries no history at all', async () => {
+test('an unfinished prior exchange supplies no context to a self-sufficient draft', async () => {
   const cfg = resolveConfig({ standardMaxRatio: 10 })
   const llm = stubLlm([{ text: '给登录接口增加按 IP 的限流，每分钟 60 次。' }])
   const sessions = { get: () => ({ deriveMessages: () => [{ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '历史' }] }] }) }

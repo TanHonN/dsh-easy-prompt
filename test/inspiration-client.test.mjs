@@ -2,9 +2,8 @@
 // BUILT bundle (lib/client.js), as the harness loads it.
 //
 // Requirements under test (user decisions):
-//  - Empty composer: the mode glyph wears the four Inspiration rays; with the panel open the glyph fades
-//    and the rays close into an X. A draft shows the ordinary refine action. Before a finished
-//    reply, the empty star explains why it has no prompts yet.
+//  - Empty composer: a standalone bulb, or an X while the panel is open. A draft shows the selected
+//    refine mode glyph instead. Before a finished reply, the bulb opens a waiting explanation.
 //  - Star click (panel closed): open; fetch only when nothing was made ("get" — the host returns the
 //    made ones without a model call). Star click with the panel open: close it (prompts kept).
 //  - Only the panel's More inspiration button asks for more ("more"), appended as a new row.
@@ -123,35 +122,48 @@ async function mountBoth(env, c) {
   })
   const root = () => button.root.findAllByProps({ className: 'dsep-root' })[0]
   const star = () => button.root.findAllByProps({ className: 'dsep-btn' })[0]
+  const glyph = () => star().findByType('svg')
   const click = () => act(async () => { star().props.onClick({ detail: 0 }) })
   const items = () => popover.root.findAll((n) => n.type === 'button' && n.props.className === 'dsep-inspiration-item')
   const more = () => popover.root.findAll((n) => n.type === 'button' && n.props.className === 'dsep-inspiration-more')[0]
   const clickMore = () => act(async () => { more().props.onClick() })
   const placeholders = () => popover.root.findAll((n) => n.props['data-loading'] === 'true')
   const open = () => popover.root.findAllByProps({ className: 'dsep-inspiration' }).length === 1
-  return { button, popover, rerender, root, star, click, items, placeholders, open, more, clickMore }
+  return { button, popover, rerender, root, star, glyph, click, items, placeholders, open, more, clickMore }
 }
 
-test('NC-1 the star: rays on an empty composer, an X while the panel is open, unchanged with a draft', async () => {
-  const env = await boot()
+function assertBulb(glyph) {
+  assert.equal(glyph.props['data-mode'], undefined, 'the bulb replaces the mode glyph')
+  const path = glyph.findByType('path')
+  assert.match(path.props.d, /a4\.2 4\.2.*M6\.6 13\.6h2\.8$/u, 'one outlined bulb with a short base and no separate rays')
+  assert.equal(path.props.fill, 'none')
+}
+
+test('NC-1 the toolbar shows a bulb, an X or the selected refine mode as its role changes', async () => {
+  const env = await boot(fakeForm({ newMode: 'plan' }))
   const host = stubFetch([{ ok: true, key: 'k1', prompts: A }])
   try {
     const c = composer('nc1')
     const ui = await mountBoth(env, c)
-    const glyphs = () => ui.star().children.map((n) => n.props.className)
-    assert.deepEqual(glyphs(), ['dsep-icon', 'dsep-rays'], 'the mode glyph with the ray layer')
-    assert.equal(ui.button.root.findAll((n) => n.props.className === 'dsep-ray').length, 4, 'four rays, one per corner')
-    assert.equal(ui.root().props['data-inspiration'], 'ready', 'rays shown')
+    assertBulb(ui.glyph())
+    assert.equal(ui.root().props['data-inspiration'], 'ready')
     assert.equal(ui.star().props['aria-label'], 'inspirationAria')
     await ui.click()
     await flush()
-    assert.equal(ui.root().props['data-inspiration'], 'open', 'the rays close into an X')
-    assert.equal(ui.star().props.title, 'inspirationCloseTitle')
+    assert.equal(ui.root().props['data-inspiration'], 'open')
+    assert.equal(ui.glyph().findByType('path').props.d, 'm4.5 4.5 7 7m0-7-7 7', 'the X replaces the bulb')
+    assert.equal(ui.star().props.title.split('\n')[0], 'inspirationCloseTitle')
     assert.equal(ui.star().props['aria-expanded'], true)
     assert.equal(ui.root().props['data-armed'], undefined, 'no blue rim on an empty composer')
+    await ui.click()
+    assertBulb(ui.glyph())
+    await ui.click()
     c.state.draft = 'Add rate limiting'
     await ui.rerender()
-    assert.equal(ui.root().props['data-inspiration'], undefined, 'a draft hides the rays')
+    assert.equal(ui.open(), false, 'typing closes the panel')
+    assert.equal(ui.glyph().props['data-mode'], 'plan', 'the draft restores the selected mode glyph')
+    assert.equal(Object.hasOwn(ui.glyph().props, 'data-prompt-set'), false)
+    assert.equal(ui.root().props['data-inspiration'], undefined)
     assert.equal(ui.root().props['data-armed'], 'true', 'and turns the rim blue: the star is active for refining')
     c.state.draft = '/help'
     await ui.rerender()
@@ -175,10 +187,12 @@ test('NC-2 an empty star explains why prompts are unavailable without requesting
       const ui = await mountBoth(env, c)
       assert.equal(ui.star().props.disabled, false)
       assert.equal(ui.star().props.title, 'inspirationWaitTitle')
-      assert.equal(ui.root().props['data-inspiration'], undefined, 'no rays before a reply is ready')
+      assertBulb(ui.glyph())
+      assert.equal(ui.root().props['data-inspiration'], undefined, 'the bulb is shown without marking suggestions ready')
       assert.equal(ui.button.root.findByProps({ className: 'dsep-send' }).props.disabled, true)
       await ui.click()
       assert.equal(ui.open(), true)
+      assert.equal(ui.glyph().findByType('path').props.d, 'm4.5 4.5 7 7m0-7-7 7', 'the waiting panel also shows the X')
       assert.equal(ui.popover.root.findByProps({ className: 'dsep-inspiration-note' }).children[0], 'inspirationWaitTitle')
       assert.equal(ui.items().length, 0)
       assert.equal(ui.more(), undefined)

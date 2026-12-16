@@ -1,61 +1,17 @@
 /**
  * The refine flow, as store transitions. A draft goes to the host; the reply either rewrites
- * the composer, fails, or opens the follow-up panel, whose answers continue the same refine.
- * The composer button, the status bubble and the panel all drive refines through these
- * functions, so each step has one implementation.
+ * the composer or fails. While DSH's native card collects answers, the request stays in flight.
+ * The composer button and the status bubble both drive refines through these functions.
  *
  * @module dsh-easy-prompt/client/refine
  */
 
 import { splitCommand } from '../command.js'
 import type { TFn } from './locales.js'
-import { ENDPOINT, isAbort, postJson, type AnswerBody, type ApiResponse, type Endpoint } from './api.js'
-import { isOneOf, MODE_VALUES, type Mode } from '../settings-fields.js'
+import { isAbort, postImprove, type ApiResponse } from './api.js'
+import { MODE_VALUES, isOneOf, type Mode } from '../settings-fields.js'
 import { refineAndSendEnabled } from './mode.js'
-import { clear, closeAsk, notify, recordRefineSuccess, storeFor, type AskNotice, type AskQuestion, type AskRun, type DraftBaseline, type CandidateAnswer, type InputActionsFace, type SendIntent } from './store.js'
-
-/** `kind` of the pending interaction the follow-up panel is published as. */
-export const FOLLOW_UP_KIND = 'dsh-easy-prompt-follow-up'
-
-/** The pending interaction that puts the follow-up panel into a session's composer seat. */
-export interface FollowUpInteraction {
-  readonly kind: typeof FOLLOW_UP_KIND
-  /** The host's run id: a new refine gets a new key. */
-  readonly key: string
-  readonly sessionId: string
-}
-
-/** The host's publisher: shows one interaction, returns the function that withdraws it. */
-export type FollowUpPublisher = (interaction: FollowUpInteraction, delegate: () => Promise<void>) => () => void
-
-/**
- * Set once the uiSession mount ran. Refines ask for follow-up questions only while it is set:
- * without it the panel could not be shown, and the host would wait for answers forever.
- */
-let publisher: FollowUpPublisher | null = null
-
-/**
- * Make follow-up questions possible.
- *
- * @param publish - the host's pending-interaction publisher.
- * @returns undoes it (refines started after that ask no questions).
- */
-export function providePublisher(publish: FollowUpPublisher): () => void {
-  publisher = publish
-  return () => { if (publisher === publish) publisher = null }
-}
-
-/**
- * The interaction if it is this plugin's follow-up panel, else null (the composer-chain
- * selector: another domain's interaction leaves the seat to its own entry).
- *
- * @param value - a session's current pending interaction (any domain's).
- */
-export function asFollowUp(value: unknown): FollowUpInteraction | null {
-  if (typeof value !== 'object' || value === null) return null
-  const { kind, key, sessionId } = value as { kind?: unknown; key?: unknown; sessionId?: unknown }
-  return kind === FOLLOW_UP_KIND && typeof key === 'string' && typeof sessionId === 'string' ? value as FollowUpInteraction : null
-}
+import { clear, nativeQuestionsAvailable, notify, recordRefineSuccess, storeFor, type DraftBaseline, type InputActionsFace, type SendIntent } from './store.js'
 
 /**
  * Localized copy for a failure reply: the copy for its code, else the host's own message,
@@ -75,79 +31,11 @@ export function transportFailureText(error: unknown, t: TFn): string {
 
 /** End the refine as failed. The draft is untouched; `backup` keeps the request's draft for Retry. */
 function fail(sessionId: string, message: string): void {
-  closeAsk(sessionId)
   const latest = storeFor(sessionId)
   latest.phase = 'error'
   latest.sendIntent = null
   latest.error = message
   latest.controller = null
-  notify(sessionId)
-}
-
-/** The follow-up questions of a reply, or null when it carries none (or a malformed set). */
-function parseAsk(value: unknown): { runId: string; questions: { id: string; question: string }[] } | null {
-  if (typeof value !== 'object' || value === null) return null
-  const { runId, questions } = value as { runId?: unknown; questions?: unknown }
-  if (typeof runId !== 'string' || runId === '' || !Array.isArray(questions)) return null
-  const valid = questions.flatMap((item) => {
-    const question = item as { id?: unknown; question?: unknown } | null
-    return typeof question === 'object' && question !== null && typeof question.id === 'string' && typeof question.question === 'string'
-      ? [{ id: question.id, question: question.question }]
-      : []
-  })
-  return valid.length > 0 ? { runId, questions: valid } : null
-}
-
-/** Well-formed candidate answers from a `/completion` reply. */
-function parseCandidateAnswers(value: readonly unknown[]): CandidateAnswer[] {
-  return value.flatMap((item) => {
-    const candidateAnswer = item as { id?: unknown; text?: unknown; source?: unknown } | null
-    return typeof candidateAnswer === 'object' && candidateAnswer !== null && typeof candidateAnswer.id === 'string' && typeof candidateAnswer.text === 'string' && candidateAnswer.text !== ''
-      ? [{ id: candidateAnswer.id, text: candidateAnswer.text, source: typeof candidateAnswer.source === 'string' ? candidateAnswer.source : '' }]
-      : []
-  })
-}
-
-/** Tell the host to drop a waiting refine. The panel is gone either way, so the reply is not needed. */
-function postCancel(runId: string): Promise<void> {
-  return postJson(ENDPOINT.cancel, { runId }).then(() => undefined, () => undefined)
-}
-
-/** Cancel the refine whose panel is open: the refine ends as cancelled, the draft untouched. */
-function cancelAsk(sessionId: string, t: TFn): Promise<void> {
-  const run = storeFor(sessionId).ask
-  if (run === null) return Promise.resolve()
-  fail(sessionId, t('err_ABORTED'))
-  return postCancel(run.runId)
-}
-
-/** Show the follow-up panel for a refine the host keeps waiting until it is answered. */
-function openAsk(sessionId: string, reply: { runId: string; questions: { id: string; question: string }[] }, t: TFn): void {
-  const publish = publisher
-  if (publish === null) {
-    // The seat went away while the request ran (plugin teardown): nothing can answer.
-    void postCancel(reply.runId)
-    fail(sessionId, t('err_ABORTED'))
-    return
-  }
-  const run: AskRun = {
-    runId: reply.runId,
-    questions: reply.questions.map(({ id, question }) => ({ id, question, candidateAnswers: [], selected: new Set<string>(), custom: '', pending: false, notice: null })),
-    completion: new AbortController(),
-    unpublish: () => {},
-  }
-  const state = storeFor(sessionId)
-  state.ask = run
-  // Nothing is in flight while the panel is open; the busy star cancels through /cancel instead.
-  state.controller = null
-  try {
-    // The panel cannot be handed to another UI, so a host teardown that takes it away cancels the refine.
-    run.unpublish = publish({ kind: FOLLOW_UP_KIND, key: run.runId, sessionId }, () => (storeFor(sessionId).ask === run ? cancelAsk(sessionId, t) : Promise.resolve()))
-  } catch (error) {
-    console.error('[dsh-easy-prompt] follow-up panel could not be shown', error)
-    void cancelAsk(sessionId, t)
-    return
-  }
   notify(sessionId)
 }
 
@@ -167,7 +55,7 @@ function submitDetachedResult(sessionId: string): void {
   const state = storeFor(sessionId)
   const intent = state.sendIntent
   const baseline = state.baseline
-  if (state.phase !== 'pending' || state.actions !== null || intent === null || !intent.eligible) return
+  if (state.phase !== 'pending' || state.actions !== null || intent === null || !intent.eligible || intent.waitForMountedComposer === true) return
   if (!refineAndSendEnabled()) {
     intent.eligible = false
     return
@@ -203,12 +91,15 @@ function submitDetachedResult(sessionId: string): void {
   actions.submit?.()
 }
 
-/** Apply one refine reply: `/improve` and `/answer` answer in the same shapes. */
+/** Store the result of `/improve` or report its failure. */
 function settle(sessionId: string, data: ApiResponse, t: TFn): void {
   if (data.ok === true && typeof data.text === 'string' && data.text !== '') {
     const latest = storeFor(sessionId)
     latest.enhanced = data.text
     latest.meta = data.meta !== undefined ? data.meta : null
+    if (data.meta?.nativeQuestionShown === true && latest.sendIntent !== null) {
+      latest.sendIntent.waitForMountedComposer = true
+    }
     latest.phase = 'pending'
     latest.controller = null
     recordRefineSuccess(sessionId)
@@ -216,20 +107,16 @@ function settle(sessionId: string, data: ApiResponse, t: TFn): void {
     submitDetachedResult(sessionId)
     return
   }
-  const ask = data.ok === true ? parseAsk(data.ask) : null
-  if (ask !== null) openAsk(sessionId, ask, t)
-  else fail(sessionId, failureText(data, t))
+  fail(sessionId, failureText(data, t))
 }
 
 /** Settle only the current request, including when a transport replies after cancellation. */
-async function send(sessionId: string, controller: AbortController, endpoint: Endpoint, body: unknown, t: TFn): Promise<void> {
+async function send(sessionId: string, controller: AbortController, body: object, t: TFn): Promise<void> {
   try {
-    const data = await postJson(endpoint, body, controller.signal)
-    if (storeFor(sessionId).controller !== controller || controller.signal.aborted) {
-      if (storeFor(sessionId).controller === controller) fail(sessionId, t('err_ABORTED'))
-      return
-    }
-    settle(sessionId, data, t)
+    const data = await postImprove(body, controller.signal)
+    if (storeFor(sessionId).controller !== controller) return
+    if (controller.signal.aborted) fail(sessionId, t('err_ABORTED'))
+    else settle(sessionId, data, t)
   } catch (error) {
     if (storeFor(sessionId).controller === controller) fail(sessionId, transportFailureText(error, t))
   }
@@ -281,9 +168,8 @@ export interface RefineOptions {
  * Send one draft to the host and hold the result for the mounted composer.
  *
  * Shared by the composer button, Iterate and both Retries, so all follow the same state
- * transitions: busy -> pending (result ready to apply), busy -> error (draft
- * untouched), or busy with the follow-up panel open, which continues the refine through
- * {@link submitAsk}. A slash-command draft with no body is ignored.
+ * transitions: busy -> pending (result ready to apply) or busy -> error (draft untouched).
+ * A slash-command draft with no body is ignored.
  *
  * @param sessionId - the session whose composer is rewritten.
  * @param text - the draft to enhance; becomes the Revert target.
@@ -325,12 +211,12 @@ export function runImprove(sessionId: string, text: string, baseline: DraftBasel
     }
     if (current.controller !== controller || controller.signal.aborted) return
     // Without a mode the host reads it from the plugin settings page.
-    await send(sessionId, controller, ENDPOINT.improve, {
+    await send(sessionId, controller, {
       sessionId,
       text,
       ...(mode !== null ? { mode } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
-      ...(publisher !== null ? { interactive: true } : {}),
+      ...(nativeQuestionsAvailable() ? { nativeQuestions: true, ...(current.sendIntent?.eligible === true ? { sendAfterRefine: true } : {}) } : {}),
     }, t)
   })()
 }
@@ -430,103 +316,11 @@ export function revertRefine(sessionId: string, actions: InputActionsFace | null
   if (actions !== null) actions.setDraft(backup)
 }
 
-/**
- * Cancel the session's running refine, whatever it waits on: the open panel's run through
- * `/cancel`, otherwise the request in flight. Both end with the cancelled failure bubble.
- */
+/** Abort the session's running request and show the cancelled failure bubble. */
 export function cancelRefine(sessionId: string, t: TFn): void {
   const current = storeFor(sessionId)
-  if (current.ask !== null) void cancelAsk(sessionId, t)
-  else if (current.controller !== null) {
+  if (current.controller !== null) {
     current.controller.abort()
     fail(sessionId, t('err_ABORTED'))
   }
-}
-
-/** Every question's answer: its selected candidate-answer text in list order, plus the user's own words. Blank questions are omitted. */
-function answersOf(run: AskRun): AnswerBody[] {
-  return run.questions.flatMap((question) => {
-    const selected = question.candidateAnswers.filter((candidateAnswer) => question.selected.has(candidateAnswer.id)).map((candidateAnswer) => candidateAnswer.text)
-    const custom = question.custom.trim()
-    if (selected.length === 0 && custom === '') return []
-    return [{ id: question.id, selected, ...(custom !== '' ? { custom } : {}) }]
-  })
-}
-
-/** Select or clear one candidate answer for an open question. */
-export function toggleCandidateAnswer(sessionId: string, question: AskQuestion, candidateAnswerId: string): void {
-  if (!question.selected.delete(candidateAnswerId)) question.selected.add(candidateAnswerId)
-  notify(sessionId)
-}
-
-/** Record the user's own words for an open question. */
-export function setOwnWords(sessionId: string, question: AskQuestion, text: string): void {
-  question.custom = text
-  notify(sessionId)
-}
-
-/** `/answer` with no answers: the host keeps the first rewrite. */
-const NO_ANSWERS = (): AnswerBody[] => []
-
-/** Close the panel and continue the refine with the chosen answers. */
-function sendAnswers(sessionId: string, pick: (run: AskRun) => AnswerBody[], t: TFn): void {
-  const state = storeFor(sessionId)
-  const run = state.ask
-  if (run === null) return
-  const answers = pick(run)
-  closeAsk(sessionId)
-  // Aborting this request (the busy star) cancels the refine.
-  const controller = new AbortController()
-  state.controller = controller
-  notify(sessionId)
-  void send(sessionId, controller, ENDPOINT.answer, { runId: run.runId, answers }, t)
-}
-
-/** Submit the panel's answers. */
-export function submitAsk(sessionId: string, t: TFn): void {
-  sendAnswers(sessionId, answersOf, t)
-}
-
-/** Skip every question; the refine keeps its first rewrite. */
-export function skipAsk(sessionId: string, t: TFn): void {
-  sendAnswers(sessionId, NO_ANSWERS, t)
-}
-
-/**
- * Request more candidate answers for one open question and append them to the existing list.
- * On failure or an empty response, show a note and keep the current answers.
- *
- * @param sessionId - the session whose panel shows the question.
- * @param question - the question, as held by the open run.
- * @param t - localized copy lookup.
- */
-export async function requestCandidateAnswers(sessionId: string, question: AskQuestion, t: TFn): Promise<void> {
-  const run = storeFor(sessionId).ask
-  if (run === null || question.pending || !run.questions.includes(question)) return
-  question.pending = true
-  question.notice = null
-  notify(sessionId)
-  let notice: AskNotice | null = null
-  try {
-    const data = await postJson(ENDPOINT.completion, { runId: run.runId, questionId: question.id }, run.completion.signal)
-    if (data.ok === true && Array.isArray(data.candidateAnswers)) {
-      // Candidate answers use ids as list keys and checkbox values; do not add an id twice.
-      const known = new Set(question.candidateAnswers.map((candidateAnswer) => candidateAnswer.id))
-      const before = question.candidateAnswers.length
-      for (const candidateAnswer of parseCandidateAnswers(data.candidateAnswers)) {
-        if (known.has(candidateAnswer.id)) continue
-        known.add(candidateAnswer.id)
-        question.candidateAnswers.push(candidateAnswer)
-      }
-      // The host drops answers that repeat earlier ones, so a request may return an empty list.
-      if (question.candidateAnswers.length === before) notice = { kind: 'info', text: t('completionNoMore') }
-    } else {
-      notice = { kind: 'error', text: failureText(data, t) }
-    }
-  } catch (error) {
-    notice = { kind: 'error', text: transportFailureText(error, t) }
-  }
-  question.pending = false
-  question.notice = notice
-  notify(sessionId)
 }

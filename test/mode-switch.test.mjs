@@ -5,7 +5,7 @@
 // react-test-renderer. Expected outcomes come from the mode-switch requirements only (R1..R10).
 //
 // Techniques:
-//  - EP: saved defaultMode (detailed / standard / light / missing / invalid); host availability
+//  - EP: saved newMode (standard / plan / argument / missing / invalid); host availability
 //    (no configForms / loading / unavailable / read-only / ready+writable); pointer button
 //    (0 / 1 / 2); click kind (mouse detail 1 / keyboard detail 0); storage (working / methods
 //    throw / getter throws); primitives module present / absent; locales zh / en.
@@ -42,25 +42,23 @@ const SLOT = { overlay: 'conversation.input.overlay', composer: 'conversation.co
 const CONFIG_FORMS = 'configForms'
 const REMOTE_SESSION = 'remote.session'
 const PRIMITIVES_MODULE = '@deepseek-ai/dsh-client-ui-primitives'
-const MODE_FIELD = 'defaultMode'
+const MODE_FIELD = 'newMode'
 /** Host Config field recording that the first-use window was shown or dismissed (per profile). */
 const ONBOARDING_FIELD = 'onboardingSeen'
 /** Left to right, as on the star (R2). */
-const MODES = ['detailed', 'standard', 'light']
-const DEFAULT_MODE = 'standard'
-const SPARKLE_PATH = 'M8 1.2l1.35 3.9a2 2 0 001.25 1.25l3.9 1.35-3.9 1.35a2 2 0 00-1.25 1.25L8 14.8l-1.35-3.9a2 2 0 00-1.25-1.25L1.5 8.3l3.9-1.35A2 2 0 006.65 5.7L8 1.2z'
-const SPARKLE_FILL = 'currentColor'
+const MODES = ['standard', 'plan', 'argument']
+const MID_MODE = 'plan'
 /** Smallest horizontal travel that is a drag (R5). */
 const DRAG_MIN_PX = 16
 /** One mode-bar segment: a release this far sideways selects the neighbouring mode (S4). */
 const SEGMENT_PX = 88
 /** Smallest travel that leaves the start segment: half a segment (S4). */
 const STEP_MIN_PX = SEGMENT_PX / 2
-/** A drag of one segment: one step toward detailed (left) or light (right). */
+/** A drag of one segment: one step toward standard (left) or argument (right). */
 const DRAG_PX = SEGMENT_PX
-const HINT_KEY = { detailed: 'modeDetailedHint', standard: 'modeStandardHint', light: 'modeLightHint' }
-const NEW_KEYS = ['starDragHint', 'onboardingTitle', 'onboardingDrag', 'onboardingDefault', 'onboardingSettings', 'onboardingDismiss', 'onboardingClose', 'settingsModeDragHint']
-const KEY = { drag: 'onboardingDrag', dismiss: 'onboardingDismiss', close: 'onboardingClose', settingsHint: 'settingsModeDragHint' }
+const HINT_KEY = { standard: 'modeStandardHint', plan: 'modePlanHint', argument: 'modeArgumentHint' }
+const LOCALE_KEYS = ['starDragHintGeneric', 'settingsModeDragHintGeneric', 'modeStandard', 'modePlan', 'modeArgument', 'onboardingTitle', 'onboardingDragGeneric', 'onboardingDefault', 'onboardingSettings', 'onboardingDismiss', 'onboardingClose']
+const KEY = { drag: 'onboardingDragGeneric', dismiss: 'onboardingDismiss', close: 'onboardingClose', settingsHint: 'settingsModeDragHintGeneric' }
 const DRAFT = '把那个接口加上限流'
 const REFINED = '为登录接口增加按 IP 的限流，每分钟 60 次。'
 const META = { mode: 'standard', model: 'p/m', ratio: 1.4, ratioLabel: '1.4x', elapsedMs: 2100, anchors: { total: 0, kept: 0, reinjected: 0 }, note: '', contextUsed: 'none' }
@@ -169,7 +167,7 @@ async function loadClient({ storage, primitives }) {
  * opts.value may be given explicitly as undefined (nothing loaded).
  */
 function fakeForm(opts = {}) {
-  const value = 'value' in opts ? opts.value : { defaultMode: DEFAULT_MODE }
+  const value = 'value' in opts ? opts.value : { newMode: MID_MODE }
   const listeners = new Set()
   let snap = { status: opts.status ?? 'ready', value, base: {}, user: value === undefined ? {} : { ...value }, revision: 1, writable: opts.writable ?? true }
   const form = {
@@ -367,7 +365,7 @@ async function mountSection(env) {
   delete props.hooks
   const renderer = await create(entry.component, props)
   const control = (value) => renderer.root.findAll((n) => n.type === env.primitives.SegmentedControl && n.props.options.some((o) => o.value === value))[0]
-  return { face, renderer, modeControl: () => control('detailed'), sourceControl: () => control('conversation') }
+  return { face, renderer, modeControl: () => control('standard'), sourceControl: () => control('conversation') }
 }
 
 // ---------------------------------------------------------------- gestures and clicks
@@ -430,9 +428,10 @@ function assertShows(live, mode, message) {
   assert.ok(live.icon() !== undefined, message + ': the star has its dsep-icon svg')
   assert.equal(live.icon().type, 'svg', message + ': the icon is an svg')
   assert.equal(live.icon().props['data-mode'], mode, message + ': svg data-mode')
+  assert.equal(Object.hasOwn(live.icon().props, 'data-prompt-set'), false, message + ': no prompt-set marker')
 }
 
-/** Every write went through form.set(defaultMode, ...), with exactly these values in order. */
+/** Every write went through form.set(newMode, ...), with exactly these values in order. */
 function assertWrites(form, modes, message) {
   assert.deepEqual(form.sets.map(([field, value]) => [field, value]), modes.map((m) => [MODE_FIELD, m]), message + ': form.set calls')
   assert.equal(form.unsets.length, 0, message + ': no unset')
@@ -443,7 +442,7 @@ function assertWrites(form, modes, message) {
 async function learnGlyphs() {
   const glyphs = {}
   for (const mode of MODES) {
-    const live = await mountStar(await boot({ form: fakeForm({ value: { defaultMode: mode } }) }))
+    const live = await mountStar(await boot({ form: fakeForm({ value: { newMode: mode } }) }))
     assertShows(live, mode, 'learning the ' + mode + ' glyph')
     glyphs[mode] = glyph(live.icon())
     await live.unmount()
@@ -464,57 +463,47 @@ const pressButton = (node) => act(() => { node.props.onClick({ detail: MOUSE_CLI
 
 // ================================================================ star: mode shown (R3, R7)
 
-test('MS-01 [EP saved mode] the star and its svg show the saved defaultMode: detailed / standard / light', T, async () => {
+test('MS-01 [EP saved mode] the star and its svg show the saved newMode: standard / plan / argument', T, async () => {
   for (const mode of MODES) {
-    const live = await mountStar(await boot({ form: fakeForm({ value: { defaultMode: mode } }) }))
+    const live = await mountStar(await boot({ form: fakeForm({ value: { newMode: mode } }) }))
     assertShows(live, mode, 'saved ' + mode)
   }
 })
 
-test('MS-02 [EP standard icon] the standard icon is the original sparkle: one path, exact d, fill currentColor', T, async () => {
-  const live = await mountStar(await boot({ form: fakeForm({ value: { defaultMode: 'standard' } }) }))
+test('MS-02 [EP standard icon] Standard uses the page, lines and pen glyph', T, async () => {
+  const live = await mountStar(await boot({ form: fakeForm({ value: { newMode: 'standard' } }) }))
   assertShows(live, 'standard', 'standard')
   const paths = pathsOf(live.icon())
-  assert.equal(paths.length, 1, 'a single path')
-  assert.equal(paths[0].props.d, SPARKLE_PATH)
-  assert.equal(paths[0].props.fill, SPARKLE_FILL)
+  assert.equal(paths.length, 3, 'page, lines and pen')
+  assert.match(paths[0].props.d, /^M3\.2 1\.5h8/u)
+  assert.match(paths[2].props.d, /l4-4 1\.5 1\.5/u)
 })
 
-test('MS-03 [EP invalid / missing] a missing or invalid defaultMode shows standard', T, async () => {
-  const values = [{}, { defaultMode: 'turbo' }, { defaultMode: 'Light' }, { defaultMode: '' }, { defaultMode: 42 }, { defaultMode: null }, undefined]
+test('MS-03 [EP invalid / missing] missing or invalid newMode shows Standard', T, async () => {
+  const values = [
+    {}, { newMode: 'turbo' }, { newMode: 'Plan' }, { newMode: 'detailed' }, { newMode: 'light' },
+    { newMode: '' }, { newMode: 42 }, { newMode: null }, undefined,
+    { legacyPromptCompatibility: true, defaultMode: 'light' },
+  ]
   for (const value of values) {
     const live = await mountStar(await boot({ form: fakeForm({ value }) }))
-    assertShows(live, DEFAULT_MODE, 'value ' + JSON.stringify(value))
+    assertShows(live, 'standard', 'value ' + JSON.stringify(value))
   }
 })
 
-/**
- * R7: detailed (a stretched star on a paper) and light (a bolt) are other glyphs. A stretched star
- * may reuse the sparkle outline under a transform, so the check is: the icon draws a path whose d
- * is not the sparkle, and the whole glyph differs from the standard one.
- */
-function assertOwnGlyph(svg, glyphs, mode) {
-  assert.ok(pathsOf(svg).some((p) => p.props.d !== SPARKLE_PATH), mode + ' draws a path that is not the sparkle')
-  assert.notEqual(glyph(svg), glyphs.standard, mode + ' is not the standard sparkle glyph')
-}
-
-test('MS-04 [EP icons] detailed and light are their own glyphs (a path d other than the sparkle); all three differ', T, async () => {
+test('MS-04 [EP icons] Standard, Plan and Argument render three different glyphs', T, async () => {
   const glyphs = await learnGlyphs()
-  for (const mode of ['detailed', 'light']) {
-    const live = await mountStar(await boot({ form: fakeForm({ value: { defaultMode: mode } }) }))
-    assertOwnGlyph(live.icon(), glyphs, mode)
-  }
-  assert.equal(new Set(Object.values(glyphs)).size, 3, 'detailed, standard and light are three different glyphs')
+  assert.equal(new Set(Object.values(glyphs)).size, 3)
 })
 
 // ================================================================ star: availability (R3)
 
-test('MS-05 [Decision availability] switching only with configForms ready AND writable; otherwise no write and the saved mode (or standard)', T, async () => {
+test('MS-05 [Decision availability] switching only with configForms ready AND writable; otherwise no write and the saved mode (or Standard)', T, async () => {
   const rows = [
     { name: 'no configForms service', form: undefined, shows: 'standard' },
     { name: 'loading (writable true)', form: { status: 'loading', value: undefined, writable: true }, shows: 'standard' },
     { name: 'unavailable', form: { status: 'unavailable', value: undefined, writable: false }, shows: 'standard' },
-    { name: 'ready, read-only', form: { status: 'ready', value: { defaultMode: 'light' }, writable: false }, shows: 'light' },
+    { name: 'ready, read-only', form: { status: 'ready', value: { newMode: 'argument' }, writable: false }, shows: 'argument' },
   ]
   for (const row of rows) {
     const form = row.form === undefined ? undefined : fakeForm(row.form)
@@ -527,26 +516,26 @@ test('MS-05 [Decision availability] switching only with configForms ready AND wr
     if (form !== undefined) assertWrites(form, [], row.name)
   }
   // Control row: ready + writable switches.
-  const form = fakeForm({ value: { defaultMode: 'light' } })
+  const form = fakeForm({ value: { newMode: 'argument' } })
   const live = await mountStar(await boot({ form }))
   await drag(live, -DRAG_PX)
-  assertWrites(form, ['standard'], 'ready + writable')
-  assertShows(live, 'standard', 'ready + writable')
+  assertWrites(form, ['plan'], 'ready + writable')
+  assertShows(live, 'plan', 'ready + writable')
 })
 
 // ================================================================ star: drag outcome (R2, R3)
 
-test('MS-06 [Decision mode x direction] a one-segment drag steps toward detailed (left) / light (right); no wrap-around, no write at the ends', T, async () => {
+test('MS-06 [Decision mode x direction] a one-segment drag steps toward standard (left) / argument (right); no wrap-around, no write at the ends', T, async () => {
   const rows = [
-    { value: { defaultMode: 'detailed' }, dx: -DRAG_PX, write: null, shows: 'detailed' },
-    { value: { defaultMode: 'detailed' }, dx: DRAG_PX, write: 'standard', shows: 'standard' },
-    { value: { defaultMode: 'standard' }, dx: -DRAG_PX, write: 'detailed', shows: 'detailed' },
-    { value: { defaultMode: 'standard' }, dx: DRAG_PX, write: 'light', shows: 'light' },
-    { value: { defaultMode: 'light' }, dx: -DRAG_PX, write: 'standard', shows: 'standard' },
-    { value: { defaultMode: 'light' }, dx: DRAG_PX, write: null, shows: 'light' },
-    // The active mode falls back to standard, and a drag steps from it.
-    { value: {}, dx: -DRAG_PX, write: 'detailed', shows: 'detailed' },
-    { value: { defaultMode: 'turbo' }, dx: DRAG_PX, write: 'light', shows: 'light' },
+    { value: { newMode: 'standard' }, dx: -DRAG_PX, write: null, shows: 'standard' },
+    { value: { newMode: 'standard' }, dx: DRAG_PX, write: 'plan', shows: 'plan' },
+    { value: { newMode: 'plan' }, dx: -DRAG_PX, write: 'standard', shows: 'standard' },
+    { value: { newMode: 'plan' }, dx: DRAG_PX, write: 'argument', shows: 'argument' },
+    { value: { newMode: 'argument' }, dx: -DRAG_PX, write: 'plan', shows: 'plan' },
+    { value: { newMode: 'argument' }, dx: DRAG_PX, write: null, shows: 'argument' },
+    // The active mode falls back to Standard, and a drag steps from it.
+    { value: {}, dx: -DRAG_PX, write: null, shows: 'standard' },
+    { value: { newMode: 'turbo' }, dx: DRAG_PX, write: 'plan', shows: 'plan' },
   ]
   for (const row of rows) {
     const name = JSON.stringify(row.value) + (row.dx < 0 ? ' drag left' : ' drag right')
@@ -558,38 +547,38 @@ test('MS-06 [Decision mode x direction] a one-segment drag steps toward detailed
   }
 })
 
-test('MS-07 [BVA travel] from standard a release steps from |dx| 44 (half a segment): 0 / 15 / 16 / 20 / 43 keep standard, 44 steps (both directions)', T, async () => {
+test('MS-07 [BVA travel] from plan a release steps from |dx| 44 (half a segment): 0 / 15 / 16 / 20 / 43 keep plan, 44 steps (both directions)', T, async () => {
   const rows = [
     { dx: 0, write: null }, { dx: DRAG_MIN_PX - 1, write: null }, { dx: DRAG_MIN_PX, write: null },
-    { dx: STEP_MIN_PX - 1, write: null }, { dx: STEP_MIN_PX, write: 'light' },
+    { dx: STEP_MIN_PX - 1, write: null }, { dx: STEP_MIN_PX, write: 'argument' },
     { dx: -(DRAG_MIN_PX - 1), write: null }, { dx: -DRAG_MIN_PX, write: null }, { dx: -20, write: null },
-    { dx: -(STEP_MIN_PX - 1), write: null }, { dx: -STEP_MIN_PX, write: 'detailed' },
+    { dx: -(STEP_MIN_PX - 1), write: null }, { dx: -STEP_MIN_PX, write: 'standard' },
   ]
   for (const row of rows) {
     const form = fakeForm()
     const live = await mountStar(await boot({ form }))
     await drag(live, row.dx)
     assertWrites(form, row.write === null ? [] : [row.write], 'dx ' + String(row.dx))
-    assertShows(live, row.write ?? DEFAULT_MODE, 'dx ' + String(row.dx))
+    assertShows(live, row.write ?? MID_MODE, 'dx ' + String(row.dx))
   }
 })
 
 test('MS-08 [BVA distance] the release selects by distance (one mode per 88 px from 44) and clamps at the ends', T, async () => {
   const rows = [
-    { from: 'standard', dx: -100, write: 'detailed' },
-    { from: 'detailed', dx: 100, write: 'standard' },
-    { from: 'detailed', dx: 131, write: 'standard' },
-    { from: 'detailed', dx: 132, write: 'light' },
-    { from: 'detailed', dx: 200, write: 'light' },
-    { from: 'detailed', dx: 600, write: 'light' },
-    { from: 'light', dx: -131, write: 'standard' },
-    { from: 'light', dx: -132, write: 'detailed' },
-    { from: 'light', dx: -1000, write: 'detailed' },
-    { from: 'standard', dx: 1000, write: 'light' },
-    { from: 'standard', dx: -600, write: 'detailed' },
+    { from: 'plan', dx: -100, write: 'standard' },
+    { from: 'standard', dx: 100, write: 'plan' },
+    { from: 'standard', dx: 131, write: 'plan' },
+    { from: 'standard', dx: 132, write: 'argument' },
+    { from: 'standard', dx: 200, write: 'argument' },
+    { from: 'standard', dx: 600, write: 'argument' },
+    { from: 'argument', dx: -131, write: 'plan' },
+    { from: 'argument', dx: -132, write: 'standard' },
+    { from: 'argument', dx: -1000, write: 'standard' },
+    { from: 'plan', dx: 1000, write: 'argument' },
+    { from: 'plan', dx: -600, write: 'standard' },
   ]
   for (const row of rows) {
-    const form = fakeForm({ value: { defaultMode: row.from } })
+    const form = fakeForm({ value: { newMode: row.from } })
     const live = await mountStar(await boot({ form }))
     await drag(live, row.dx)
     assertWrites(form, [row.write], row.from + ' dx ' + String(row.dx))
@@ -599,9 +588,9 @@ test('MS-08 [BVA distance] the release selects by distance (one mode per 88 px f
 
 test('MS-09 [BVA dominance] a drag needs |dx| > |dy|: (44,44) no, (44,43) yes, (100,100) no, (100,99) yes, (16,40) no, (-100,99) yes, (-100,-100) no, (0,60) no', T, async () => {
   const rows = [
-    { dx: STEP_MIN_PX, dy: STEP_MIN_PX, write: null }, { dx: STEP_MIN_PX, dy: STEP_MIN_PX - 1, write: 'light' },
-    { dx: 100, dy: 100, write: null }, { dx: 100, dy: 99, write: 'light' }, { dx: DRAG_MIN_PX, dy: 40, write: null },
-    { dx: -100, dy: 99, write: 'detailed' }, { dx: -100, dy: -100, write: null }, { dx: 0, dy: 60, write: null },
+    { dx: STEP_MIN_PX, dy: STEP_MIN_PX, write: null }, { dx: STEP_MIN_PX, dy: STEP_MIN_PX - 1, write: 'argument' },
+    { dx: 100, dy: 100, write: null }, { dx: 100, dy: 99, write: 'argument' }, { dx: DRAG_MIN_PX, dy: 40, write: null },
+    { dx: -100, dy: 99, write: 'standard' }, { dx: -100, dy: -100, write: null }, { dx: 0, dy: 60, write: null },
   ]
   for (const row of rows) {
     const name = '(' + String(row.dx) + ',' + String(row.dy) + ')'
@@ -609,17 +598,17 @@ test('MS-09 [BVA dominance] a drag needs |dx| > |dy|: (44,44) no, (44,43) yes, (
     const live = await mountStar(await boot({ form }))
     await drag(live, row.dx, row.dy)
     assertWrites(form, row.write === null ? [] : [row.write], name)
-    assertShows(live, row.write ?? DEFAULT_MODE, name)
+    assertShows(live, row.write ?? MID_MODE, name)
   }
 })
 
 test('MS-10 [EP pointer button] only the primary button (0) drags; 1 and 2 do not', T, async () => {
-  for (const [button, write] of [[1, null], [2, null], [0, 'light']]) {
+  for (const [button, write] of [[1, null], [2, null], [0, 'argument']]) {
     const form = fakeForm()
     const live = await mountStar(await boot({ form }))
     await drag(live, DRAG_PX, 0, { button })
     assertWrites(form, write === null ? [] : [write], 'button ' + String(button))
-    assertShows(live, write ?? DEFAULT_MODE, 'button ' + String(button))
+    assertShows(live, write ?? MID_MODE, 'button ' + String(button))
   }
 })
 
@@ -631,13 +620,13 @@ test('MS-11 [State cancel] pointercancel aborts the gesture: no write, a stray p
   await act(() => { handler(live, 'onPointerCancel')(at(60, 0)) })
   await settle()
   assertWrites(form, [], 'after pointercancel')
-  assertShows(live, DEFAULT_MODE, 'after pointercancel')
+  assertShows(live, MID_MODE, 'after pointercancel')
   await act(() => { handler(live, 'onPointerUp')(at(60, 0)) })
   await settle()
   assertWrites(form, [], 'a pointerup after the cancel')
   await drag(live, DRAG_PX)
-  assertWrites(form, ['light'], 'a fresh drag after the cancel')
-  assertShows(live, 'light', 'a fresh drag after the cancel')
+  assertWrites(form, ['argument'], 'a fresh drag after the cancel')
+  assertShows(live, 'argument', 'a fresh drag after the cancel')
 })
 
 test('MS-12 [State leave] up then leave is one drag = one step; leave then up is at most one step; a short leave is no drag', T, async () => {
@@ -648,8 +637,8 @@ test('MS-12 [State leave] up then leave is one drag = one step; leave then up is
   await release(a, DRAG_PX)
   await act(() => { handler(a, 'onPointerLeave')(at(DRAG_PX, 0)) })
   await settle()
-  assertWrites(upFirst, ['light'], 'up then leave')
-  assertShows(a, 'light', 'up then leave')
+  assertWrites(upFirst, ['argument'], 'up then leave')
+  assertShows(a, 'argument', 'up then leave')
 
   // Leave while still pressed, then up: still a single drag (whether leave ends it or not).
   const leaveFirst = fakeForm()
@@ -660,8 +649,8 @@ test('MS-12 [State leave] up then leave is one drag = one step; leave then up is
   await act(() => { handler(b, 'onPointerUp')(at(DRAG_PX, 0)) })
   await settle()
   assert.ok(leaveFirst.sets.length <= 1, 'one drag writes at most once: ' + JSON.stringify(leaveFirst.sets))
-  assertWrites(leaveFirst, leaveFirst.sets.length === 0 ? [] : ['light'], 'leave then up')
-  assertShows(b, leaveFirst.sets.length === 0 ? DEFAULT_MODE : 'light', 'leave then up')
+  assertWrites(leaveFirst, leaveFirst.sets.length === 0 ? [] : ['argument'], 'leave then up')
+  assertShows(b, leaveFirst.sets.length === 0 ? MID_MODE : 'argument', 'leave then up')
 
   // Below the threshold nothing happens, whatever the order.
   const short = fakeForm()
@@ -674,32 +663,32 @@ test('MS-12 [State leave] up then leave is one drag = one step; leave then up is
   assertWrites(short, [], 'short leave')
 })
 
-test('MS-13 [State sequence] detailed -right-> standard -right-> light -right-> (end) -left-> standard', T, async () => {
-  const form = fakeForm({ value: { defaultMode: 'detailed' } })
+test('MS-13 [State sequence] standard -right-> plan -right-> argument -right-> (end) -left-> plan', T, async () => {
+  const form = fakeForm({ value: { newMode: 'standard' } })
   const live = await mountStar(await boot({ form }))
-  const steps = [[DRAG_PX, 'standard'], [DRAG_PX, 'light'], [DRAG_PX, 'light'], [-DRAG_PX, 'standard']]
+  const steps = [[DRAG_PX, 'plan'], [DRAG_PX, 'argument'], [DRAG_PX, 'argument'], [-DRAG_PX, 'plan']]
   for (const [dx, shows] of steps) {
     await drag(live, dx)
     assertShows(live, shows, 'step to ' + shows)
-    assert.equal(form.getSnapshot().value.defaultMode, shows, 'the saved mode follows')
+    assert.equal(form.getSnapshot().value.newMode, shows, 'the saved mode follows')
   }
-  assertWrites(form, ['standard', 'light', 'standard'], 'the end-of-range drag writes nothing')
+  assertWrites(form, ['plan', 'argument', 'plan'], 'the end-of-range drag writes nothing')
 })
 
 // ================================================================ star: in-flight writes (R3)
 
 test('MS-14 [State in flight] the star shows the new mode at once; a second quick drag steps from it', T, async () => {
-  const form = fakeForm({ value: { defaultMode: 'detailed' }, write: 'hold' })
+  const form = fakeForm({ value: { newMode: 'standard' }, write: 'hold' })
   const live = await mountStar(await boot({ form }))
   await drag(live, DRAG_PX)
-  assertShows(live, 'standard', 'first write pending')
+  assertShows(live, 'plan', 'first write pending')
   await drag(live, DRAG_PX)
-  assertShows(live, 'light', 'second write pending: stepped from standard, not from the saved detailed')
-  assertWrites(form, ['standard', 'light'], 'two quick drags')
+  assertShows(live, 'argument', 'second write pending: stepped from plan, not from the saved standard')
+  assertWrites(form, ['plan', 'argument'], 'two quick drags')
   // The host folds the writes in.
-  await act(() => { form.setValue(MODE_FIELD, 'light'); for (const w of form.held) w.resolve(true) })
+  await act(() => { form.setValue(MODE_FIELD, 'argument'); for (const w of form.held) w.resolve(true) })
   await settle()
-  assertShows(live, 'light', 'after both writes landed')
+  assertShows(live, 'argument', 'after both writes landed')
 })
 
 test('MS-15 [State write fails] a write resolving false or rejecting returns the star to the snapshot mode', T, async () => {
@@ -713,13 +702,13 @@ test('MS-15 [State write fails] a write resolving false or rejecting returns the
     const form = fakeForm({ write: row.write })
     const live = await mountStar(await boot({ form }))
     await drag(live, DRAG_PX)
-    assertWrites(form, ['light'], row.name)
+    assertWrites(form, ['argument'], row.name)
     if (row.finish !== undefined) {
-      assertShows(live, 'light', row.name + ': while pending')
+      assertShows(live, 'argument', row.name + ': while pending')
       await act(() => { row.finish(form) })
       await settle()
     }
-    assertShows(live, DEFAULT_MODE, row.name + ': back to the snapshot')
+    assertShows(live, MID_MODE, row.name + ': back to the snapshot')
   }
 })
 
@@ -727,11 +716,11 @@ test('MS-16 [State write lands] a successful write folded in by the host keeps t
   const form = fakeForm({ write: 'hold' })
   const live = await mountStar(await boot({ form }))
   await drag(live, DRAG_PX)
-  await act(() => { form.setValue(MODE_FIELD, 'light'); form.held[0].resolve(true) })
+  await act(() => { form.setValue(MODE_FIELD, 'argument'); form.held[0].resolve(true) })
   await settle()
-  assertShows(live, 'light', 'folded in')
-  await act(() => { form.setValue(MODE_FIELD, 'detailed') })
-  assertShows(live, 'detailed', 'a later snapshot change after the write')
+  assertShows(live, 'argument', 'folded in')
+  await act(() => { form.setValue(MODE_FIELD, 'standard') })
+  assertShows(live, 'standard', 'a later snapshot change after the write')
 })
 
 // ================================================================ star: sync (R4)
@@ -742,7 +731,7 @@ test('MS-17 [State sync] snapshot changes (settings page, other sessions) update
   const env = await boot({ form })
   const s1 = await mountStar(env, 's1')
   const s2 = await mountStar(env, 's2')
-  for (const mode of ['detailed', 'light', 'standard']) {
+  for (const mode of ['standard', 'argument', 'plan']) {
     await act(() => { form.setValue(MODE_FIELD, mode) })
     for (const live of [s1, s2]) {
       assertShows(live, mode, 'external save of ' + mode)
@@ -750,10 +739,10 @@ test('MS-17 [State sync] snapshot changes (settings page, other sessions) update
     }
   }
   await act(() => { form.setValue(MODE_FIELD, 'bogus') })
-  assertShows(s1, DEFAULT_MODE, 'an invalid saved value')
+  assertShows(s1, 'standard', 'an invalid saved value')
   // A drag in one session reaches the other through the shared snapshot.
   await drag(s1, DRAG_PX)
-  assertShows(s2, 'light', 'the other session follows the drag')
+  assertShows(s2, 'plan', 'the other session follows the drag')
 })
 
 test('MS-18 [State availability] loading -> ready+writable -> read-only -> writable -> unavailable', T, async () => {
@@ -761,50 +750,50 @@ test('MS-18 [State availability] loading -> ready+writable -> read-only -> writa
   const live = await mountStar(await boot({ form }))
   await drag(live, DRAG_PX)
   assertWrites(form, [], 'loading')
-  assertShows(live, DEFAULT_MODE, 'loading')
+  assertShows(live, 'standard', 'loading')
 
-  await act(() => { form.publish({ status: 'ready', value: { defaultMode: 'light' }, writable: true }) })
-  assertShows(live, 'light', 'ready')
+  await act(() => { form.publish({ status: 'ready', value: { newMode: 'argument' }, writable: true }) })
+  assertShows(live, 'argument', 'ready')
   await drag(live, -DRAG_PX)
-  assertWrites(form, ['standard'], 'ready + writable')
+  assertWrites(form, ['plan'], 'ready + writable')
 
   await act(() => { form.publish({ writable: false }) })
   await drag(live, -DRAG_PX)
-  assertWrites(form, ['standard'], 'read-only: no new write')
-  assertShows(live, 'standard', 'read-only shows the saved mode')
+  assertWrites(form, ['plan'], 'read-only: no new write')
+  assertShows(live, 'plan', 'read-only shows the saved mode')
 
   await act(() => { form.publish({ writable: true }) })
   await drag(live, -DRAG_PX)
-  assertWrites(form, ['standard', 'detailed'], 'writable again')
+  assertWrites(form, ['plan', 'standard'], 'writable again')
 
   await act(() => { form.publish({ status: 'unavailable', writable: false }) })
   await drag(live, DRAG_PX)
-  assertWrites(form, ['standard', 'detailed'], 'unavailable: no new write')
+  assertWrites(form, ['plan', 'standard'], 'unavailable: no new write')
 })
 
-test('MS-19 [State late service] configForms provided after the star mounted: standard and inert before, saved mode and switching after', T, async () => {
-  const form = fakeForm({ value: { defaultMode: 'light' } })
+test('MS-19 [State late service] configForms provided after the star mounted: Standard and inert before, saved mode and switching after', T, async () => {
+  const form = fakeForm({ value: { newMode: 'argument' } })
   const env = await boot({ form, deferred: true })
   assert.ok(env.injected.some((names) => names.length === 1 && names[0] === CONFIG_FORMS), 'the plugin waits for configForms with ctx.inject')
   const live = await mountStar(env)
-  assertShows(live, DEFAULT_MODE, 'before the service exists')
+  assertShows(live, 'standard', 'before the service exists')
   await drag(live, -DRAG_PX)
   assertWrites(form, [], 'before the service exists')
   await env.provide()
   await settle()
-  assertShows(live, 'light', 'once provided')
+  assertShows(live, 'argument', 'once provided')
   await drag(live, -DRAG_PX)
-  assertWrites(form, ['standard'], 'once provided')
+  assertWrites(form, ['plan'], 'once provided')
 })
 
-test('MS-20 [State withdrawn service] when configForms goes away the star shows standard and a drag writes nothing', T, async () => {
-  const form = fakeForm({ value: { defaultMode: 'light' } })
+test('MS-20 [State withdrawn service] when configForms goes away the star shows Standard and a drag writes nothing', T, async () => {
+  const form = fakeForm({ value: { newMode: 'argument' } })
   const env = await boot({ form })
   const live = await mountStar(env)
-  assertShows(live, 'light', 'served')
+  assertShows(live, 'argument', 'served')
   await env.withdraw()
   await settle()
-  assertShows(live, DEFAULT_MODE, 'withdrawn')
+  assertShows(live, 'standard', 'withdrawn')
   await drag(live, -DRAG_PX)
   assertWrites(form, [], 'withdrawn')
 })
@@ -814,27 +803,26 @@ test('MS-21 [State reload] the icon matches the mode after a drag and after a re
   const first = fakeForm()
   const live1 = await mountStar(await boot({ form: first }))
   await drag(live1, -DRAG_PX)
-  assertWrites(first, ['detailed'], 'the drag')
-  assertShows(live1, 'detailed', 'after the drag')
+  assertWrites(first, ['standard'], 'the drag')
+  assertShows(live1, 'standard', 'after the drag')
   const afterDrag = glyph(live1.icon())
-  assertOwnGlyph(live1.icon(), glyphs, 'detailed after the drag')
-  assert.equal(afterDrag, glyphs.detailed, 'the detailed icon after the drag')
+  assert.equal(afterDrag, glyphs.standard, 'the standard icon after the drag')
 
   // Reload: a fresh bundle whose ConfigForm already holds the saved mode.
   const live2 = await mountStar(await boot({ form: fakeForm({ value: { ...first.getSnapshot().value } }) }))
-  assertShows(live2, 'detailed', 'after a reload')
-  assert.equal(glyph(live2.icon()), afterDrag, 'the same detailed icon after the reload')
+  assertShows(live2, 'standard', 'after a reload')
+  assert.equal(glyph(live2.icon()), afterDrag, 'the same standard icon after the reload')
 })
 
 test('MS-22 [EP primitives absent] without the primitives module (no settings section) the star still shows and switches the mode', T, async () => {
-  const form = fakeForm({ value: { defaultMode: 'light' } })
+  const form = fakeForm({ value: { newMode: 'argument' } })
   const env = await boot({ form, primitives: null })
   assert.equal(env.registered.some((r) => r.options.name === SLOT.settings), false, 'no settings section without the primitives')
   const live = await mountStar(env)
-  assertShows(live, 'light', 'saved mode')
+  assertShows(live, 'argument', 'saved mode')
   await drag(live, -DRAG_PX)
-  assertWrites(form, ['standard'], 'drag')
-  assertShows(live, 'standard', 'drag')
+  assertWrites(form, ['plan'], 'drag')
+  assertShows(live, 'plan', 'drag')
 })
 
 // ================================================================ clicks (R6)
@@ -861,7 +849,7 @@ test('MS-31 [State click after drag] the mouse click following a 16 px drag (no 
     await click(live, MOUSE_CLICK)
     assert.equal(net.improves().length, 0, 'the click after the drag is swallowed')
     assertWrites(form, [], 'a 16 px drag stays on its start segment')
-    assertShows(live, DEFAULT_MODE, 'a 16 px drag stays on its start segment')
+    assertShows(live, MID_MODE, 'a 16 px drag stays on its start segment')
     await pressAndClick(live, 0)
     assert.equal(net.improves().length, 1, 'a later normal click improves again')
   } finally { net.restore() }
@@ -895,10 +883,10 @@ test('MS-33 [State busy] a click without a drag still cancels a refine in flight
   } finally { net.restore() }
 })
 
-test('MS-34 [Decision click after an end-of-range drag] a drag that cannot step (left on detailed) is still a drag: its click does not improve', T, async () => {
+test('MS-34 [Decision click after an end-of-range drag] a drag that cannot step (left on standard) is still a drag: its click does not improve', T, async () => {
   const net = stubFetch()
   try {
-    const form = fakeForm({ value: { defaultMode: 'detailed' } })
+    const form = fakeForm({ value: { newMode: 'standard' } })
     const live = await mountStar(await boot({ form }))
     await drag(live, -DRAG_PX)
     assertWrites(form, [], 'no wrap-around')
@@ -926,7 +914,7 @@ test('MS-40 [State first use] the window opens when the star is first shown (rea
   assert.equal(env.seats.includes(SLOT.composer), false, 'no conversation.composer entry is injected')
 })
 
-test('MS-41 [EP content] drag explanation, one row per mode (detailed, standard, light) with its icon and description, Got it and close', T, async () => {
+test('MS-41 [EP content] drag explanation, one row per mode (standard, plan, argument) with its icon and description, Got it and close', T, async () => {
   const glyphs = await learnGlyphs()
   const env = await boot({ form: fakeForm() })
   await mountStar(env)
@@ -934,10 +922,10 @@ test('MS-41 [EP content] drag explanation, one row per mode (detailed, standard,
   const [dialog] = overlays.dialogs()
   assert.ok(dialog !== undefined, 'the onboarding window is open')
   const text = textOf(dialog)
-  assert.ok(text.includes(KEY.drag), 'the drag explanation (onboardingDrag)')
+  assert.ok(text.includes(KEY.drag), 'the drag explanation')
   for (const mode of MODES) assert.equal(text.split(HINT_KEY[mode]).length - 1, 1, HINT_KEY[mode] + ' appears exactly once')
   const rows = modeRows(dialog)
-  assert.deepEqual(rows.map((r) => r.mode), MODES, 'rows in the order detailed, standard, light')
+  assert.deepEqual(rows.map((r) => r.mode), MODES, 'rows in the order standard, plan, argument')
   for (const row of rows) assert.ok(row.glyphs.includes(glyphs[row.mode]), row.mode + ' row carries the ' + row.mode + ' icon')
   const gotIt = dialog.findAll((n) => n.type === 'button' && textOf(n).includes(KEY.dismiss))
   assert.equal(gotIt.length, 1, 'one "Got it" button (onboardingDismiss)')
@@ -1006,7 +994,7 @@ test('MS-46 [Decision availability] not shown without configForms, while loading
     { name: 'no configForms', form: undefined },
     { name: 'loading', form: { status: 'loading', value: undefined, writable: true } },
     { name: 'unavailable', form: { status: 'unavailable', value: undefined, writable: false } },
-    { name: 'ready, read-only', form: { status: 'ready', value: { defaultMode: 'standard' }, writable: false } },
+    { name: 'ready, read-only', form: { status: 'ready', value: { newMode: 'plan' }, writable: false } },
   ]
   for (const row of rows) {
     const env = await boot({ form: row.form === undefined ? undefined : fakeForm(row.form), storage })
@@ -1024,7 +1012,7 @@ test('MS-47 [State loading -> ready] a star shown while loading opens the window
   await mountStar(env)
   const overlays = await mountOverlays(env)
   assert.equal(overlays.dialogs().length, 0, 'loading')
-  await act(() => { form.publish({ status: 'ready', value: { defaultMode: 'standard' }, writable: true }) })
+  await act(() => { form.publish({ status: 'ready', value: { newMode: 'plan' }, writable: true }) })
   await settle()
   assert.equal(overlays.dialogs().length, 1, 'ready + writable while the star is shown')
 })
@@ -1038,8 +1026,8 @@ test('MS-48 [EP storage unavailable] storage methods throwing, or the storage ge
     await settle()
     assert.deepEqual(form.onboardingSets, [true], name + ': recorded in the profile')
     await drag(live, DRAG_PX)
-    assertWrites(form, ['light'], name + ': drag still switches')
-    assertShows(live, 'light', name)
+    assertWrites(form, ['argument'], name + ': drag still switches')
+    assertShows(live, 'argument', name)
     const restart = await boot({ form: fakeForm({ value: form.getSnapshot().value }), storage })
     await mountStar(restart)
     assert.equal((await mountOverlays(restart)).dialogs().length, 0, name + ': not again after a restart')
@@ -1109,7 +1097,7 @@ test('MS-49c [State saved] a profile with onboardingSeen: true never renders the
   await mountStar(env)
   const overlays = await mountOverlays(env)
   let rendered = overlays.dialogs().length
-  await act(() => { form.publish({ status: 'ready', value: { defaultMode: 'standard', [ONBOARDING_FIELD]: true }, writable: true }) })
+  await act(() => { form.publish({ status: 'ready', value: { newMode: 'plan', [ONBOARDING_FIELD]: true }, writable: true }) })
   rendered += overlays.dialogs().length
   await settle()
   rendered += overlays.dialogs().length
@@ -1131,10 +1119,10 @@ test('MS-49d [State migration] a browser that recorded it in localStorage before
 
 // ================================================================ settings page (R9)
 
-test('MS-50 [EP settings hint] the mode row shows the settingsModeDragHint hint; the model row does not', T, async () => {
-  const env = await boot({ form: fakeForm({ value: { defaultMode: 'standard', modelSource: 'conversation' } }) })
+test('MS-50 [EP settings hint] the mode row shows the drag hint; the model row does not', T, async () => {
+  const env = await boot({ form: fakeForm({ value: { newMode: 'plan', modelSource: 'conversation' } }) })
   const section = await mountSection(env)
-  assert.ok(textOf(section.renderer.root).includes(KEY.settingsHint), 'the section shows settingsModeDragHint')
+  assert.ok(textOf(section.renderer.root).includes(KEY.settingsHint), 'the section shows the drag hint')
   const modeControl = section.modeControl()
   assert.ok(modeControl !== undefined, 'the mode SegmentedControl is rendered')
   let row = modeControl.parent
@@ -1143,21 +1131,21 @@ test('MS-50 [EP settings hint] the mode row shows the settingsModeDragHint hint;
   assert.equal(row.findAll((n) => n === section.sourceControl()).length, 0, 'the hint sits in the mode row, not around the model row')
 })
 
-test('MS-51 [State settings <-> star] setMode + save writes defaultMode and the star follows; a drag shows on the settings page', T, async () => {
-  const form = fakeForm({ value: { defaultMode: 'standard', modelSource: 'conversation' } })
+test('MS-51 [State settings <-> star] setMode + save writes newMode and the star follows; a drag shows on the settings page', T, async () => {
+  const form = fakeForm({ value: { newMode: 'plan', modelSource: 'conversation' } })
   const env = await boot({ form })
   const live = await mountStar(env)
   const section = await mountSection(env)
-  assert.equal(section.modeControl().props.value, 'standard', 'both start on the saved mode')
-  await act(() => { section.face.setMode('light') })
+  assert.equal(section.modeControl().props.value, 'plan', 'both start on the saved mode')
+  await act(() => { section.face.setMode('argument') })
   await act(() => { section.face.save() })
   await settle()
-  assertWrites(form, ['light'], 'save from the settings page')
-  assertShows(live, 'light', 'the star follows the settings page')
-  assert.equal(section.modeControl().props.value, 'light')
+  assertWrites(form, ['argument'], 'save from the settings page')
+  assertShows(live, 'argument', 'the star follows the settings page')
+  assert.equal(section.modeControl().props.value, 'argument')
   await drag(live, -DRAG_PX)
-  assertWrites(form, ['light', 'standard'], 'then a drag')
-  assert.equal(section.modeControl().props.value, 'standard', 'the settings page follows the drag')
+  assertWrites(form, ['argument', 'plan'], 'then a drag')
+  assert.equal(section.modeControl().props.value, 'plan', 'the settings page follows the drag')
 })
 
 // ================================================================ locales (R10)
@@ -1167,12 +1155,12 @@ test('MS-60 [EP locales] zh and en define every new key with non-empty copy; the
   const dicts = env.locales[NS]
   assert.ok(dicts !== undefined, 'the bundle registers its dictionaries')
   for (const lang of ['zh', 'en']) {
-    for (const key of [...NEW_KEYS, ...Object.values(HINT_KEY)]) {
+    for (const key of [...LOCALE_KEYS, ...Object.values(HINT_KEY)]) {
       assert.ok(typeof dicts[lang]?.[key] === 'string' && dicts[lang][key].trim().length > 0, lang + '.' + key)
     }
   }
   // The mode is picked by press-and-hold / slide on the mode bar, so the gesture copy names the hold.
-  for (const key of ['starDragHint', 'onboardingDrag', 'settingsModeDragHint']) {
+  for (const key of ['starDragHintGeneric', 'onboardingDragGeneric', 'settingsModeDragHintGeneric']) {
     assert.ok(dicts.zh[key].includes('按住'), 'zh.' + key + ' mentions 按住')
     assert.match(dicts.en[key], /hold/i, 'en.' + key + ' mentions hold')
   }

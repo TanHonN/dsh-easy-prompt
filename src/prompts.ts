@@ -2,8 +2,8 @@
  * External prompt loading: behaviour lives in `prompts/*.md`, not in code, so a
  * user can retune the plugin without touching TypeScript.
  *
- * Resolution order per file: `$DSH_HOME/dsh-easy-prompt/prompts/<name>.md`
- * (user override) then the packaged `prompts/<name>.md`.
+ * Shared prompts allow user overrides at the prompt root. Mode and native follow-up
+ * templates use `new/`. Each then tries its packaged prompt if there is no override.
  *
  * @module dsh-easy-prompt/prompts
  */
@@ -11,7 +11,8 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { dshHome, type Mode, type ResolvedConfig } from './config.js'
+import { dshHome } from './config.js'
+import { MODE_VALUES, isOneOf, type Mode } from './settings-fields.js'
 import type { HistoryTurn } from './history.js'
 
 /** Directory of the shipped prompt files (plugin root, one level above lib/). */
@@ -32,15 +33,25 @@ export function userPromptDir(): string {
   return join(dshHome(), 'dsh-easy-prompt', 'prompts')
 }
 
-function readPrompt(name: string, fallback: string): string {
-  const candidates = [join(userPromptDir(), name + '.md'), join(shippedDir(), name + '.md')]
+/** A blank mode or follow-up template is intentional; shared templates skip blanks. */
+function readFirstPrompt(candidates: readonly string[], fallback: string, allowBlank = false): string {
   for (const candidate of candidates) {
     try {
-      const text = readFileSync(candidate, 'utf8')
-      if (text.trim() !== '') return text.trim()
+      const text = readFileSync(candidate, 'utf8').trim()
+      if (allowBlank || text !== '') return text
     } catch { /* try the next candidate */ }
   }
   return fallback
+}
+
+function readPrompt(name: string, fallback: string): string {
+  const file = name + '.md'
+  return readFirstPrompt([join(userPromptDir(), file), join(shippedDir(), file)], fallback)
+}
+
+function readRefinementPrompt(name: string): string {
+  const file = name + '.md'
+  return readFirstPrompt([join(userPromptDir(), 'new', file), join(shippedDir(), 'new', file)], '', true)
 }
 
 /** Minimal built-in fallbacks: the plugin still works if the .md files are missing. */
@@ -50,22 +61,6 @@ const FALLBACK_DISCIPLINE = [
   'Write the rewrite in the same language as the draft. Do not answer the request.',
 ].join('\n')
 
-/**
- * The fallback follow-up-round rules shared by the one-question-at-a-time modes (standard,
- * detailed; see FOLLOW_UP_POLICY). `aside` adds a mode's own note on what to ask about.
- */
-const fallbackRounds = (aside: string): string => 'Never write TBD notes: while <follow_up_status> allows it, ask the one most important gap only the user can decide in a <missing_info> block'
-  + aside + '; once asking has ended, fill the remaining gaps with your best guesses and list each one under "## Guessed details" at the end.'
-
-const FALLBACK_MODES: Record<Mode, string> = {
-  light: 'Mode: light. Clean up filler, typos and redundancy. Do not restructure. At most ~2x the draft.',
-  standard: 'Mode: standard. Restate the request so an agent can execute it: deliverable, constraints, steps, format. Add nothing new. '
-    + fallbackRounds(''),
-  detailed: 'Mode: detailed. Rewrite as an execution spec: ordered next steps, cautions, and a concrete standard for every detail; detail has no upper limit, never leave the agent guessing. '
-    + fallbackRounds(' (vague descriptions such as "softer" or "a vibe of kawaii bass" included, with a pointer to the Complete button for candidate answers)')
-    + ' Add nothing else the draft does not support.',
-}
-
 /** The always-loaded discipline layer. */
 export function disciplinePrompt(): string {
   return readPrompt('discipline', FALLBACK_DISCIPLINE)
@@ -73,38 +68,14 @@ export function disciplinePrompt(): string {
 
 /** One mode's template. */
 export function modePrompt(mode: Mode): string {
-  return readPrompt(mode, FALLBACK_MODES[mode])
+  return isOneOf(mode, MODE_VALUES) ? readRefinementPrompt(mode) : ''
 }
 
 /** Placeholder in `questions.md` replaced with the configured question cap. */
 const MAX_QUESTIONS_TOKEN = '{{maxQuestions}}'
 
-const FALLBACK_QUESTIONS = [
-  'After the rewrite you may add, at the very end, a block of at most ' + MAX_QUESTIONS_TOKEN + ' short questions about',
-  'information only the user can supply that blocks the work:',
-  '<missing_info>\n<question>...</question>\n</missing_info>',
-  'Add no block when nothing essential is missing.',
-].join('\n')
-
-const FALLBACK_ANSWERS = [
-  'The user answered follow-up questions in <user_answers>. Rewrite the draft again with the answers included.',
-  'Where an answer is "I don\'t know" or does not settle the question, tell the agent to find it out itself,',
-  'or to propose options and continue with the most reasonable one. Never guess. No <missing_info> block.',
-].join('\n')
-
-/** Placeholder in `completion.md` replaced with the number of candidate answers one request asks for. */
-const MAX_CANDIDATE_ANSWERS_TOKEN = '{{maxCandidateAnswers}}'
-/** Placeholder in `completion.md` and `session-lookup.md` replaced with a round limit. */
+/** Placeholder in `session-lookup.md` replaced with a round limit. */
 const MAX_ROUNDS_TOKEN = '{{maxRounds}}'
-
-const FALLBACK_COMPLETION = [
-  'The user may ask you for candidate answers to one of your follow-up questions, in a <completion_request>.',
-  'Then do not rewrite: reply ONLY with at most ' + MAX_CANDIDATE_ANSWERS_TOKEN + ' short, concrete, distinct candidate answers,',
-  'in the language of the draft, each one different from every candidate answer already proposed for that question:',
-  '<candidate_answers>\n<candidate_answer source="web|conversation|proposal">…</candidate_answer>\n</candidate_answers>',
-  'Use the lookup tools you have (web_search only for candidate-answer requests, never for a rewrite) where they help,',
-  'in at most ' + MAX_ROUNDS_TOKEN + ' rounds per candidate-answer request.',
-].join('\n')
 
 /** Read one prompt file and replace each `{{token}}` placeholder with its number. */
 function readPromptWith(name: string, fallback: string, values: Readonly<Record<string, number>>): string {
@@ -112,13 +83,13 @@ function readPromptWith(name: string, fallback: string, values: Readonly<Record<
 }
 
 /**
- * The instruction that lets the first call list missing information.
+ * The instruction for asking native follow-up questions.
  *
  * @param maxQuestions - most questions the model may ask.
  * @returns the prompt text.
  */
 export function questionsPrompt(maxQuestions: number): string {
-  return readPromptWith('questions', FALLBACK_QUESTIONS, { [MAX_QUESTIONS_TOKEN]: maxQuestions })
+  return readRefinementPrompt('questions').split(MAX_QUESTIONS_TOKEN).join(String(maxQuestions))
 }
 
 const FALLBACK_LOOKUP = [
@@ -150,19 +121,7 @@ export function attachmentsPrompt(): string {
 
 /** The instruction for the rewrite that folds the user's answers in. */
 export function answersPrompt(): string {
-  return readPrompt('answers', FALLBACK_ANSWERS)
-}
-
-/**
- * The instruction for Completion candidate-answer requests, part of the system prompt whenever the user
- * can be asked follow-up questions.
- *
- * @param maxCandidateAnswers - most candidate answers one request may return.
- * @param maxRounds - most lookup rounds one request may use.
- * @returns the prompt text.
- */
-export function completionPrompt(maxCandidateAnswers: number, maxRounds: number): string {
-  return readPromptWith('completion', FALLBACK_COMPLETION, { [MAX_CANDIDATE_ANSWERS_TOKEN]: maxCandidateAnswers, [MAX_ROUNDS_TOKEN]: maxRounds })
+  return readRefinementPrompt('answers')
 }
 
 /** Placeholder in `inspiration.md` replaced with the number of prompts one request asks for. */
@@ -185,105 +144,15 @@ export function inspirationPrompt(count: number): string {
   return readPromptWith('inspiration', FALLBACK_INSPIRATION, { [INSPIRATION_PROMPT_COUNT_TOKEN]: count })
 }
 
-/** The user turn that hands the rewrite the user's answers; the rules live in `answers.md`. */
-const ANSWERS_TURN = 'The user answered your follow-up questions. Rewrite the draft again with these answers included.'
-
-/**
- * The user turn carrying the answers, sent after the first rewrite in the same conversation.
- *
- * @param answersBlock - the rendered `<user_answers>` block.
- * @returns the turn text.
- */
-export function answersTurn(answersBlock: string): string {
-  return answersBlock + '\n' + ANSWERS_TURN
-}
-
-/** The user turn after the user skipped a question in a mode that guesses on skip. */
-const SKIPPED_TURN = 'The user skipped your follow-up question. Rewrite the draft again.'
-
-/**
- * The user turn sent when the user skipped the questions and the mode fills the gaps
- * with guesses (standard, detailed); its {@link followUpStatus} note says asking has ended.
- */
-export function skippedTurn(): string {
-  return SKIPPED_TURN
-}
-
-/** Where a refinement's follow-up questions stand, as told to the model in standard and detailed mode. */
-export type FollowUpState =
-  | { readonly kind: 'open'; readonly questionsLeft: number }
-  | { readonly kind: 'limit' | 'skipped' | 'unavailable' }
-
-/** Tag of the per-turn follow-up note (escaped in user text by {@link escapeClosingTag}). */
-const FOLLOW_UP_STATUS_TAG = 'follow_up_status'
-
-/** Asking has ended: what to do instead. The rules live in `standard.md` and `detailed.md` ("Follow-up rounds"). */
-const GUESS_INSTRUCTION = 'Ask no more questions and output no <missing_info> block. Fill every remaining gap that only the user could decide with your best guess, written where it applies, and list every guess in the guessed-details section at the end of the rewrite.'
-
-/** Wording of each follow-up state. */
-const FOLLOW_UP_STATUS = Object.freeze({
-  open: (left: number): string => 'You may ask follow-up questions: ' + String(left) + ' left in total. Ask at most one question in this reply, and only if a gap only the user can decide remains. Do not guess.',
-  limit: 'The follow-up question limit is reached. ' + GUESS_INSTRUCTION,
-  skipped: 'The user skipped the follow-up questions. ' + GUESS_INSTRUCTION,
-  unavailable: 'Follow-up questions cannot be asked for this request. ' + GUESS_INSTRUCTION,
-})
-
-/**
- * The note that ends every standard- and detailed-mode user turn, saying whether the model may still ask.
- * The model cannot count the questions of earlier rounds reliably, so the orchestrator,
- * which owns the question cap, states it on every turn.
- *
- * @param state - where the questions stand.
- * @returns the framed note.
- */
-export function followUpStatus(state: FollowUpState): string {
-  const body = state.kind === 'open' ? FOLLOW_UP_STATUS.open(state.questionsLeft) : FOLLOW_UP_STATUS[state.kind]
-  return '<' + FOLLOW_UP_STATUS_TAG + '>\n' + body + '\n</' + FOLLOW_UP_STATUS_TAG + '>'
-}
-
-/** Wording of one Completion request turn; the rules live in `completion.md`. */
-const COMPLETION_TURN = Object.freeze({
-  first: (max: number): string => 'Propose up to ' + String(max) + ' candidate answers for answering this follow-up question.',
-  more: (max: number): string => 'The user wants more candidate answers for this question. Propose up to ' + String(max)
-    + ' NEW ones, each different from every candidate answer already proposed for it.',
-})
-
-/**
- * The user turn asking for candidate answers for one follow-up question.
- *
- * @param questionId - the question's id.
- * @param question - the question text (model-written, escaped here).
- * @param more - whether candidate answers were already proposed for it.
- * @param maxCandidateAnswers - maximum number of candidate answers this request may return.
- * @returns the turn text.
- */
-export function completionTurn(questionId: string, question: string, more: boolean, maxCandidateAnswers: number): string {
-  return '<completion_request question="' + questionId + '">\n' + escapeClosingTag(question) + '\n</completion_request>\n'
-    + (more ? COMPLETION_TURN.more(maxCandidateAnswers) : COMPLETION_TURN.first(maxCandidateAnswers))
-}
-
-/** The acceptance-criteria clause, appended to the restructuring modes when enabled. */
-const ACCEPTANCE_CLAUSE = [
-  '',
-  'Additionally, when the draft implies a code change, add a short acceptance section stating how',
-  'the result will be verified: the concrete check to run, and what "correct" looks like.',
-  'Only state checks that follow from the draft — never invent a test framework or command the',
-  'draft does not imply.',
-].join('\n')
-
 /**
  * Assemble the system prompt for one call.
  *
  * @param mode - active mode.
- * @param config - resolved configuration.
  * @param extra - further instructions appended last (follow-up questions or answers).
  * @returns the system prompt text.
  */
-export function buildSystemPrompt(mode: Mode, config: ResolvedConfig, extra: readonly string[] = []): string {
-  const parts = [disciplinePrompt(), modePrompt(mode)]
-  // Light keeps the draft's structure; the restructuring modes write a checkable "done when" line.
-  if (mode !== 'light' && config.acceptanceCriteria) parts.push(ACCEPTANCE_CLAUSE)
-  return [...parts, ...extra].join('\n\n')
+export function buildSystemPrompt(mode: Mode, extra: readonly string[] = []): string {
+  return [disciplinePrompt(), modePrompt(mode), ...extra].join('\n\n')
 }
 
 /**
@@ -311,7 +180,7 @@ export function referenceBlock(tag: string, description: string, pronoun: 'it' |
 /** Neutralize a literal frame tag so user text cannot break out of its frame. */
 export function escapeClosingTag(text: string): string {
   // `attached_file` carries attributes, so a tag may run on to its `>`.
-  return text.replace(/<\/?(raw_prompt|conversation_context|user_answers|session_lookup|attached_file|completion_request|follow_up_status|recent_conversation|already_inspired)\b[^>]*>/gi, '<\\/$1>')
+  return text.replace(/<\/?(raw_prompt|conversation_context|user_answers|session_lookup|attached_file|recent_conversation|already_inspired)\b[^>]*>/gi, '<\\/$1>')
 }
 
 /**

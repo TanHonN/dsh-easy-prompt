@@ -135,6 +135,7 @@ async function generate(context: InspirationContext, turns: readonly HistoryTurn
   const result = await callModel(context.llm, {
     route: context.route,
     config: context.config,
+    checkRouteEffort: true,
     signal,
     system: inspirationPrompt(INSPIRATION_PROMPT_COUNT),
     messages: [userMessage(parts.filter((part) => part !== '').join('\n\n'))],

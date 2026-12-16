@@ -22,15 +22,11 @@ export interface DraftItem {
   readonly snapshot: DraftSnapshot
 }
 
-export interface PendingDraftSend {
-  readonly draftId: string
-  readonly sawBusy: boolean
-}
-
 export interface DraftListState {
   readonly items: readonly DraftItem[]
   readonly activeId: string
-  readonly pendingSend: PendingDraftSend | null
+  /** Uploads belong to DSH's active composer and are never stored in a draft snapshot. */
+  readonly activeHasAttachments: boolean
 }
 
 const STORAGE_PREFIX = 'dsh-easy-prompt.drafts.v1:'
@@ -99,16 +95,20 @@ function validSnapshot(value: unknown): DraftSnapshot | undefined {
   return { text: record.text, references, command: { token: token as string } }
 }
 
-function isBlank(item: DraftItem): boolean {
-  return item.snapshot.text === '' && item.snapshot.references.length === 0 && item.snapshot.command === undefined
+export function isBlankDraft(snapshot: DraftSnapshot): boolean {
+  return snapshot.text === '' && snapshot.references.length === 0 && snapshot.command === undefined
 }
 
+/** Retain one blank slot, preferring the active one unless the native editor owns uploads. */
 function normalize(state: DraftListState): DraftListState {
-  const items = [...state.items]
-  while (items.length < 2) items.push(blankItem())
-  if (!isBlank(items[items.length - 1]!)) items.push(blankItem())
+  const blank = (item: DraftItem): boolean => isBlankDraft(item.snapshot)
+    && !(item.id === state.activeId && state.activeHasAttachments)
+  const spare = state.items.find((item) => item.id === state.activeId && blank(item))
+    ?? state.items.find(blank) ?? blankItem()
+  const items = state.items.filter((item) => !blank(item) || item.id === spare.id)
+  if (!items.includes(spare)) items.push(spare)
   const activeId = items.some((item) => item.id === state.activeId) ? state.activeId : items[0]!.id
-  return { items, activeId, pendingSend: state.pendingSend }
+  return { ...state, items, activeId }
 }
 
 function parseState(value: unknown): DraftListState | undefined {
@@ -127,7 +127,7 @@ function parseState(value: unknown): DraftListState | undefined {
     items.push({ id: item.id, snapshot })
   }
   if (!ids.has(record.activeId)) return undefined
-  return normalize({ items, activeId: record.activeId, pendingSend: null })
+  return normalize({ items, activeId: record.activeId, activeHasAttachments: false })
 }
 
 function readStored(sessionId: string): DraftListState | undefined {
@@ -160,8 +160,7 @@ function publish(sessionId: string, state: DraftListState): void {
 export function draftListFor(sessionId: string): DraftListState {
   let state = states.get(sessionId)
   if (state === undefined) {
-    state = readStored(sessionId) ?? normalize({ items: [blankItem(), blankItem()], activeId: '', pendingSend: null })
-    state = { ...state, activeId: state.items.some((item) => item.id === state!.activeId) ? state.activeId : state.items[0]!.id }
+    state = readStored(sessionId) ?? normalize({ items: [], activeId: '', activeHasAttachments: false })
     states.set(sessionId, state)
   }
   return state
@@ -176,16 +175,17 @@ export function subscribeDraftList(sessionId: string, listener: () => void): () 
   }
 }
 
-export function saveActiveDraft(sessionId: string, snapshot: DraftSnapshot): void {
+export function saveActiveDraft(sessionId: string, snapshot: DraftSnapshot, activeHasAttachments: boolean): void {
   const state = draftListFor(sessionId)
   const active = state.items.find((item) => item.id === state.activeId)
-  if (active !== undefined && JSON.stringify(active.snapshot) === JSON.stringify(snapshot)) return
+  if (active !== undefined && JSON.stringify(active.snapshot) === JSON.stringify(snapshot)
+    && state.activeHasAttachments === activeHasAttachments) return
   const items = state.items.map((item) => item.id === state.activeId ? { ...item, snapshot: copySnapshot(snapshot) } : item)
-  publish(sessionId, { ...state, items })
+  publish(sessionId, { ...state, items, activeHasAttachments })
 }
 
 export function prepareDraftSelection(sessionId: string, id: string, current: DraftSnapshot): DraftSnapshot | undefined {
-  saveActiveDraft(sessionId, current)
+  saveActiveDraft(sessionId, current, false)
   const state = draftListFor(sessionId)
   const selected = state.items.find((item) => item.id === id)
   if (selected === undefined || id === state.activeId) return undefined
@@ -197,108 +197,4 @@ export function activateDraft(sessionId: string, id: string): boolean {
   if (!state.items.some((item) => item.id === id)) return false
   if (state.activeId !== id) publish(sessionId, { ...state, activeId: id })
   return true
-}
-
-export function insertDraftSnapshot(sessionId: string, id: string): DraftSnapshot | undefined {
-  const item = draftListFor(sessionId).items.find((candidate) => candidate.id === id)
-  if (item === undefined || item.snapshot.text === '') return undefined
-  return copySnapshot(item.snapshot)
-}
-
-export interface DraftRemovalPlan {
-  readonly source: DraftListState
-  readonly next: DraftListState
-  readonly nextSnapshot?: DraftSnapshot
-}
-
-export function prepareDraftRemoval(sessionId: string, id: string): DraftRemovalPlan | undefined {
-  const state = draftListFor(sessionId)
-  if (state.pendingSend?.draftId === id) return undefined
-  const index = state.items.findIndex((item) => item.id === id)
-  if (index < 0) return undefined
-  const removedActive = state.activeId === id
-  let items = state.items.filter((item) => item.id !== id)
-  if (items.length < 2) items = [...items, blankItem()]
-  if (!items.some(isBlank)) items.push(blankItem())
-  const activeId = removedActive ? (items[Math.min(index, items.length - 1)]?.id ?? items[0]!.id) : state.activeId
-  const next = items.find((item) => item.id === activeId)
-  return {
-    source: state,
-    next: { ...state, items, activeId, pendingSend: null },
-    ...(removedActive ? { nextSnapshot: copySnapshot(next!.snapshot) } : {}),
-  }
-}
-
-export function commitDraftRemoval(sessionId: string, plan: DraftRemovalPlan): boolean {
-  if (draftListFor(sessionId) !== plan.source) return false
-  publish(sessionId, plan.next)
-  return true
-}
-
-export function prepareDraftSend(sessionId: string, id: string, current: DraftSnapshot): DraftSnapshot | undefined {
-  const state = draftListFor(sessionId)
-  if (state.pendingSend !== null) return undefined
-  saveActiveDraft(sessionId, current)
-  const latest = draftListFor(sessionId)
-  const item = latest.items.find((candidate) => candidate.id === id)
-  if (item === undefined || item.snapshot.text.trim() === '') return undefined
-  return copySnapshot(item.snapshot)
-}
-
-export function beginDraftSend(sessionId: string, id: string, expected: DraftSnapshot): boolean {
-  const state = draftListFor(sessionId)
-  if (state.pendingSend !== null) return false
-  const item = state.items.find((candidate) => candidate.id === id)
-  if (item === undefined || item.snapshot.text.trim() === ''
-    || JSON.stringify(item.snapshot) !== JSON.stringify(expected)) return false
-  publish(sessionId, {
-    ...state,
-    activeId: id,
-    pendingSend: { draftId: id, sawBusy: false },
-  })
-  return true
-}
-
-export interface SendSettlement {
-  readonly accepted: boolean
-  readonly nextSnapshot?: DraftSnapshot
-}
-
-export function cancelDraftSend(sessionId: string, id: string): void {
-  const state = draftListFor(sessionId)
-  if (state.pendingSend?.draftId === id) publish(sessionId, { ...state, pendingSend: null })
-}
-
-export function markDraftSendBusy(sessionId: string, id: string): void {
-  const state = draftListFor(sessionId)
-  const pending = state.pendingSend
-  if (pending?.draftId === id && !pending.sawBusy) {
-    publish(sessionId, { ...state, pendingSend: { ...pending, sawBusy: true } })
-  }
-}
-
-export function observeDraftSend(sessionId: string, phase: string, draft: string): SendSettlement | undefined {
-  const state = draftListFor(sessionId)
-  const pending = state.pendingSend
-  if (pending === null) return undefined
-  if (phase === 'adjudicating' || phase === 'submitting' || phase === 'sending') {
-    if (!pending.sawBusy) publish(sessionId, { ...state, pendingSend: { ...pending, sawBusy: true } })
-    return undefined
-  }
-  if (phase !== 'plain' && phase !== 'claimed') return undefined
-  if (!pending.sawBusy) return undefined
-  const accepted = draft === ''
-  if (!accepted) {
-    publish(sessionId, { ...state, pendingSend: null })
-    return { accepted: false }
-  }
-  let items = state.items.filter((item) => item.id !== pending.draftId)
-  if (items.length < 2) items = [...items, blankItem()]
-  if (!items.some(isBlank)) items.push(blankItem())
-  const activeId = state.activeId === pending.draftId
-    ? (items.find((item) => item.snapshot.text.trim() !== '')?.id ?? items[0]!.id)
-    : state.activeId
-  const next = items.find((item) => item.id === activeId)
-  publish(sessionId, { ...state, items, activeId, pendingSend: null })
-  return { accepted: true, nextSnapshot: copySnapshot(next!.snapshot) }
 }

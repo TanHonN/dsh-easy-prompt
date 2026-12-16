@@ -5,7 +5,7 @@ import type { TFn } from './locales.js'
 import { expireFailure, retryRefine } from './refine.js'
 import { effortLabel } from './settings.js'
 import { refineActivity, storeFor, subscribe, type Meta } from './store.js'
-import { capsuleButton, ModeIcon } from './ui-controls.js'
+import { capsuleButton, StatusSparkleIcon } from './ui-controls.js'
 import { useSessionState } from './use-session-state.js'
 
 /** Read-only activity for one sidebar row, even when its composer is not mounted. */
@@ -16,12 +16,12 @@ export function SidebarRefineActivity({ sessionId, t }: { sessionId: string; t: 
   if (activity === null) return null
   if (activity === 'unread') {
     return React.createElement('span', { className: 'dsep-sidebar-activity', 'data-activity': activity },
-      ModeIcon('dsep-sidebar-unread', 'standard'))
+      StatusSparkleIcon('dsep-sidebar-unread'))
   }
 
   const running = activity === 'running'
   const label = t(running ? 'sidebarRefineRunning' : 'sidebarRefineWaiting')
-  const glyph = ModeIcon(running ? 'dsep-sidebar-sparkle' : 'dsep-sidebar-waiting', 'standard')
+  const glyph = StatusSparkleIcon(running ? 'dsep-sidebar-sparkle' : 'dsep-sidebar-waiting')
   return React.createElement('span', { className: 'dsep-sidebar-activity', 'data-activity': activity, role: 'img', 'aria-label': label, title: label }, glyph)
 }
 
@@ -143,7 +143,7 @@ export function StatusBar(props: { sessionId?: string; t: TFn }): React.ReactEle
   }, [leaving])
 
   // Retry resends the draft the failed request started from (kept as `backup`); the host
-  // still holds any follow-up answers given for it, so the follow-up panel is not shown again.
+  // can reuse the native follow-up answers already provided.
   // The overlay anchor sits inside the composer card, whose own click handler (workspace
   // trigger) must not also fire.
   const onRetry = React.useCallback((event: React.MouseEvent) => {

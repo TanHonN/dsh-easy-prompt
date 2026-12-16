@@ -457,9 +457,8 @@ test('one capsule holds separate star and plane actions', async () => {
   assert.equal(plane.findByProps({ className: 'dsep-send-icon' }).props['aria-hidden'], 'true')
 
   const main = renderer.root.findAllByProps({ className: 'dsep-btn' })[0]
-  // The mode glyph, and the Completion ray layer (hidden unless the composer is empty; inspiration prompts).
-  assert.deepEqual(main.children.map((c) => (typeof c === 'string' ? c : c.props.className)), ['dsep-icon', 'dsep-rays'], 'icons only, no mode label')
-  assert.equal(chip[0].props['data-inspiration'], undefined, 'with a draft the rays stay hidden')
+  assert.deepEqual(main.children.map((c) => (typeof c === 'string' ? c : c.props.className)), ['dsep-icon'], 'one icon only, no mode label')
+  assert.equal(chip[0].props['data-inspiration'], undefined, 'a draft is not in Inspiration')
   assert.equal(main.props['aria-label'], 'buttonAria', 'the accessible name no longer names a mode')
   assert.equal(renderer.root.findAllByProps({ className: 'dsep-icon' })[0].props['aria-hidden'], 'true')
   assert.ok(!JSON.stringify(renderer.toJSON()).includes('dsep-spark-grad'), 'the icon has no gradient')
@@ -484,10 +483,36 @@ test('the stylesheet is a plain capsule in host tokens', async () => {
   assert.match(css, /prefers-reduced-motion: reduce/)
 })
 
+test('the injected draft styles distinguish the current row, hover and keyboard focus', async (t) => {
+  const originalDocument = globalThis.document
+  t.after(() => {
+    if (originalDocument === undefined) delete globalThis.document
+    else globalThis.document = originalDocument
+  })
+  const styles = []
+  globalThis.document = {
+    querySelectorAll: () => [],
+    createElement: () => ({ dataset: {} }),
+    head: { appendChild: (style) => { styles.push(style) } },
+  }
+  await boot()
+  const css = styles.map((style) => style.textContent).join('\n')
+  assert.match(css, /\.dsep-draft-row\[data-active="true"\]\{[^}]*background:color-mix\(in srgb,var\(--dsw-alias-state-business-primary\) 6%/)
+  assert.match(css, /\.dsep-draft-row\[data-active="true"\]\{[^}]*box-shadow:inset 0 0 0 1px color-mix/)
+  assert.match(css, /\.dsep-draft-row\[data-active="false"\] \.dsep-draft-preview:hover:not\(:disabled\)/, 'hover does not cover the current row')
+  assert.match(css, /\.dsep-draft-preview:focus-visible\{box-shadow:/, 'keyboard focus remains a separate indicator')
+  assert.doesNotMatch(css, /dsep-draft-insert/)
+})
+
 test('the injected stylesheet is scoped by a plugin data attribute', async () => {
   const source = await import('node:fs').then((fs) => fs.readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8'))
   assert.match(source, /data-plugin/)
   assert.match(source, /dsh-easy-prompt/)
+})
+
+test('dedicated model fields can share a row and wrap within the settings panel', async () => {
+  const source = await import('node:fs').then((fs) => fs.readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8'))
+  assert.match(source, /\.dsep-set-dedicated\{[^}]*display:flex;flex-wrap:wrap/)
 })
 /**
  * Fake host primitives with the same contract as dsh-client-ui-primitives: a staged
@@ -518,13 +543,14 @@ function fakePrimitives() {
     dispose() {}
   }
   const SettingsForm = (props) => React.createElement('form', { 'data-invalid': String(props.state.invalid) }, props.children)
-  const SegmentedControl = (props) => React.createElement('div', { 'data-segmented': props.id, 'data-value': props.value })
-  // Required since the Completion web-search row (0.13).
+  const SegmentedControl = (props) => React.createElement('div', {
+    'data-segmented': props.id, 'data-value': props.value, 'data-options': props.options.map((option) => option.value).join(','),
+  })
   const Switch = (props) => React.createElement('button', { role: 'switch', 'aria-checked': props.checked, 'aria-label': props.label, disabled: props.disabled, onClick: () => props.onChange(!props.checked) })
   return { SettingsFormModel, settingsTextField: (field) => ({ field }), settingsNumberField: (field) => ({ field }), SettingsForm, SegmentedControl, Switch }
 }
 
-async function bootWithSettings(value) {
+async function bootWithSettings(value, catalogNamespace = 'remote.session') {
   const { module } = await loadClientModuleWith(fakePrimitives())
   const { ctx, registered } = fakeCtx()
   const scope = { getSnapshot: () => ({ status: 'ready', value, writable: true }), subscribe: () => () => {} }
@@ -536,10 +562,16 @@ async function bootWithSettings(value) {
         return register()
       },
     }
-    // As on the host: the session namespace is its own `remote.session` service, and
-    // reading it through `remote` without injecting it throws.
-    if (name === 'remote') return { get session() { throw new Error('cannot get property "remote.session" without inject') } }
-    if (name === 'remote.session') return { modelCatalog: async () => ({ ok: true, value: { groups: [{ id: 'p', name: 'Provider', models: [{ id: 'm1', name: 'Model One', reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' } }] }] } }) }
+    // As on the host: these namespaces are independent services, not members
+    // that an un-injected plugin can read through `remote`.
+    if (name === 'remote') return {
+      get session() { throw new Error('cannot get property "remote.session" without inject') },
+      get models() { throw new Error('cannot get property "remote.models" without inject') },
+    }
+    if (name === catalogNamespace) {
+      const method = name === 'remote.models' ? 'catalog' : 'modelCatalog'
+      return { [method]: async () => ({ ok: true, value: { groups: [{ id: 'p', name: 'Provider', models: [{ id: 'm1', name: 'Model One', reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' } }] }] } }) }
+    }
     return undefined
   }
   await TestRenderer.act(async () => { module.apply(ctx) })
@@ -586,17 +618,24 @@ test('the package manifest, bundle patch, and built host and client expose the s
 test('the settings section registers on the plugin page only when the host serves it', async () => {
   const { registered } = await boot()
   assert.equal(registered.some((r) => r.options.name === 'plugins.bundle.config'), false, 'no settings section without configForms')
-  const entry = await bootWithSettings({ defaultMode: 'standard', modelSource: 'conversation' })
+  const entry = await bootWithSettings({ newMode: 'standard', modelSource: 'conversation' })
   assert.ok(entry !== undefined)
   assert.equal(entry.options.key, manifest.name, 'the host looks up the section by package name')
   assert.equal(entry.options.locale, manifest.name, 'the settings use the new locale namespace')
 })
 
-test('the section shows the mode and model-source choices from the saved settings', async () => {
-  const entry = await bootWithSettings({ defaultMode: 'light', modelSource: 'conversation' })
-  const { renderer } = await mountSection(entry)
+test('the settings slot exposes settingsState and renders only the current mode and model-source choices', async () => {
+  const entry = await bootWithSettings({ legacyPromptCompatibility: true, defaultMode: 'light', newMode: 'plan', modelSource: 'conversation' })
+  const { face, store, renderer, rerender } = await mountSection(entry)
+  assert.deepEqual(Object.keys(face.hooks), ['settingsState'], 'DSH derives the useSettingsState hook from this name')
   const segmented = renderer.root.findAll((n) => n.props['data-segmented'] !== undefined)
-  assert.deepEqual(segmented.map((n) => n.props['data-value']), ['light', 'conversation'])
+  assert.deepEqual(segmented.map((n) => [n.props['data-value'], n.props['data-options']]), [
+    ['plan', 'standard,plan,argument'], ['conversation', 'conversation,dedicated'],
+  ])
+  await TestRenderer.act(async () => { face.setMode('detailed'); face.setMode('light') })
+  await rerender()
+  assert.equal(store.getSnapshot().mode, 'plan', 'retired modes cannot be staged')
+  assert.equal(store.getSnapshot().dirty, false)
   const selects = renderer.root.findAllByType('select')
   assert.deepEqual(selects.map((select) => select.props['aria-label']), ['settingsConversationEffort'], 'only the effort picker is shown')
   assert.equal(selects[0].props.value, 'follow')
@@ -604,7 +643,7 @@ test('the section shows the mode and model-source choices from the saved setting
 })
 
 test('choosing a dedicated model stages provider, model and its default effort', async () => {
-  const entry = await bootWithSettings({ defaultMode: 'standard', modelSource: 'conversation' })
+  const entry = await bootWithSettings({ newMode: 'standard', modelSource: 'conversation' })
   const { face, store, renderer, rerender } = await mountSection(entry)
   await TestRenderer.act(async () => { face.setSource('dedicated'); await new Promise((r) => setTimeout(r, 0)) })
   await rerender()
@@ -615,12 +654,23 @@ test('choosing a dedicated model stages provider, model and its default effort',
   const state = store.getSnapshot()
   assert.deepEqual([state.source, state.provider, state.model, state.effort], ['dedicated', 'p', 'm1', 'low'])
   assert.equal(state.invalid, false)
-  const selects = renderer.root.findAll((n) => n.type === 'select')
-  assert.equal(selects.length, 2, 'the chosen model offers its reasoning efforts')
+  const fields = renderer.root.findByProps({ className: 'dsep-set-dedicated' }).findAllByType('label')
+  assert.deepEqual(fields.map((field) => field.findByType('span').children[0]), ['settingsPickModel', 'settingsEffort'])
+  assert.deepEqual(fields.map((field) => field.findByType('select').props.value), ['p\u0000m1', 'low'])
+})
+
+test('the dedicated model picker loads the DSH 0.3 remote.models catalog', async () => {
+  const entry = await bootWithSettings({ modelSource: 'conversation' }, 'remote.models')
+  const { face, store, renderer, rerender } = await mountSection(entry)
+  await TestRenderer.act(async () => { face.setSource('dedicated') })
+  await rerender()
+  assert.equal(store.getSnapshot().catalog.status, 'ready')
+  const modelSelect = renderer.root.findByType('select')
+  assert.deepEqual(modelSelect.findAllByType('option').map((option) => option.props.value), ['', 'p\u0000m1'])
 })
 
 test('the follow-up question cap is editable and only whole numbers of at least 1 can be saved', async () => {
-  const entry = await bootWithSettings({ defaultMode: 'standard', modelSource: 'conversation' })
+  const entry = await bootWithSettings({ newMode: 'standard', modelSource: 'conversation' })
   const { face, store, renderer, rerender } = await mountSection(entry)
   // The question cap is the first of the section's number fields.
   const input = () => renderer.root.findAll((n) => n.type === 'input' && n.props.type === 'number')[0]
@@ -638,7 +688,7 @@ test('the settings section appears when configForms is provided after the plugin
   const scope = { getSnapshot: () => ({ status: 'ready', value: {}, writable: true }), subscribe: () => () => {} }
   const forms = { get: () => scope, whileServed: (_ns, register) => register() }
   // As in cordis: ctx.get finds nothing yet; ctx.inject runs its callback once the service exists.
-  // The plugin may wait for other services too (uiSession for the follow-up panel); only the
+  // The plugin may wait for other services too (uiSession for native card observation); only the
   // configForms wait matters here, and those other services never arrive in this test.
   let provide = null
   ctx.inject = (names, apply) => {

@@ -7,7 +7,7 @@ import { improveDraft } from '../lib/orchestrate.js'
 // The plugin settings page (DSH 0.2+) edits only `.volatile()` Config fields.
 test('the settings-page fields are volatile, everything else stays file-only', () => {
   const resolved = Config({})
-  for (const field of ['defaultMode', 'modelSource', 'conversationReasoningEffort', 'provider', 'model', 'dedicatedReasoningEffort', 'maxQuestions', 'refineShortcut', 'multiDraftsEnabled']) {
+  for (const field of ['newMode', 'modelSource', 'conversationReasoningEffort', 'provider', 'model', 'dedicatedReasoningEffort', 'maxQuestions', 'refineShortcut', 'multiDraftsEnabled']) {
     assert.equal(typeof resolved[field]?.get, 'function', field + ' is a live settings field')
   }
   assert.equal(typeof resolved.timeoutMs, 'number', 'tuning fields are not on the settings page')
@@ -21,7 +21,7 @@ test('multi-draft setting is volatile and defaults off', () => {
 
 test('onboardingSeen is a volatile profile field defaulting to false, so the client can record the first-use window', () => {
   const resolved = Config({})
-  assert.equal(typeof resolved.onboardingSeen?.get, 'function', 'writable through the entry form like defaultMode')
+  assert.equal(typeof resolved.onboardingSeen?.get, 'function', 'writable through the entry form like newMode')
   assert.equal(resolved.onboardingSeen.get(), false, 'a new profile has not seen it')
   assert.equal(Config({ onboardingSeen: true }).onboardingSeen.get(), true, 'a saved record survives the schema')
   assert.throws(() => Config({ onboardingSeen: 'yes' }), 'only a boolean')
@@ -30,29 +30,37 @@ test('onboardingSeen is a volatile profile field defaulting to false, so the cli
 test('settings defaults: standard mode, conversation model, no dedicated route', () => {
   assert.deepEqual(readLiveSettings(Config({})), {
     mode: 'standard', modelSource: 'conversation', conversationReasoningEffort: 'follow', provider: '', model: '', reasoningEffort: '', maxQuestions: 5,
-    sessionLookupRounds: 3, completionAnswers: 4, completionRounds: 1, completionWebSearch: false, autoInspiration: false,
+    sessionLookupRounds: 3, autoInspiration: false,
   })
 })
 
 test('a saved setting is read at call time, not frozen at apply', () => {
   let mode = 'standard'
-  const cfg = { defaultMode: { get: () => mode } }
+  const cfg = { newMode: { get: () => mode } }
   assert.equal(readLiveSettings(cfg).mode, 'standard')
-  mode = 'light'
-  assert.equal(readLiveSettings(cfg).mode, 'light', 'a save on the settings page applies to the next click')
+  mode = 'plan'
+  assert.equal(readLiveSettings(cfg).mode, 'plan', 'a save on the settings page applies to the next click')
 })
 
 test('the schema rejects modes and sources outside the closed sets', () => {
-  assert.throws(() => Config({ defaultMode: 'turbo' }))
+  for (const newMode of ['light', 'detailed', 'turbo']) assert.throws(() => Config({ newMode }), newMode)
   assert.throws(() => Config({ modelSource: 'random' }))
   assert.throws(() => Config({ conversationReasoningEffort: 'minimal' }))
   assert.throws(() => Config({ maxQuestions: 0 }), 'at least one question')
   assert.throws(() => Config({ maxQuestions: 2.5 }), 'whole numbers only')
 })
 
-test('resolveConfig still accepts plain (pre-0.2) values', () => {
-  assert.equal(resolveConfig({ defaultMode: 'light' }).defaultMode, 'light')
-  assert.equal(readLiveSettings({ defaultMode: 'light', modelSource: 'dedicated', provider: 'p', model: 'm' }).modelSource, 'dedicated')
+test('resolveConfig accepts plain values as well as volatile references', () => {
+  assert.equal(resolveConfig({ newMode: 'argument' }).defaultMode, 'argument')
+  assert.equal(readLiveSettings({ newMode: 'argument', modelSource: 'dedicated', provider: 'p', model: 'm' }).modelSource, 'dedicated')
+})
+
+test('retired settings are no longer declared and do not override a saved current mode', () => {
+  const retired = { defaultMode: 'light', legacyPromptCompatibility: true, lightMaxRatio: 2,
+    acceptanceCriteria: true, completionAnswers: 7, completionRounds: 3, completionWebSearch: true }
+  for (const field of Object.keys(retired)) assert.equal(Object.hasOwn(Config.dict, field), false, field)
+  assert.deepEqual(resolveConfig(Config({ ...retired, newMode: 'argument' })), resolveConfig(Config({ newMode: 'argument' })))
+  assert.deepEqual(readLiveSettings(Config(retired)), readLiveSettings(Config({})))
 })
 
 test('route precedence: dedicated, then conversation, then default, then last seen', () => {
@@ -112,10 +120,11 @@ test('dedicated "model default" effort sends no effort at all', async () => {
   assert.equal('reasoningEffort' in llm.calls[0], false)
 })
 
-test('the shortcut config defaults to Ctrl+P and Ctrl+Shift+P and accepts saved overrides', () => {
+test('shortcut config defaults include Ctrl+[ for the next draft and accepts saved overrides', () => {
   assert.equal(Config({}).refineAndSend.get(), true)
   assert.equal(Config({}).refineShortcut.get(), 'Ctrl+P')
   assert.equal(Config({}).refineAndSendShortcut.get(), 'Ctrl+Shift+P')
+  assert.equal(Config({}).nextDraftShortcut.get(), 'Ctrl+[')
   const saved = Config({ refineShortcut: 'ShiftLeft+ShiftRight', refineAndSendShortcut: '' })
   assert.equal(saved.refineShortcut.get(), 'ShiftLeft+ShiftRight')
   assert.equal(saved.refineAndSendShortcut.get(), '')
@@ -125,6 +134,7 @@ test('the shortcut config defaults to Ctrl+P and Ctrl+Shift+P and accepts saved 
   assert.equal(Config({ refineShortcut: '' }).refineShortcut.get(), '')
   assert.equal(Config({ refineShortcut: 'Ctrl+Alt+J' }).refineShortcut.get(), 'Ctrl+Alt+J')
   assert.equal(Config({ refineShortcut: 'Meta+Shift+7' }).refineShortcut.get(), 'Meta+Shift+7')
+  assert.equal(Config({ nextDraftShortcut: 'Ctrl+[' }).nextDraftShortcut.get(), 'Ctrl+[')
   for (const field of ['revertShortcut', 'retryShortcut', 'iterateShortcut']) {
     assert.equal(Config({})[field].get(), '', field + ' is unbound unless configured')
     assert.equal(Config({ [field]: 'Ctrl+J' })[field].get(), 'Ctrl+J')
@@ -134,4 +144,5 @@ test('the shortcut config defaults to Ctrl+P and Ctrl+Shift+P and accepts saved 
     assert.throws(() => Config({ refineShortcut: value }), value)
     assert.throws(() => Config({ refineAndSendShortcut: value }), value)
   }
+  assert.throws(() => Config({ nextDraftShortcut: '[' }), 'a bracket binding still requires a modifier')
 })

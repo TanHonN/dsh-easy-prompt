@@ -8,8 +8,6 @@
 //    locale (en, zh); attachments (none, some, serializer rejects, service missing).
 //  - State transition: idle -> done -> Retry (capsule) and idle -> error -> Retry (bubble),
 //    each re-sending the attachments.
-// Migration (Completion settings): the primitives stub gains a `Switch`; LS-09 now expects four
-// number inputs (questions, lookup rounds, Completion candidateAnswers, Completion rounds).
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -107,16 +105,22 @@ function fakeCtx(services = {}, dict = {}) {
 }
 
 /** Fake host settings primitives (same contract as dsh-client-ui-primitives, as in client.test.mjs). */
-function fakePrimitives(onSave) {
+function fakePrimitives(onSave, { shellState, onSpecs } = {}) {
   class SettingsFormModel {
-    constructor(scope, specs) { this.scope = scope; this.specs = new Map(specs.map((spec) => [spec.field, spec])); this.staged = new Map(); this.listeners = new Set() }
+    constructor(scope, specs) {
+      this.scope = scope
+      this.specs = new Map(specs.map((spec) => [spec.field, spec]))
+      this.staged = new Map()
+      this.listeners = new Set()
+      onSpecs?.(specs)
+    }
     bind(project) {
       let snap = project()
       const fire = () => { snap = project(); for (const l of this.listeners) l() }
       this.fire = fire
       return { getSnapshot: () => snap, subscribe: (l) => { this.listeners.add(l); return () => this.listeners.delete(l) } }
     }
-    shell() { return { available: true, writable: true, dirty: this.staged.size > 0, invalid: false, saving: false, failed: false } }
+    shell() { return { available: true, writable: true, dirty: this.staged.size > 0, invalid: false, saving: false, failed: false, ...shellState } }
     field(name) {
       const value = this.scope.getSnapshot().value?.[name]
       const spec = this.specs.get(name)
@@ -148,9 +152,8 @@ function fakePrimitives(onSave) {
   return { SettingsFormModel, settingsTextField: (field) => ({ field }), settingsNumberField: (field) => ({ field }), SettingsForm, SegmentedControl, Switch }
 }
 
-/** Boot with a served settings scope and return the registered settings section. */
-async function bootWithSettings(value, onSave) {
-  const module = await loadClient({}, { '@deepseek-ai/dsh-client-ui-primitives': fakePrimitives(onSave) })
+async function registerWithSettings(value, primitives) {
+  const module = await loadClient({}, { '@deepseek-ai/dsh-client-ui-primitives': primitives })
   const scope = { getSnapshot: () => ({ status: 'ready', value, writable: true }), subscribe: () => () => {} }
   const { ctx, registered } = fakeCtx({
     configForms: { get: () => scope, whileServed: (_ns, register) => register() },
@@ -158,6 +161,12 @@ async function bootWithSettings(value, onSave) {
     'remote.session': { modelCatalog: async () => ({ ok: true, value: { groups: [] } }) },
   })
   await TestRenderer.act(async () => { module.apply(ctx) })
+  return registered
+}
+
+/** Boot with a served settings scope and return the registered settings section. */
+async function bootWithSettings(value, onSave, options) {
+  const registered = await registerWithSettings(value, fakePrimitives(onSave, options))
   const entry = registered.find((r) => r.options.name === 'plugins.bundle.config')
   assert.ok(entry !== undefined, 'the settings section is registered')
   return entry
@@ -182,9 +191,77 @@ async function mountSection(entry, options) {
 
 // ================================================================ settings section (G2)
 
-test('LS-09 [EP layout] the settings section renders four number inputs (two Completion fields since 0.13)', async () => {
-  const { numberInputs } = await mountSection(await bootWithSettings({ defaultMode: 'standard', modelSource: 'conversation' }))
-  assert.equal(numberInputs().length, 4)
+test('LS-09 [EP layout] the settings section shows only current controls, in order', async () => {
+  const value = {
+    newMode: 'standard', modelSource: 'dedicated',
+    legacyPromptCompatibility: true, defaultMode: 'detailed',
+    completionAnswers: 8, completionRounds: 7, completionWebSearch: true,
+  }
+  let specs
+  const { face, store, renderer, numberInputs } = await mountSection(await bootWithSettings(value, undefined, { onSpecs: (fields) => { specs = fields } }))
+  assert.deepEqual(numberInputs().map((n) => n.props['aria-label']), ['settingsMaxQuestions', 'settingsLookupRounds'])
+  const switches = renderer.root.findAll((n) => n.type === 'button' && n.props.role === 'switch')
+  assert.deepEqual(switches.map((n) => n.props['aria-label']), ['settingsRefineAndSend', 'settingsAutoInspiration', 'settingsMultiDrafts', 'settingsSidebarRefineStatus'])
+  const labels = ['settingsMode', 'settingsModel', 'settingsPickModel', 'settingsRefineAndSend', 'settingsShortcut', 'settingsMaxQuestions', 'settingsLookupRounds', 'settingsAutoInspiration', 'settingsMultiDrafts', 'settingsSidebarRefineStatus']
+  const text = JSON.stringify(renderer.toJSON())
+  const positions = labels.map((label) => text.indexOf('"' + label + '"'))
+  assert.ok(positions[0] >= 0)
+  for (let i = 1; i < labels.length; i += 1) assert.ok(positions[i] > positions[i - 1], labels[i - 1] + ' before ' + labels[i])
+  assert.doesNotMatch(text, /settingsPromptCompatibility|settingsCompletion/u)
+  assert.deepEqual(specs.filter((spec) => ['maxQuestions', 'sessionLookupRounds'].includes(spec.field)).map((spec) => spec.field), ['maxQuestions', 'sessionLookupRounds'])
+  for (const field of ['legacyPromptCompatibility', 'defaultMode', 'completionAnswers', 'completionRounds', 'completionWebSearch']) {
+    assert.ok(!specs.some((spec) => spec.field === field), field + ' is not registered')
+    assert.equal(Object.hasOwn(store.getSnapshot(), field), false, field + ' is not projected')
+  }
+  for (const action of ['setLegacyPromptCompatibility', 'setCompletionCandidateAnswers', 'setCompletionRounds', 'setCompletionWebSearch']) {
+    assert.equal(Object.hasOwn(face, action), false)
+  }
+})
+
+test('settings registration requires each host primitive, without affecting the composer', async () => {
+  for (const name of Object.keys(fakePrimitives())) {
+    for (const missing of [undefined, null]) {
+      const primitives = fakePrimitives()
+      if (missing === undefined) delete primitives[name]
+      else primitives[name] = missing
+      const registered = await registerWithSettings({}, primitives)
+      assert.equal(registered.some((r) => r.options.name === 'plugins.bundle.config'), false, name + ': ' + String(missing))
+      assert.ok(registered.some((r) => r.options.id === 'dsh-easy-prompt-button'), name + ': composer registered')
+    }
+  }
+})
+
+test('settings switches are disabled in read-only or saving forms', async () => {
+  for (const [shellState, disabled] of [[{}, false], [{ writable: false }, true], [{ saving: true }, true]]) {
+    const { renderer } = await mountSection(await bootWithSettings({}, undefined, { shellState }))
+    const switches = renderer.root.findAll((n) => n.type === 'button' && n.props.role === 'switch')
+    assert.equal(switches.length, 4)
+    for (const sw of switches) assert.equal(Boolean(sw.props.disabled), disabled, sw.props['aria-label'] + ': ' + JSON.stringify(shellState))
+  }
+})
+
+test('sidebar status defaults on and stages a boolean until Save or Discard', async () => {
+  const field = 'showSidebarRefineStatus'
+  assert.equal(Config({})[field].get(), true)
+  assert.equal(Config({ [field]: false })[field].get(), false)
+  assert.throws(() => Config({ [field]: 'false' }))
+
+  const saved = []
+  const { face, store, renderer, rerender } = await mountSection(await bootWithSettings({}, (fields) => saved.push(fields)))
+  const toggle = () => renderer.root.findByProps({ role: 'switch', 'aria-label': 'settingsSidebarRefineStatus' })
+  assert.equal(toggle().props['aria-checked'], true)
+  await TestRenderer.act(async () => toggle().props.onClick())
+  await rerender()
+  assert.equal(toggle().props['aria-checked'], false)
+  assert.equal(store.getSnapshot().dirty, true)
+  assert.deepEqual(saved, [])
+  await TestRenderer.act(async () => face.discard())
+  await rerender()
+  assert.equal(toggle().props['aria-checked'], true)
+  assert.equal(store.getSnapshot().dirty, false)
+  await TestRenderer.act(async () => toggle().props.onClick())
+  await TestRenderer.act(async () => face.save())
+  assert.deepEqual(saved, [{ [field]: false }])
 })
 
 test('the multi-draft switch defaults off and stages changes until Save', async () => {
@@ -206,22 +283,23 @@ test('the multi-draft switch defaults off and stages changes until Save', async 
 })
 
 test('LS-10 [EP lookup field] the second number input is the lookup-round field: placeholder 3, min 0, max 10', async () => {
-  const { numberInputs } = await mountSection(await bootWithSettings({ defaultMode: 'standard', modelSource: 'conversation' }))
+  const { numberInputs } = await mountSection(await bootWithSettings({ newMode: 'standard', modelSource: 'conversation' }))
   const field = numberInputs()[1]
   assert.equal(field.props.placeholder, '3')
   assert.equal(Number(field.props.min), 0)
   assert.equal(Number(field.props.max), MAX_LOOKUP_ROUNDS)
 })
 
-test('LS-11 [EP question field] the first number input keeps placeholder 5 and has no max', async () => {
-  const { numberInputs } = await mountSection(await bootWithSettings({ defaultMode: 'standard', modelSource: 'conversation' }))
+test('LS-11 [EP question field] the first number input has placeholder 5, min 1 and no max', async () => {
+  const { numberInputs } = await mountSection(await bootWithSettings({ newMode: 'standard', modelSource: 'conversation' }))
   const field = numberInputs()[0]
   assert.equal(field.props.placeholder, '5')
+  assert.equal(Number(field.props.min), 1)
   assert.equal(field.props.max, undefined)
 })
 
 test('LS-12 [EP edit] setLookupRounds edits the lookup field and the store snapshot', async () => {
-  const { face, store, rerender, numberInputs } = await mountSection(await bootWithSettings({ defaultMode: 'standard', modelSource: 'conversation' }))
+  const { face, store, rerender, numberInputs } = await mountSection(await bootWithSettings({ newMode: 'standard', modelSource: 'conversation' }))
   assert.equal(typeof face.setLookupRounds, 'function')
   await TestRenderer.act(async () => { face.setLookupRounds('7') })
   await rerender()
@@ -231,13 +309,13 @@ test('LS-12 [EP edit] setLookupRounds edits the lookup field and the store snaps
 })
 
 test('LS-13 [EP saved value] the lookup field shows the saved round count', async () => {
-  const { store, numberInputs } = await mountSection(await bootWithSettings({ defaultMode: 'standard', modelSource: 'conversation', sessionLookupRounds: 4 }))
+  const { store, numberInputs } = await mountSection(await bootWithSettings({ newMode: 'standard', modelSource: 'conversation', sessionLookupRounds: 4 }))
   assert.equal(String(store.getSnapshot().lookupRounds), '4')
   assert.equal(String(numberInputs()[1].props.value), '4')
 })
 
 test('LS-14 [EP input event] typing in the lookup field updates the snapshot', async () => {
-  const { store, rerender, numberInputs } = await mountSection(await bootWithSettings({ defaultMode: 'standard', modelSource: 'conversation' }))
+  const { store, rerender, numberInputs } = await mountSection(await bootWithSettings({ newMode: 'standard', modelSource: 'conversation' }))
   await TestRenderer.act(async () => { numberInputs()[1].props.onChange({ target: { value: '2' }, currentTarget: { value: '2' } }) })
   await rerender()
   assert.equal(String(store.getSnapshot().lookupRounds), '2')
@@ -245,7 +323,7 @@ test('LS-14 [EP input event] typing in the lookup field updates the snapshot', a
 
 /** Set the lookup field to each text and assert the section's invalid flag. */
 async function assertLookupValidity(cases) {
-  const { face, store, rerender } = await mountSection(await bootWithSettings({ defaultMode: 'standard', modelSource: 'conversation' }))
+  const { face, store, rerender } = await mountSection(await bootWithSettings({ newMode: 'standard', modelSource: 'conversation' }))
   for (const [text, invalid] of cases) {
     await TestRenderer.act(async () => { face.setLookupRounds(text) })
     await rerender()
@@ -379,7 +457,9 @@ test('LS-22 [EP some attachments] a click with attachment ids posts the serializ
     await live.click()
     assert.equal(net.sent.length, 1)
     assert.equal(net.sent[0].url, '/dsh-easy-prompt/api/improve')
-    assert.deepEqual(net.sent[0].body, { sessionId: 's1', text: ORIGINAL, attachments: SERIALIZED })
+    const { clientId, ...body } = net.sent[0].body
+    assert.match(clientId, /^[a-f0-9]{32}$/)
+    assert.deepEqual(body, { sessionId: 's1', text: ORIGINAL, attachments: SERIALIZED })
     assert.deepEqual(conversation.asked, [['a1', 'a2']])
     assert.deepEqual(live.written, [REWRITTEN])
   } finally { net.restore() }
@@ -569,9 +649,11 @@ test('the shortcut panel stages distinct actions and blocks duplicate bindings',
     await act(() => record().props.onKeyDown({ ...nativeEvent, nativeEvent, preventDefault() {}, stopPropagation() {} }))
     await h.rerender()
   }
-  assert.deepEqual(rows().map((row) => row.findByProps({ className: 'dsep-set-shortcut-label' }).children[0]), ['settingsShortcutRefine', 'buttonSend', 'revert', 'retry', 'iterate'])
+  assert.deepEqual(rows().map((row) => row.findByProps({ className: 'dsep-set-shortcut-label' }).children[0]), ['settingsShortcutRefine', 'buttonSend', 'settingsShortcutNextDraft', 'revert', 'retry', 'iterate'])
   assert.equal(h.store.getSnapshot().refineAndSendShortcut, 'Ctrl+Shift+P')
   assert.ok(send().findAllByType('span').some((node) => node.children.includes('Ctrl+Shift+P')))
+  assert.equal(h.store.getSnapshot().nextDraftShortcut, 'Ctrl+[')
+  assert.ok(rows()[2].findAllByType('span').some((node) => node.children.includes('Ctrl+[')))
   await bind('KeyK')
   assert.equal(h.renderer.root.findByType('form').props['data-invalid'], 'true')
   assert.deepEqual(h.renderer.root.findByProps({ role: 'alert' }).children, ['settingsShortcutConflict'])
@@ -591,6 +673,70 @@ test('the shortcut panel stages distinct actions and blocks duplicate bindings',
   await act(() => h.renderer.unmount())
 })
 
+test('the next-draft shortcut records Ctrl+[ as a physical bracket key and supports clear and restore', async () => {
+  const saved = []
+  const h = await mountSection(await bootWithSettings({ multiDraftsEnabled: true }, (fields) => saved.push(fields)))
+  const act = TestRenderer.act
+  const rows = () => h.renderer.root.findAllByProps({ className: 'dsep-set-shortcut' })
+  const nextDraft = () => rows().find((row) => row.findByProps({ className: 'dsep-set-shortcut-label' }).children.includes('settingsShortcutNextDraft'))
+  const record = () => nextDraft().find((node) => node.type === 'button' && typeof node.props.onKeyDown === 'function')
+  const press = async (extra = {}) => {
+    const nativeEvent = { code: 'BracketLeft', key: 'Escape', ctrlKey: true, ...extra }
+    await act(() => record().props.onKeyDown({ ...nativeEvent, nativeEvent, preventDefault() {}, stopPropagation() {} }))
+    await h.rerender()
+  }
+  assert.equal(h.store.getSnapshot().nextDraftShortcut, 'Ctrl+[')
+  await act(() => record().props.onClick())
+  await act(() => record().props.onKeyDown({
+    code: 'KeyP', key: 'P', ctrlKey: true, nativeEvent: { code: 'KeyP', key: 'P', ctrlKey: true },
+    preventDefault() {}, stopPropagation() {},
+  }))
+  await h.rerender()
+  assert.equal(h.renderer.root.findByType('form').props['data-invalid'], 'true', 'the new binding participates in duplicate checks')
+  await act(() => record().props.onClick())
+  await press({ altKey: true })
+  assert.equal(h.store.getSnapshot().nextDraftShortcut, 'Ctrl+Alt+[')
+  assert.equal(h.renderer.root.findByType('form').props['data-invalid'], 'false')
+  assert.equal(h.store.getSnapshot().dirty, true)
+  assert.deepEqual(saved, [], 'a custom binding waits for Save')
+  await act(() => h.face.save())
+  assert.deepEqual(saved, [{ nextDraftShortcut: 'Ctrl+Alt+[' }])
+
+  const clear = nextDraft().findAllByType('button').find((button) => button.children.includes('settingsShortcutClear'))
+  await act(() => clear.props.onClick())
+  assert.equal(h.store.getSnapshot().nextDraftShortcut, '')
+  await act(() => h.face.save())
+  assert.deepEqual(saved[1], { nextDraftShortcut: '' })
+
+  const reloaded = await mountSection(await bootWithSettings(saved[1], (fields) => saved.push(fields)))
+  const restored = reloaded.renderer.root.findAllByProps({ className: 'dsep-set-shortcut' })
+    .find((row) => row.findByProps({ className: 'dsep-set-shortcut-label' }).children.includes('settingsShortcutNextDraft'))
+  const restore = restored.findAllByType('button').find((button) => button.children.includes('settingsShortcutRestore'))
+  await act(() => restore.props.onClick())
+  assert.equal(reloaded.store.getSnapshot().nextDraftShortcut, 'Ctrl+[')
+  await act(() => reloaded.face.save())
+  assert.deepEqual(saved[2], { nextDraftShortcut: 'Ctrl+[' })
+  await act(() => h.renderer.unmount())
+  await act(() => reloaded.renderer.unmount())
+})
+
+test('an inactive next-draft binding does not conflict until multiple drafts are enabled', async () => {
+  const saved = []
+  const h = await mountSection(await bootWithSettings({
+    multiDraftsEnabled: false, refineShortcut: 'Ctrl+K', nextDraftShortcut: 'Ctrl+K',
+  }, (fields) => saved.push(fields)))
+  const act = TestRenderer.act
+  const form = () => h.renderer.root.findByType('form')
+  const toggle = () => h.renderer.root.findByProps({ role: 'switch', 'aria-label': 'settingsMultiDrafts' })
+  assert.equal(form().props['data-invalid'], 'false', 'the saved next-draft shortcut is inactive while its feature is off')
+  await act(() => toggle().props.onClick())
+  await h.rerender()
+  assert.equal(form().props['data-invalid'], 'true', 'enabling multiple drafts activates duplicate validation')
+  await act(() => h.face.save())
+  assert.deepEqual(saved, [], 'an active duplicate prevents saving')
+  await act(() => h.renderer.unmount())
+})
+
 test('turning off improve and send stages only the switch and keeps its binding', async () => {
   const saved = []
   const h = await mountSection(await bootWithSettings({ refineAndSendShortcut: 'Ctrl+J' }, (fields) => saved.push(fields)))
@@ -599,17 +745,17 @@ test('turning off improve and send stages only the switch and keeps its binding'
   const rows = () => h.renderer.root.findAllByProps({ className: 'dsep-set-shortcut' })
   const rowDisabled = () => rows().map((row) => row.findAllByType('button').every((button) => button.props.disabled))
   assert.equal(toggle().props['aria-checked'], true)
-  assert.deepEqual(rowDisabled(), [false, false, false, false, false])
+  assert.deepEqual(rowDisabled(), [false, false, false, false, false, false])
   await act(() => toggle().props.onClick())
   await h.rerender()
-  assert.deepEqual(rowDisabled(), [false, true, false, false, false])
+  assert.deepEqual(rowDisabled(), [false, true, false, false, false, false])
   assert.ok(rows()[1].findAllByType('span').some((node) => node.children.includes('Ctrl+J')))
   assert.deepEqual(saved, [])
   await act(() => h.face.save())
   assert.deepEqual(saved, [{ refineAndSend: false }])
   await act(() => h.face.discard())
   await h.rerender()
-  assert.deepEqual(rowDisabled(), [false, false, false, false, false])
+  assert.deepEqual(rowDisabled(), [false, false, false, false, false, false])
   await act(() => h.renderer.unmount())
 })
 
