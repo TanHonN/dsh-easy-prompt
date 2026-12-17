@@ -3,7 +3,8 @@ import React from 'react'
 import { DEFAULT_MODE, MODE_VALUES, type Mode } from '../settings-fields.js'
 import { hostModule } from './host-modules.js'
 import { modeCopyFor, type TFn } from './locales.js'
-import { SLIDE, useModeState, type SlideBarView } from './mode.js'
+import { SLIDE, type ModeSlide, type SlideBarView } from './mode.js'
+import { useModeState } from './mode-state.js'
 import { dismissOnboarding, useOnboardingOpen } from './onboarding.js'
 import { keepComposerFocus, keepInOverlay, ModeIcon, StrokeIcon } from './ui-controls.js'
 
@@ -25,32 +26,45 @@ function loadCreatePortal(): CreatePortal | null {
 }
 
 /**
- * The mode bar a press on the star opens: a capsule with one segment per mode, icon and name,
- * and a thumb on the selected one. It is drawn into the page body at a fixed position above the
- * star (mode.ts places it), so it covers the page without taking or moving any layout, and the
+ * The mode bar a press or hover on the star opens: a capsule with one button per mode, icon and
+ * name, and a thumb on the selected one. It is drawn into the page body at a fixed position above
+ * the star (mode.ts places it), so it covers the page without taking or moving any layout, and the
  * composer's overflow cannot clip it. The host's theme tokens are set on the body, so it still
- * follows the theme. It takes no pointer input: the star keeps the pointer while it is open.
+ * follows the theme. A slide selects on release; a hover previews and selects on click.
  * Without a page body or ReactDOM nothing is drawn; the slide still picks the mode on release.
  */
-export function SlideBar(props: { view: SlideBarView; t: TFn }): React.ReactElement | null {
-  const { view, t } = props
+export function SlideBar(props: { view: SlideBarView; t: TFn; hover: ModeSlide['hover'] }): React.ReactElement | null {
+  const { view, t, hover } = props
   const createPortal = loadCreatePortal()
   if (createPortal === null || typeof document === 'undefined' || document.body === null || document.body === undefined) return null
   const index = MODE_VALUES.indexOf(view.selected)
   return createPortal(React.createElement('div', {
     className: 'dsep-slide',
-    role: 'listbox',
-    'aria-label': t('settingsMode'),
+    role: 'group',
+    'aria-label': t('modeBarLabel'),
+    'data-source': view.source,
+    'data-mode': view.mode,
     style: { left: view.left, bottom: view.bottom, transformOrigin: String(view.originX) + 'px 100%' },
+    onPointerEnter: hover.onPointerEnter,
+    onPointerLeave: hover.onPointerLeave,
+    onBlur: (event: React.FocusEvent<HTMLDivElement>): void => {
+      if (event.relatedTarget === null || !event.currentTarget.contains(event.relatedTarget as Node)) hover.onPointerLeave()
+    },
   },
   React.createElement('span', { className: 'dsep-slide-thumb', 'aria-hidden': 'true', style: { transform: 'translateX(' + String(index * SLIDE.segmentPx) + 'px)' } }),
-  ...MODE_VALUES.map((mode) => React.createElement('span', {
+  ...MODE_VALUES.map((mode) => React.createElement('button', {
     key: mode,
+    type: 'button',
     className: 'dsep-slide-seg',
-    role: 'option',
     'data-mode': mode,
     'data-selected': mode === view.selected ? 'true' : 'false',
-    'aria-selected': mode === view.selected,
+    'aria-pressed': mode === view.mode,
+    'aria-disabled': view.source === 'slide',
+    tabIndex: view.source === 'hover' ? 0 : -1,
+    onMouseDown: keepComposerFocus,
+    onPointerEnter: (event: React.PointerEvent<HTMLElement>) => hover.preview(mode, event.pointerType, event.buttons),
+    onFocus: () => { hover.onPointerEnter(); hover.preview(mode, 'keyboard', 0) },
+    onClick: () => hover.select(mode),
   },
   ModeIcon('dsep-slide-icon', mode),
   React.createElement('span', { className: 'dsep-slide-label' }, t(SLIDE_LABEL[mode])),
@@ -60,14 +74,15 @@ export function SlideBar(props: { view: SlideBarView; t: TFn }): React.ReactElem
 
 /**
  * The first-use window: a small card floating above the composer, by the star, that explains the
- * press-and-slide and what each mode does. Open once per browser (see onboarding.ts); it takes no
- * focus and no composer space, so typing carries on while it shows. The active mode's row is
- * highlighted, so a slide tried while reading it shows its effect here too.
+ * hover-and-click or press-and-slide and what each mode does. Open once per browser (see
+ * onboarding.ts); it takes no focus and no composer space, so typing carries on while it shows.
+ * The active mode's row is highlighted, so the preview made while reading it shows its effect here
+ * too.
  */
-export function OnboardingWindow(props: { t: TFn }): React.ReactElement | null {
-  const { t } = props
+export function OnboardingWindow(props: { sessionId?: string; t: TFn }): React.ReactElement | null {
+  const { sessionId, t } = props
   const open = useOnboardingOpen()
-  const { mode } = useModeState()
+  const { mode } = useModeState(sessionId)
   const titleId = React.useId()
   if (!open) return null
   return React.createElement('div', { className: 'dsep-onboard', role: 'dialog', 'aria-labelledby': titleId, onClick: keepInOverlay },

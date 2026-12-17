@@ -1,25 +1,12 @@
 /**
- * The composer star's mode switch: the active improvement mode, and the press-and-slide on the
- * star that picks it.
- *
- * The active mode lives in the host Config field `newMode`. The settings page edits the same
- * shared configForms entry, so a slide and a settings-page Save write the same field, and each
- * sees the other's change through the form's snapshot. The extra value kept here is the mode a slide has just written
- * and the host has not confirmed yet: the star shows it at once, and the next slide starts from it.
- * It goes when that write settles.
+ * The composer star's hover / press-and-slide interaction that picks an improvement mode.
  *
  * @module dsh-easy-prompt/client/mode
  */
 
 import React from 'react'
-import {
-  DEFAULT_AUTO_INSPIRATION, DEFAULT_MODE, DEFAULT_MULTI_DRAFTS_ENABLED, DEFAULT_REFINE_AND_SEND,
-  DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, MODE_FIELD, MODE_VALUES, SHORTCUT_DEFAULTS, SHOW_SIDEBAR_REFINE_STATUS_FIELD,
-  savedMode, shortcutOf, type Mode, type ShortcutField,
-} from '../settings-fields.js'
-import { asRecord } from '../values.js'
-import { FIELD } from './settings.js'
-import { revokeAllSendIntents, setSidebarRefineStatusEnabled } from './store.js'
+import { MODE_VALUES, type Mode } from '../settings-fields.js'
+import { modeStateForSession, selectSessionMode, type ModeState } from './mode-state.js'
 
 /**
  * The press-and-slide on the star, and the mode bar it opens. The bar's geometry is shared with
@@ -28,6 +15,8 @@ import { revokeAllSendIntents, setSidebarRefineStatusEnabled } from './store.js'
 export const SLIDE = Object.freeze({
   /** How long a still press on the star takes to open the mode bar, in ms (user decision). */
   holdMs: 300,
+  /** Grace period to move from the star to its portaled hover bar before it closes, in ms. */
+  hoverCloseMs: 180,
   /**
    * Sideways travel, in CSS pixels, that opens the bar without waiting for the hold: well above
    * the jitter of an ordinary click, so a click never opens it.
@@ -66,9 +55,6 @@ const CANCEL_KEY = 'Escape'
  */
 const WINDOW_EVENT = Object.freeze({ up: 'pointerup', cancel: 'pointercancel', blur: 'blur' })
 
-/** `ConfigFormSnapshot.status` of an entry form that holds an accepted value. */
-const FORM_READY = 'ready'
-
 /**
  * Whether a press has travelled far enough sideways to be a slide rather than a click.
  *
@@ -96,184 +82,12 @@ export function slideMode(start: Mode, dx: number): Mode {
   return MODE_VALUES[index] ?? start
 }
 
-/** The slice of a host `ConfigForm` (`configForms.get(entryId)`, ui-settings) the switch uses. */
-interface ModeForm {
-  getSnapshot(): { readonly status?: unknown; readonly value?: unknown; readonly writable?: unknown }
-  subscribe(listener: () => void): () => void
-  set(field: string, value: unknown): Promise<boolean>
-}
-
-function isModeForm(value: unknown): value is ModeForm {
-  const form = value as Partial<Record<keyof ModeForm, unknown>> | null | undefined
-  return typeof form?.getSnapshot === 'function' && typeof form.subscribe === 'function' && typeof form.set === 'function'
-}
-
-/** What the star shows, and whether a slide may change it. */
-export interface ModeState extends Readonly<Record<ShortcutField, string>> {
-  readonly mode: Mode
-  readonly switchable: boolean
-  /** The saved auto-inspiration default, read from the same entry form as the mode. */
-  readonly autoInspiration: boolean
-  readonly multiDraftsEnabled: boolean
-  readonly refineAndSend: boolean
-  /** The profile records that the first-use window was shown or dismissed (see onboarding.ts). */
-  readonly onboardingSeen: boolean
-}
-
-/** Without the host form the star shows the default mode and cannot switch. */
-const NO_FORM: ModeState = Object.freeze({
-  mode: DEFAULT_MODE,
-  switchable: false,
-  autoInspiration: DEFAULT_AUTO_INSPIRATION,
-  multiDraftsEnabled: DEFAULT_MULTI_DRAFTS_ENABLED,
-  ...SHORTCUT_DEFAULTS,
-  refineAndSend: DEFAULT_REFINE_AND_SEND,
-  onboardingSeen: false,
-})
-
-let form: ModeForm | null = null
-/** The mode the latest slide wrote, until that write settles; `token` tells that write apart. */
-let pending: { readonly mode: Mode; readonly token: object } | null = null
-let state: ModeState = NO_FORM
-const listeners = new Set<() => void>()
-
-/** Recompute {@link state} from the form and the pending write; notify only when it changed. */
-function refresh(): void {
-  let next = NO_FORM
-  let sidebarEnabled: boolean = DEFAULT_SHOW_SIDEBAR_REFINE_STATUS
-  if (form !== null) {
-    const snapshot = form.getSnapshot()
-    const value = asRecord(snapshot.value)
-    const showSidebarStatus = value[SHOW_SIDEBAR_REFINE_STATUS_FIELD]
-    if (typeof showSidebarStatus === 'boolean') sidebarEnabled = showSidebarStatus
-    const auto = value[FIELD.autoInspiration]
-    const multiDraftsEnabled = value[FIELD.multiDraftsEnabled]
-    const refineAndSend = value[FIELD.refineAndSend]
-    next = {
-      mode: pending?.mode ?? savedMode(value[MODE_FIELD]),
-      switchable: snapshot.status === FORM_READY && snapshot.writable === true,
-      autoInspiration: typeof auto === 'boolean' ? auto : DEFAULT_AUTO_INSPIRATION,
-      multiDraftsEnabled: typeof multiDraftsEnabled === 'boolean' ? multiDraftsEnabled : DEFAULT_MULTI_DRAFTS_ENABLED,
-      refineShortcut: shortcutOf('refineShortcut', value.refineShortcut),
-      refineAndSend: typeof refineAndSend === 'boolean' ? refineAndSend : DEFAULT_REFINE_AND_SEND,
-      refineAndSendShortcut: shortcutOf('refineAndSendShortcut', value.refineAndSendShortcut),
-      nextDraftShortcut: shortcutOf('nextDraftShortcut', value.nextDraftShortcut),
-      revertShortcut: shortcutOf('revertShortcut', value.revertShortcut),
-      retryShortcut: shortcutOf('retryShortcut', value.retryShortcut),
-      iterateShortcut: shortcutOf('iterateShortcut', value.iterateShortcut),
-      onboardingSeen: value[FIELD.onboardingSeen] === true,
-    }
-  }
-  setSidebarRefineStatusEnabled(sidebarEnabled)
-  if (next.mode === state.mode && next.switchable === state.switchable
-    && next.autoInspiration === state.autoInspiration && next.multiDraftsEnabled === state.multiDraftsEnabled
-    && next.refineShortcut === state.refineShortcut && next.refineAndSend === state.refineAndSend
-    && next.refineAndSendShortcut === state.refineAndSendShortcut && next.nextDraftShortcut === state.nextDraftShortcut
-    && next.revertShortcut === state.revertShortcut
-    && next.retryShortcut === state.retryShortcut && next.iterateShortcut === state.iterateShortcut
-    && next.onboardingSeen === state.onboardingSeen) return
-  if (next.refineAndSend === false && state.refineAndSend) revokeAllSendIntents()
-  state = next
-  for (const listener of listeners) {
-    try { listener() } catch { /* one bad subscriber must not stop the rest */ }
-  }
-}
-
-/** Current saved preference, also used when a refine finishes after its composer unmounts. */
-export function refineAndSendEnabled(): boolean { return state.refineAndSend }
-
-/**
- * Hand the switch this plugin's host entry form.
- *
- * @param candidate - `configForms.get(ENTRY_ID)`; anything without the form's methods is ignored.
- * @returns undoes it: the star falls back to the default mode and stops switching.
- */
-export function provideModeForm(candidate: unknown): () => void {
-  if (!isModeForm(candidate)) return () => {}
-  const own = candidate
-  form = own
-  pending = null
-  const off = own.subscribe(refresh)
-  refresh()
-  return () => {
-    off()
-    if (form !== own) return
-    form = null
-    pending = null
-    refresh()
-  }
-}
-
-/**
- * Save a mode the slide selected; the star shows it at once. Nothing happens while switching is
- * unavailable or when it is the mode shown already.
- *
- * @param next - the mode to save.
- */
-function selectMode(next: Mode): void {
-  const target = form
-  if (target === null || !state.switchable || next === state.mode) return
-  const token = {}
-  pending = { mode: next, token }
-  refresh()
-  // Only the latest write may end the pending mode: an earlier one can settle before the host has
-  // confirmed the newer value. A refused or failed write leaves the snapshot as it was, so the
-  // star shows the saved mode again.
-  const settle = (): void => {
-    if (pending?.token !== token) return
-    pending = null
-    refresh()
-  }
-  try {
-    // The settings page's field, entry form and host write path: the host folds the write into the
-    // shared settings mirror, so the settings page shows the new mode as well.
-    void target.set(MODE_FIELD, next).then(settle, settle)
-  } catch {
-    settle()
-  }
-}
-
-/**
- * Record in the profile that the first-use window was shown or dismissed, through the same entry
- * form as the mode, so it survives restarts (see onboarding.ts). Nothing is written when the profile
- * already says so or cannot be written.
- *
- * @returns whether the profile now records it or a write that should record it was sent.
- */
-export function recordOnboardingSeen(): boolean {
-  const target = form
-  if (state.onboardingSeen) return true
-  if (target === null || !state.switchable) return false
-  try {
-    // A refused or failed write is caught here; the window still closes for this page load.
-    void target.set(FIELD.onboardingSeen, true).catch(() => {})
-    return true
-  } catch {
-    return false
-  }
-}
-
-/** Whether the profile records that the first-use window was shown or dismissed. */
-export function onboardingSeenInProfile(): boolean {
-  return state.onboardingSeen
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => { listeners.delete(listener) }
-}
-
-function currentState(): ModeState {
-  return state
-}
-
-/** The active mode and saved preferences. Re-renders when a state field changes. */
-export function useModeState(): ModeState {
-  return React.useSyncExternalStore(subscribe, currentState, currentState)
-}
-
 /** The open mode bar: what it selects, and where it floats in the window. */
 export interface SlideBarView {
+  /** How the bar opened: slides select on release; hover previews until a segment is clicked. */
+  readonly source: 'slide' | 'hover'
+  /** The mode currently selected by the session, before any slide or hover preview. */
+  readonly mode: Mode
   readonly selected: Mode
   /** Distance of the bar's left edge from the window's left edge, in CSS pixels. */
   readonly left: number
@@ -284,21 +98,21 @@ export interface SlideBarView {
 }
 
 /**
- * Where the bar floats: just above the star, with the starting mode's segment centred under the
- * press, and kept inside the window. It is positioned in the window rather than in the composer,
+ * Where the bar floats: just above the star, with the current mode's segment centred under the
+ * pointer, and kept inside the window. It is positioned in the window rather than in the composer,
  * so it covers the page without moving anything.
  *
- * @param start - the mode the star showed when the press began.
- * @param pressX - the press point's distance from the window's left edge, in CSS pixels.
+ * @param start - the current mode when the hover or press opened the bar.
+ * @param anchorX - the pointer's distance from the window's left edge, in CSS pixels.
  * @param starTop - the star's top edge, from the window's top edge, in CSS pixels.
  */
-function placeBar(start: Mode, pressX: number, starTop: number): Pick<SlideBarView, 'left' | 'bottom' | 'originX'> {
+function placeBar(start: Mode, anchorX: number, starTop: number): Pick<SlideBarView, 'left' | 'bottom' | 'originX'> {
   const width = typeof window !== 'undefined' && typeof window.innerWidth === 'number' ? window.innerWidth : 0
   const height = typeof window !== 'undefined' && typeof window.innerHeight === 'number' ? window.innerHeight : 0
-  const centred = pressX - SLIDE.insetPx - (MODE_VALUES.indexOf(start) + 0.5) * SLIDE.segmentPx
+  const centred = anchorX - SLIDE.insetPx - (MODE_VALUES.indexOf(start) + 0.5) * SLIDE.segmentPx
   // In a window narrower than the bar, the left edge wins: the bar starts at the left margin.
   const left = Math.max(SLIDE.edgePx, Math.min(centred, width - SLIDE_BAR_WIDTH_PX - SLIDE.edgePx))
-  return { left, bottom: height - starTop + SLIDE.gapPx, originX: pressX - left }
+  return { left, bottom: height - starTop + SLIDE.gapPx, originX: anchorX - left }
 }
 
 /** A press on the star that may become a slide. */
@@ -312,9 +126,10 @@ interface Press {
   readonly element: HTMLElement
 }
 
-/** Pointer handlers of the star's capsule, the click filter that goes with them, and the open bar. */
+/** Pointer handlers for the star and slide, the click filter, and the hover bar actions. */
 export interface ModeSlide {
   readonly handlers: {
+    readonly onPointerEnter: (event: React.PointerEvent<HTMLElement>) => void
     readonly onPointerDown: (event: React.PointerEvent<HTMLElement>) => void
     readonly onPointerMove: (event: React.PointerEvent<HTMLElement>) => void
     readonly onPointerLeave: (event: React.PointerEvent<HTMLElement>) => void
@@ -328,40 +143,63 @@ export interface ModeSlide {
    * slide, and only for a pointer click: a keyboard click (`detail` 0) always improves.
    */
   readonly endsSlide: (event: React.MouseEvent) => boolean
+  /** Pointer handlers/actions for the interactive hover-only mode bar. */
+  readonly hover: {
+    readonly onPointerEnter: () => void
+    readonly onPointerLeave: () => void
+    readonly preview: (mode: Mode, pointerType: string, buttons: number) => void
+    readonly select: (mode: Mode) => void
+  }
   /** The open bar; null while it is closed. */
   readonly bar: SlideBarView | null
 }
 
 /**
- * The star's press-and-slide. A press with the main button opens the mode bar once it is held for
- * {@link SLIDE}.holdMs or slides {@link SLIDE}.startPx sideways; sliding then moves the selection
- * one mode per segment, and letting go saves the selected mode. Escape or a cancelled pointer
- * closes the bar and keeps the mode. A short press without a slide stays an ordinary click.
+ * A mouse or hovering pen reveals the mode bar; hovering a segment previews it and clicking selects
+ * it. A main-button press opens the same bar after {@link SLIDE}.holdMs or {@link SLIDE}.startPx
+ * sideways travel; sliding moves the preview one mode per segment and release saves it. Touch has
+ * no hover trigger, so it keeps the hold-and-slide path. Escape or a cancelled pointer closes the
+ * bar and keeps the mode. A short press without a slide stays an ordinary click.
  *
  * While switching is unavailable nothing opens, so the star behaves exactly as it did before it
- * could switch: nothing on screen mentions the slide then, and a slide on it must not silently
- * swallow the click.
+ * could switch: no switch UI appears, and a slide on it must not silently swallow the click.
  */
-export function useModeSlide(): ModeSlide {
+export function useModeSlide(sessionId?: string): ModeSlide {
   const press = React.useRef<Press | null>(null)
   /** Horizontal travel of the press at its latest move: where a hold opens the selection. */
   const travel = React.useRef(0)
   const holdTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const hoverCloseTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   /** Mirrors `bar !== null` for the handlers, which are made once and must not read stale state. */
   const opened = React.useRef(false)
+  const source = React.useRef<'slide' | 'hover' | null>(null)
   const swallow = React.useRef(false)
   const [bar, setBar] = React.useState<SlideBarView | null>(null)
 
   const fixed = React.useMemo(() => {
-    const stopHold = (): void => {
-      if (holdTimer.current === null) return
-      clearTimeout(holdTimer.current)
-      holdTimer.current = null
+    const currentState = (): ModeState => modeStateForSession(sessionId)
+    const stopTimers = (): void => {
+      if (holdTimer.current !== null) {
+        clearTimeout(holdTimer.current)
+        holdTimer.current = null
+      }
+      if (hoverCloseTimer.current !== null) {
+        clearTimeout(hoverCloseTimer.current)
+        hoverCloseTimer.current = null
+      }
     }
     const close = (): void => {
-      stopHold()
+      stopTimers()
       opened.current = false
+      source.current = null
       setBar(null)
+    }
+    const scheduleHoverClose = (): void => {
+      if (source.current !== 'hover' || hoverCloseTimer.current !== null) return
+      hoverCloseTimer.current = setTimeout(() => {
+        hoverCloseTimer.current = null
+        if (source.current === 'hover') close()
+      }, SLIDE.hoverCloseMs)
     }
     // The capsule keeps the pointer while the bar is open, so the slide goes on over the page and
     // its release still counts. Not at press time: a captured pointer moves the click to the
@@ -370,12 +208,24 @@ export function useModeSlide(): ModeSlide {
       try { element.setPointerCapture(pointerId) } catch { /* the pointer is no longer pressed */ }
     }
     const open = (): void => {
-      stopHold()
+      stopTimers()
       const current = press.current
-      if (current === null || opened.current || !state.switchable) return
+      if (current === null || opened.current || !currentState().switchable) return
       opened.current = true
+      source.current = 'slide'
       capture(current.element, current.pointerId)
-      setBar({ selected: slideMode(current.start, travel.current), ...placeBar(current.start, current.x, current.starTop) })
+      setBar({ source: 'slide', mode: current.start, selected: slideMode(current.start, travel.current), ...placeBar(current.start, current.x, current.starTop) })
+    }
+    const openHover = (event: React.PointerEvent<HTMLElement>): void => {
+      if (!currentState().switchable || (event.pointerType !== 'mouse' && event.pointerType !== 'pen') || event.buttons !== 0 || opened.current) return
+      const element = event.currentTarget
+      const rect = typeof element.getBoundingClientRect === 'function' ? element.getBoundingClientRect() : null
+      const mode = currentState().mode
+      const x = rect === null ? event.clientX : rect.left + rect.width / 2
+      const top = rect === null ? event.clientY : rect.top
+      opened.current = true
+      source.current = 'hover'
+      setBar({ source: 'hover', mode, selected: mode, ...placeBar(mode, x, top) })
     }
     const ownPointer = (event: Pick<PointerEvent, 'pointerId'>): Press | null => {
       const current = press.current
@@ -399,13 +249,20 @@ export function useModeSlide(): ModeSlide {
       close()
       const dx = event.clientX - current.x
       // A quick slide can end before any move opened the bar: the release still selects.
-      if (!wasOpen && !(state.switchable && isSlide(dx, event.clientY - current.y))) return
+      if (!wasOpen && !(currentState().switchable && isSlide(dx, event.clientY - current.y))) return
       swallow.current = true
       const selected = slideMode(current.start, dx)
-      if (selected !== current.start) selectMode(selected)
+      if (selected !== current.start) selectSessionMode(sessionId, selected)
     }
     return {
       handlers: {
+        onPointerEnter: (event: React.PointerEvent<HTMLElement>): void => {
+          if (hoverCloseTimer.current !== null) {
+            clearTimeout(hoverCloseTimer.current)
+            hoverCloseTimer.current = null
+          }
+          openHover(event)
+        },
         onPointerDown: (event: React.PointerEvent<HTMLElement>): void => {
           swallow.current = false
           close()
@@ -415,9 +272,9 @@ export function useModeSlide(): ModeSlide {
           }
           const element = event.currentTarget
           const top = typeof element.getBoundingClientRect === 'function' ? element.getBoundingClientRect().top : event.clientY
-          press.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, start: state.mode, starTop: top, element }
+          press.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, start: currentState().mode, starTop: top, element }
           travel.current = 0
-          if (state.switchable) holdTimer.current = setTimeout(open, SLIDE.holdMs)
+          if (currentState().switchable) holdTimer.current = setTimeout(open, SLIDE.holdMs)
         },
         onPointerMove: (event: React.PointerEvent<HTMLElement>): void => {
           const current = ownPointer(event)
@@ -434,7 +291,8 @@ export function useModeSlide(): ModeSlide {
         // A press that leaves the star before it slides far enough to open the bar keeps its moves.
         onPointerLeave: (event: React.PointerEvent<HTMLElement>): void => {
           const current = ownPointer(event)
-          if (current !== null && state.switchable) capture(current.element, current.pointerId)
+          if (current !== null && currentState().switchable) capture(current.element, current.pointerId)
+          else scheduleHoverClose()
         },
         onPointerUp: (event: React.PointerEvent<HTMLElement>): void => { release(event) },
         onPointerCancel: (event: React.PointerEvent<HTMLElement>): void => {
@@ -459,10 +317,32 @@ export function useModeSlide(): ModeSlide {
         swallow.current = false
         return true
       },
+      hover: {
+        onPointerEnter: (): void => {
+          if (hoverCloseTimer.current !== null) {
+            clearTimeout(hoverCloseTimer.current)
+            hoverCloseTimer.current = null
+          }
+        },
+        onPointerLeave: scheduleHoverClose,
+        preview: (mode: Mode, pointerType: string, buttons: number): void => {
+          if (source.current !== 'hover' || (pointerType !== 'mouse' && pointerType !== 'pen' && pointerType !== 'keyboard') || buttons !== 0) return
+          setBar((view) => view === null || view.source !== 'hover' || view.selected === mode ? view : { ...view, selected: mode })
+        },
+        select: (mode: Mode): void => {
+          if (source.current !== 'hover' || !currentState().switchable) return
+          selectSessionMode(sessionId, mode)
+          close()
+        },
+      },
       /** Escape: close the bar, keep the mode; the release that follows does nothing. */
       cancel: (): void => {
-        swallow.current = true
-        abandon()
+        if (press.current !== null) {
+          swallow.current = true
+          abandon()
+        } else {
+          close()
+        }
       },
       release,
       /** A pointer cancelled anywhere in the window: the slide ends, the mode stays. */
@@ -472,10 +352,11 @@ export function useModeSlide(): ModeSlide {
       /** The window lost focus mid-slide (switching apps or windows): end it, keep the mode. */
       blur: (): void => {
         if (press.current !== null) abandon()
+        else if (source.current === 'hover') close()
       },
-      stopHold,
+      stopTimers,
     }
-  }, [])
+  }, [sessionId])
 
   const isOpen = bar !== null
   React.useEffect(() => {
@@ -504,7 +385,7 @@ export function useModeSlide(): ModeSlide {
       window.removeEventListener(WINDOW_EVENT.blur, onBlur)
     }
   }, [isOpen, fixed])
-  React.useEffect(() => fixed.stopHold, [fixed])
+  React.useEffect(() => fixed.stopTimers, [fixed])
 
-  return { handlers: fixed.handlers, endsSlide: fixed.endsSlide, bar }
+  return { handlers: fixed.handlers, endsSlide: fixed.endsSlide, hover: fixed.hover, bar }
 }

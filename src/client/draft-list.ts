@@ -1,7 +1,7 @@
 /** Multiple per-session prompt previews with one DSH-native editor. */
 import React from 'react'
 import type { TFn } from './locales.js'
-import { useModeState } from './mode.js'
+import { useModeState } from './mode-state.js'
 import { isDraftListOrComposerEvent, isShortcutComposition, useComposerShortcut } from './shortcut.js'
 import { keepComposerFocus } from './ui-controls.js'
 import {
@@ -43,7 +43,7 @@ function isPlainEnter(event: React.KeyboardEvent): boolean {
 }
 
 export function DraftListPanel(props: DraftListPanelProps): React.ReactElement | null {
-  const { multiDraftsEnabled, nextDraftShortcut } = useModeState()
+  const { multiDraftsEnabled, nextDraftShortcut } = useModeState(props.sessionId)
   return multiDraftsEnabled ? React.createElement(EnabledDraftListPanel, { ...props, nextDraftShortcut }) : null
 }
 

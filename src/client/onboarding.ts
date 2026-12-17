@@ -18,7 +18,7 @@
  */
 
 import React from 'react'
-import { onboardingSeenInProfile, recordOnboardingSeen } from './mode.js'
+import { onboardingSeenInProfile, recordOnboardingSeen } from './mode-state.js'
 
 /** `localStorage` key recording that the window was shown in this browser origin; only its presence counts. */
 export const ONBOARDING_SHOWN_KEY = 'dsh-easy-prompt.onboarding-shown'

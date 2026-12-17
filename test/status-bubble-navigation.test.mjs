@@ -1459,7 +1459,7 @@ test('only observable native cards enable question requests; no host gets a plug
       assert.deepEqual(net.paths, ['/dsh-easy-prompt/api/improve'], name)
       const { clientId, ...body } = net.sent[0]
       assert.match(clientId, /^[a-f0-9]{32}$/u, name)
-      assert.deepEqual(body, { sessionId: A, text: ORIGINAL, ...(native ? { nativeQuestions: true } : {}) }, name)
+       assert.deepEqual(body, { sessionId: A, text: ORIGINAL, mode: 'standard', ...(native ? { nativeQuestions: true } : {}) }, name)
     } finally { await h.unmountAll(); net.restore(); env.dispose() }
   }
 })

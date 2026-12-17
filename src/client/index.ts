@@ -16,7 +16,7 @@
  *
  * Slot contract verified against @deepseek-ai/dsh-client-ui-conversation 0.1.5-rc.1:
  * a session-scoped entry receives `useInput` + `inputActions` (the standard session
- * props) plus whatever `inject` adds — here the `sessionId`.
+ * props) plus whatever `inject` adds — here the `sessionId` used for session-local mode and draft state.
  *
  * @module dsh-easy-prompt/client
  */
@@ -30,11 +30,12 @@ import { InspirationPopover } from './inspiration-panel.js'
 import { DraftListPanel, type DraftListPanelProps } from './draft-list.js'
 import { hostModule } from './host-modules.js'
 import { NS, en, zh, type TFn } from './locales.js'
-import { provideModeForm } from './mode.js'
+import { provideModeForm } from './mode-state.js'
 import { mountSidebarNavigation, type SessionNavigationFace } from './sidebar-navigation.js'
 import { setNativeQuestions } from './store.js'
 import { STYLE_ATTR, css } from './styles.js'
-import { ENTRY_ID, PACKAGE_NAME, SETTINGS_STATE_SOURCE, SettingsSection, settingsSection, type CatalogGroup, type Primitives } from './settings.js'
+import { ENTRY_ID, PACKAGE_NAME, SETTINGS_STATE_SOURCE, settingsSection, type CatalogGroup, type Primitives } from './settings.js'
+import { SettingsSection } from './settings-view.js'
 
 /** Required client services. */
 export const inject = ['slots', 'locale']
@@ -322,7 +323,7 @@ export function apply(ctx: ClientContext): void {
     mountSidebarNavigation(ctx, session)
   }
 
-  // The settings services: the star's mode switch and the Plugins page (DSH 0.2+) mode and
+  // The settings services: the star's session mode switch and the Plugins page (DSH 0.2+) mode and
   // model settings. Never on the plugin's own inject list, so the composer button never waits
   // for them; without them the star keeps the default mode's icon and does not switch.
   const primitives = loadPrimitives()
@@ -351,9 +352,9 @@ export function apply(ctx: ClientContext): void {
 }
 
 /**
- * Let the composer star switch the improvement mode while the host serves settings forms: hand
- * the switch this plugin's entry form (the one the settings section edits, so both share one
- * stored mode), and register the first-use window that explains the slide.
+ * Let the composer star switch the active session's improvement mode while the host serves settings
+ * forms: hand the switch this plugin's entry form as the default-mode source, and register the
+ * first-use window that explains the slide.
  *
  * @param ctx - context that owns both (disposed with the `configForms` service).
  * @param configForms - the host settings-forms service; nothing happens without it.
@@ -369,8 +370,11 @@ function mountModeSwitch(ctx: ClientContext, configForms: ConfigFormsFace | unde
       return () => {}
     }
   }, 'dsh-easy-prompt: mode switch')
-  registerComposerEntry(ctx, SLOT.bar, ONBOARDING_ENTRY_ID, () => ({}),
-    () => React.createElement(OnboardingWindow, { t }),
+  registerComposerEntry(ctx, SLOT.bar, ONBOARDING_ENTRY_ID,
+    (sessionId) => ({ sessionId }),
+    (slotProps) => React.createElement(OnboardingWindow, {
+      sessionId: typeof slotProps?.sessionId === 'string' ? slotProps.sessionId : undefined, t,
+    }),
     'first-use window', 'first-use window')
 }
 

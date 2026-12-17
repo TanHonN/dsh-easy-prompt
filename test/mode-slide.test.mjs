@@ -1,10 +1,10 @@
-// Press-and-hold / slide "mode bar" on the composer star. Black-box, system level: the BUILT
+// Hover / press-and-hold / slide "mode bar" on the composer star. Black-box, system level: the BUILT
 // client bundle (lib/client.js) is booted through its public apply(ctx) against a fake host
 // (slots, locale with the registered zh / en dictionaries, ctx.inject serving a fake
 // configForms whose ConfigForm records every write) and rendered with react-test-renderer.
 // globalThis.document exists and the bundle gets a 'react-dom' whose createPortal(el) returns el,
 // so the bar renders inline. The hold timer is the global setTimeout, driven by mock.timers.
-// Expectations come from the mode-bar requirements only (S1..S10).
+// Expectations come from the confirmed mixed hover / touch interaction requirements.
 //
 // Techniques:
 //  - EP: press kind (button 0 primary / button 1 / button 2 / non-primary); pointer identity
@@ -31,7 +31,14 @@
 //  SL-06 moves / pointerup of another pointerId neither open, change nor release the bar
 //  SL-07 button 1, button 2, non-primary pointer: never opens (hold or slide), no write
 //  SL-08 not switchable (4 availability states): never opens (hold or slide), no write
-//  SL-10 structure: listbox, three options in order, data-mode, svg, selection attrs, thumb
+//  SL-10 structure: group, three buttons in order, data-mode, svg, selection attrs, thumb
+//  HV-01 mouse/pen hover opens; moving into the bar keeps it open, hover previews, click commits
+//  HV-02 touch entry does not trigger hover; the original hold-and-slide still works
+//  HV-03 leaving the star and bar closes an unselected hover bar
+//  HV-04 a normal star click after hovering still improves the draft
+//  HV-05 hover mode buttons support keyboard preview and activation
+//  HV-06 focus moving inside keeps the bar open; leaving the bar closes it
+//  HV-07 hovering the separate send segment does not open the bar
 //  SL-11 the bar goes through createPortal into document.body
 //  SL-12 segment labels in zh and en
 //  SL-13 without globalThis.document no bar renders, nothing throws, a slide still selects
@@ -99,9 +106,9 @@ const ONBOARDING_FIELD = 'onboardingSeen'
 const MODES = ['standard', 'plan', 'argument']
 const MID_MODE = 'plan'
 /** Gesture and layout rules of the mode bar (S1, S3, S4). */
-const SLIDE = Object.freeze({ holdMs: 300, openTravelPx: 16, segmentPx: 88, padPx: 4, widthPx: 272, edgePx: 8, gapPx: 8 })
+const SLIDE = Object.freeze({ holdMs: 300, hoverCloseMs: 180, openTravelPx: 16, segmentPx: 88, padPx: 4, widthPx: 272, edgePx: 8, gapPx: 8 })
 const CLS = { root: 'dsep-root', star: 'dsep-btn', icon: 'dsep-icon', bar: 'dsep-slide', seg: 'dsep-slide-seg', thumb: 'dsep-slide-thumb', revert: 'dsep-revert', onboard: 'dsep-onboard' }
-const ROLE = { bar: 'listbox', seg: 'option' }
+const ROLE = { bar: 'group' }
 /** New copy mentions holding the star (S10). */
 const MENTIONS_HOLD = { zh: (s) => s.includes('按住'), en: (s) => /hold/i.test(s) }
 const VIEWPORT = { innerWidth: 1000, innerHeight: 800 }
@@ -186,9 +193,12 @@ function fakeWindow(viewport) {
 
 function memoryStorage() {
   const entries = new Map()
+  const writes = []
   return {
+    entries,
+    writes,
     getItem: (k) => (entries.has(String(k)) ? entries.get(String(k)) : null),
-    setItem: (k, v) => { entries.set(String(k), String(v)) },
+    setItem: (k, v) => { const key = String(k); const value = String(v); entries.set(key, value); writes.push([key, value]) },
     removeItem: (k) => { entries.delete(String(k)) },
     clear: () => { entries.clear() },
     key: (i) => [...entries.keys()][i] ?? null,
@@ -253,7 +263,7 @@ function fakeForm(opts = {}) {
     getSnapshot: () => snap,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
     set(field, next) {
-      // The first-use window's profile record has its own log, so `sets` stays the mode writes.
+      // Keep all profile writes separately visible; tests distinguish onboarding from the default.
       if (field === ONBOARDING_FIELD) {
         form.onboardingSets.push(next)
         if (form.onboardingWrite === 'reject') return Promise.reject(new Error('write rejected'))
@@ -286,7 +296,9 @@ const REMOTE_SESSION_FACE = { modelCatalog: async () => ({ ok: true, value: { gr
 async function boot({ form, lang = 'zh', viewport = VIEWPORT, withDocument = true, shortcuts } = {}) {
   const env = { form, lang, registered: [], locales: {}, portals: [], body: { nodeName: 'BODY' } }
   Object.assign(env, fakeWindow(viewport))
-  installStorage(env.win, memoryStorage())
+  const storage = memoryStorage()
+  if (form !== undefined) form.storage = storage
+  installStorage(env.win, storage)
   if (withDocument) globalThis.document = fakeDocument(env.body)
   else delete globalThis.document
   const module = await loadClient(env)
@@ -400,6 +412,17 @@ async function deliver(live, prop, type, event, strict) {
 async function down(live, { x = PRESS.x, y = PRESS.y, ...opts } = {}) {
   live.at = { x, y }
   await deliver(live, 'onPointerDown', 'pointerdown', pointerEvent(live, 'pointerdown', x, y, { buttons: 1, ...opts }), true)
+}
+
+async function enter(live, { pointerType = 'mouse', buttons = 0 } = {}) {
+  const fn = live.star()?.props.onPointerEnter
+  assert.equal(typeof fn, 'function', '.dsep-btn carries onPointerEnter')
+  const event = pointerEvent(live, 'pointerenter', live.at.x, live.at.y, { pointerType, buttons })
+  await act(() => { fn(event) })
+}
+
+async function leave(live, { pointerType = 'mouse' } = {}) {
+  await deliver(live, 'onPointerLeave', 'pointerleave', pointerEvent(live, 'pointerleave', live.at.x, live.at.y, { pointerType, buttons: 0 }), true)
 }
 
 async function move(live, dx, dy = 0, opts = {}) {
@@ -518,10 +541,10 @@ function readBar(live, message) {
 
 /** The bar is open with selected as the only selected segment, the thumb under it. */
 function assertOpen(live, selected, message) {
-  const { segs, thumbs } = readBar(live, message)
+  const { bar, segs, thumbs } = readBar(live, message)
   assert.deepEqual(segs.map((s) => s.props['data-mode']), MODES, message + ': segments standard, plan, argument')
   assert.deepEqual(segs.map((s) => s.props['data-selected']), MODES.map((m) => String(m === selected)), message + ': data-selected on ' + selected)
-  assert.deepEqual(segs.map((s) => s.props['aria-selected']), MODES.map((m) => m === selected), message + ': aria-selected on ' + selected)
+  assert.deepEqual(segs.map((s) => s.props['aria-pressed']), MODES.map((m) => m === bar.props['data-mode']), message + ': aria-pressed reflects the committed mode')
   assert.equal(thumbs.length, 1, message + ': one thumb')
   assert.equal(thumbs[0].props.style?.transform, thumbTransform(selected), message + ': thumb under ' + selected)
 }
@@ -545,7 +568,10 @@ function assertShows(live, mode, message) {
 function glyphPaths(svg) { return svg.findAll((node) => node.type === 'path') }
 
 function assertWrites(form, modes, message) {
-  assert.deepEqual(form.sets, modes.map((m) => [MODE_FIELD, m]), message + ': form.set calls')
+  const key = 'dsh-easy-prompt.session-mode.v1:s1'
+  const writes = form.storage?.writes?.filter(([writtenKey]) => writtenKey === key).map(([, value]) => value) ?? []
+  assert.deepEqual(writes.length === 0 ? [] : writes.slice(1), modes, message + ': session mode changes')
+  assert.deepEqual(form.sets.filter(([field]) => field === MODE_FIELD), [], message + ': the profile default is unchanged')
   assert.equal(form.unsets.length, 0, message + ': no unset')
   assert.equal(form.mutates.length, 0, message + ': no mutate')
 }
@@ -559,7 +585,7 @@ async function starOn(mode, formOpts = {}, bootOpts = {}) {
 
 // ================================================================ S1 opening
 
-slideTest('the mode bar shows only Standard, Plan, Argument and writes only newMode', async () => {
+slideTest('the mode bar shows Standard, Plan and Argument while preserving the profile default', async () => {
   const form = fakeForm({ value: { legacyPromptCompatibility: true, defaultMode: 'detailed', newMode: 'plan' } })
   const env = await boot({ form })
   const live = await mountStar(env)
@@ -570,23 +596,23 @@ slideTest('the mode bar shows only Standard, Plan, Argument and writes only newM
   await act(() => form.setValue('defaultMode', 'light'))
   assertShows(live, 'plan', 'changes to retired preferences do not select a mode')
   await act(() => form.setValue('newMode', 'standard'))
-  assertShows(live, 'standard', 'Standard is selected')
-  const standardPaths = glyphPaths(live.icon())
-  assert.equal(standardPaths.length, 3, 'Standard B draws a page, text lines and pen')
-  assert.match(standardPaths[0].props.d, /^M3\.2 1\.5h8/u)
-  assert.match(standardPaths[2].props.d, /l4-4 1\.5 1\.5/u)
+  assertShows(live, 'plan', 'a profile default update does not change the initialized session')
 
   await holdOpen(live)
-  assertOpen(live, 'standard', 'the bar starts on Standard')
+  assertOpen(live, 'plan', 'the bar starts on the session mode')
   const { segs } = readBar(live, 'mode bar')
   const icons = segs.map((segment) => segment.findByType('svg'))
   assert.ok(icons.every((icon) => !Object.hasOwn(icon.props, 'data-prompt-set')))
+  const standardPaths = glyphPaths(icons[0])
+  assert.equal(standardPaths.length, 3, 'Standard B draws a page, text lines and pen')
+  assert.match(standardPaths[0].props.d, /^M3\.2 1\.5h8/u)
+  assert.match(standardPaths[2].props.d, /l4-4 1\.5 1\.5/u)
   const argumentPaths = glyphPaths(icons[2])
   assert.equal(argumentPaths.length, 3, 'Argument G shows two inputs joining one conclusion')
   assert.match(argumentPaths[0].props.d, /M4 3\.2h2\.5l4\.2 4\.2/u)
   assert.match(argumentPaths[2].props.d, /M15 8a1\.5 1\.5/u)
-  await up(live, SLIDE.segmentPx * 2)
-  assertWrites(form, ['argument'], 'slide writes only newMode')
+  await up(live, SLIDE.segmentPx)
+  assertWrites(form, ['argument'], 'slide writes only the session mode')
   assertShows(live, 'argument', 'Argument after the slide')
   assert.equal(glyphPaths(live.icon()).length, 3, 'Argument G is shown on the composer star')
 
@@ -605,6 +631,121 @@ slideTest('SL-01 [BVA hold] a still press opens the bar at 300 ms, not at 299 ms
     await up(live)
     assertWrites(form, [], mode + ': released on the start segment')
   }
+})
+
+slideTest('HV-01 [State hover] mouse hover opens immediately; moving to the bar previews, then clicking commits', async () => {
+  const { live, form } = await starOn('standard')
+  await enter(live)
+  assertOpen(live, 'standard', 'mouse entered the star')
+  const { bar, segs } = readBar(live, 'hover bar')
+  assert.equal(bar.props['data-source'], 'hover', 'hover opening is distinguishable from a slide')
+  assert.equal(bar.props.role, ROLE.bar, 'the bar exposes a labeled button group')
+
+  await act(() => { segs[1].props.onPointerEnter(pointerEvent(live, 'pointerenter', PRESS.x, PRESS.y, { buttons: 0 })) })
+  assertOpen(live, 'plan', 'hover previews Plan')
+  assertShows(live, 'standard', 'hover does not persist the preview')
+  assertWrites(form, [], 'hover preview only')
+
+  await leave(live)
+  await advance(SLIDE.hoverCloseMs - 1)
+  const current = readBar(live, 'before entering portaled bar').bar
+  await act(() => { current.props.onPointerEnter() })
+  await advance(1)
+  assertOpen(live, 'plan', 'entering the portaled bar cancels close')
+
+  await withFetch(async (net) => {
+    const target = { closest: (selector) => selector === '.dsep-slide' ? {} : null }
+    const downEvent = { ...pointerEvent(live, 'pointerdown', PRESS.x, PRESS.y), target }
+    await act(() => { live.root().props.onPointerDown(downEvent) })
+    assertOpen(live, 'plan', 'pointerdown in the portaled bar does not become a star press')
+    await act(() => { segs[1].props.onClick() })
+    await settle()
+    assert.equal(net.improves().length, 0, 'selecting a mode does not invoke the star action')
+  })
+  assertClosed(live, 'mode selected')
+  assertShows(live, 'plan', 'click commits the hovered mode')
+  assertWrites(form, ['plan'], 'hover click commits once')
+})
+
+slideTest('HV-02 [EP touch] touch pointerenter does not open the bar; hold and slide remain available', async () => {
+  const { live, form } = await starOn('standard')
+  await enter(live, { pointerType: 'touch' })
+  assertClosed(live, 'touch pointerenter')
+  await down(live, { pointerType: 'touch' })
+  await advance(SLIDE.holdMs)
+  assertOpen(live, 'standard', 'touch hold still opens')
+  assert.equal(readBar(live, 'touch hold').bar.props['data-source'], 'slide')
+  await move(live, SLIDE.segmentPx, 0, { pointerType: 'touch' })
+  assertOpen(live, 'plan', 'touch slide previews Plan')
+  await up(live, SLIDE.segmentPx, 0, { pointerType: 'touch' })
+  assertShows(live, 'plan', 'touch release commits as before')
+  assertWrites(form, ['plan'], 'touch gesture persists only the selected session mode')
+})
+
+slideTest('HV-03 [State hover close] leaving the star and bar closes an unselected hover bar', async () => {
+  const { live, form } = await starOn('argument')
+  await enter(live, { pointerType: 'pen' })
+  assertOpen(live, 'argument', 'hover-capable pen opens')
+  await leave(live, { pointerType: 'pen' })
+  await advance(SLIDE.hoverCloseMs)
+  assertClosed(live, 'left without entering the bar')
+  assertWrites(form, [], 'dismissed hover does not change the mode')
+})
+
+slideTest('HV-04 [Regression] clicking the star after hovering still improves the draft', async () => {
+  const { live } = await starOn('plan')
+  await enter(live)
+  assertOpen(live, 'plan', 'hover revealed the bar')
+  await withFetch(async (net) => {
+    await down(live)
+    assertClosed(live, 'star press dismisses the hover bar')
+    await up(live)
+    await click(live, MOUSE_CLICK)
+    assert.equal(net.improves().length, 1, 'the star click is not swallowed by hover')
+  })
+})
+
+slideTest('HV-05 [Keyboard] hover mode buttons can receive focus, preview, and commit by activation', async () => {
+  const { live, form } = await starOn('standard')
+  await enter(live)
+  const { segs } = readBar(live, 'hover keyboard bar')
+  assert.ok(segs.every((seg) => seg.props.tabIndex === 0), 'hover mode buttons are keyboard reachable')
+  await act(() => { segs[2].props.onFocus() })
+  assertOpen(live, 'argument', 'focus previews Argument')
+  assertShows(live, 'standard', 'focus alone does not commit the session mode')
+  await act(() => { readBar(live, 'focused argument').segs[2].props.onClick() })
+  assertClosed(live, 'keyboard activation')
+  assertShows(live, 'argument', 'activation commits the focused mode')
+  assertWrites(form, ['argument'], 'keyboard activation writes the session mode once')
+})
+
+slideTest('HV-06 [Keyboard] focus can move inside the bar and leaving it closes the bar', async () => {
+  const live = await mountStar(await boot({ form: fakeForm() }))
+  await enter(live)
+  const bar = byClass(live.renderer.root, 'dsep-slide')[0]
+  const segments = byClass(live.renderer.root, 'dsep-slide-seg')
+  assert.ok(bar, 'the mode bar is open')
+  assert.equal(segments.length, 3, 'all modes are available to keyboard focus')
+  await act(() => segments[2].props.onFocus())
+  assertOpen(live, 'argument', 'keyboard focus previews its mode')
+  const inside = {}
+  const currentTarget = { contains: (target) => target === inside }
+  await act(() => bar.props.onBlur({ currentTarget, relatedTarget: inside }))
+  assertOpen(live, 'argument', 'moving focus between mode buttons keeps the bar open')
+  await act(() => bar.props.onBlur({ currentTarget, relatedTarget: null }))
+  await act(async () => { await clock.tick(181) })
+  assertClosed(live, 'focus leaves the mode bar')
+})
+
+slideTest('HV-07 [Scope] hovering the send segment does not open the mode bar', async () => {
+  const form = fakeForm({ value: { newMode: 'plan', refineAndSend: true } })
+  const live = await mountStar(await boot({ form }))
+  const send = byClass(live.renderer.root, 'dsep-send')[0]
+  assert.ok(send, 'the optional send segment is rendered')
+  assert.equal(typeof send.props.onPointerEnter, 'undefined', 'mode opening is scoped to the star, not the whole capsule')
+  assertClosed(live, 'send segment receives pointer')
+  await enter(live)
+  assertOpen(live, 'plan', 'hovering the star opens the bar')
 })
 
 slideTest('a hold or drag starting on the plane does not open the mode bar', async () => {
@@ -725,10 +866,12 @@ slideTest('SL-07 [EP press kind] button 1, button 2 or a non-primary pointer nev
   }
 })
 
-slideTest('SL-08 [EP availability] not switchable (no form / loading / unavailable / read-only): never opens by hold or slide, no write', async () => {
+slideTest('SL-08 [EP availability] not switchable (no form / loading / unavailable / read-only): never opens by hover, hold or slide, no write', async () => {
   for (const row of NOT_SWITCHABLE) {
     const form = row.form === undefined ? undefined : fakeForm(row.form)
     const live = await mountStar(await boot({ form }))
+    await enter(live)
+    assertClosed(live, row.name + ': hover')
     await holdOpen(live)
     assertClosed(live, row.name + ': held 300 ms')
     await up(live)
@@ -745,18 +888,22 @@ slideTest('SL-08 [EP availability] not switchable (no form / loading / unavailab
 
 // ================================================================ S2 rendering
 
-slideTest('SL-10 [EP structure] listbox; three option spans in order with data-mode, own svg, selection attributes; the thumb under the start', async () => {
+slideTest('SL-10 [EP structure] group; three mode buttons in order with data-mode, own svg, selection attributes; the thumb under the start', async () => {
   for (const mode of MODES) {
-    const { live } = await starOn(mode)
+    const { live, env } = await starOn(mode)
     await holdOpen(live)
     const { bar, segs, thumbs } = readBar(live, mode)
     assert.equal(bar.type, 'div', mode + ': the bar is a div')
-    assert.equal(bar.props.role, ROLE.bar, mode + ': role listbox')
+    assert.equal(bar.props.role, ROLE.bar, mode + ': role group')
+    assert.equal(bar.props['data-source'], 'slide', mode + ': long-press bar source')
+    assert.equal(bar.props['aria-label'], env.t('modeBarLabel'), mode + ': accessible name describes the current-session selector')
     assert.equal(segs.length, 3, mode + ': three segments')
     for (const seg of segs) {
       const own = seg.props['data-mode']
-      assert.equal(seg.type, 'span', own + ' segment is a span')
-      assert.equal(seg.props.role, ROLE.seg, own + ' segment has role option')
+      assert.equal(seg.type, 'button', own + ' segment is a native button')
+      assert.equal(seg.props.type, 'button', own + ' segment has button type')
+      assert.equal(seg.props['aria-disabled'], true, own + ' slide segment is announced as non-interactive')
+      assert.equal(seg.props.tabIndex, -1, own + ' slide segment is not a keyboard tab stop')
       const svgs = seg.findAll((n) => n.type === 'svg')
       assert.ok(svgs.length >= 1, own + ' segment has an svg icon')
       assert.equal(svgs[0].props['data-mode'], own, own + ' segment icon data-mode')
@@ -950,7 +1097,7 @@ slideTest('SL-34 [EP slide-opened selection] a bar opened by a slide selects by 
 
 // ================================================================ S5 release
 
-slideTest('SL-40 [State release on another segment] exactly one write, the star shows it at once (write pending), bar closed, click swallowed', async () => {
+slideTest('SL-40 [State release on another segment] one session-local selection, the star shows it immediately, bar closed, click swallowed', async () => {
   await withFetch(async (net) => {
     const { live, form } = await starOn('plan', { write: 'hold' })
     await holdOpen(live)
@@ -961,9 +1108,8 @@ slideTest('SL-40 [State release on another segment] exactly one write, the star 
     assertShows(live, 'standard', 'while the write is pending')
     await click(live, MOUSE_CLICK)
     assert.equal(net.improves().length, 0, 'the click after the release does not improve')
-    await act(() => { form.setValue(MODE_FIELD, 'standard'); form.held[0].resolve(true) })
-    await settle()
-    assertShows(live, 'standard', 'after the write landed')
+    assert.equal(form.getSnapshot().value.newMode, 'plan', 'profile default is unchanged')
+    assertShows(live, 'standard', 'session mode is selected synchronously')
     assertWrites(form, ['standard'], 'still one write')
   })
 })
@@ -1285,37 +1431,35 @@ slideTest('SL-70 [State consecutive] each gesture starts from the mode the previ
   })
 })
 
-slideTest('SL-71 [State pending write] a press while a write is pending starts from the pending mode', async () => {
-  const { live, form } = await starOn('standard', { write: 'hold' })
+slideTest('SL-71 [State local mode] each gesture starts from the session mode just selected, without writing the profile default', async () => {
+  const { live, form } = await starOn('standard')
   await holdOpen(live)
   await move(live, 88, 0)
   await up(live, 88, 0)
-  assertShows(live, 'plan', 'first write pending')
+  assertShows(live, 'plan', 'first session selection')
   await holdOpen(live)
-  assertOpen(live, 'plan', 'second press starts on the pending plan')
+  assertOpen(live, 'plan', 'second press starts on the session plan')
   assertPlacement(live, { left: 364, bottom: 800 - STAR_TOP + 8, originX: 136 }, 'placed for start index 1')
   await move(live, 88, 0)
-  assertOpen(live, 'argument', 'one segment right of the pending mode')
+  assertOpen(live, 'argument', 'one segment right of the session mode')
   await up(live, 88, 0)
   assertWrites(form, ['plan', 'argument'], 'two writes')
-  assertShows(live, 'argument', 'second write pending')
-  await act(() => { form.setValue(MODE_FIELD, 'argument'); for (const w of form.held) w.resolve(true) })
-  await settle()
-  assertShows(live, 'argument', 'both writes landed')
+  assertShows(live, 'argument', 'second session selection')
+  assert.equal(form.getSnapshot().value.newMode, 'standard', 'profile default remains Standard')
 })
 
-slideTest('SL-72 [State write fails] a write resolving false or rejecting reverts the star; the next bar starts from the snapshot mode', async () => {
-  for (const write of ['false', 'reject']) {
-    const { live, form } = await starOn('plan', { write })
-    await holdOpen(live)
-    await move(live, -88, 0)
-    await up(live, -88, 0)
-    assertWrites(form, ['standard'], write)
-    assertShows(live, 'plan', write + ': back to the snapshot')
-    await holdOpen(live)
-    assertOpen(live, 'plan', write + ': the next bar starts on plan')
-    await up(live)
-  }
+slideTest('SL-72 [State default update] an external profile-default update does not override the initialized session mode', async () => {
+  const { live, form } = await starOn('plan')
+  await holdOpen(live)
+  await move(live, -88, 0)
+  await up(live, -88, 0)
+  assertShows(live, 'standard', 'session mode changed')
+  await act(() => { form.setValue(MODE_FIELD, 'argument') })
+  assertShows(live, 'standard', 'current session retains its selected mode')
+  assert.equal(form.getSnapshot().value.newMode, 'argument', 'profile default updated independently')
+  await holdOpen(live)
+  assertOpen(live, 'standard', 'the next bar still starts from the session mode')
+  await up(live)
 })
 
 // ================================================================ S10 still true

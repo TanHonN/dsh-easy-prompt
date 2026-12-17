@@ -3,7 +3,7 @@
  *
  * ## Material: a plain capsule in the host's own design tokens
  *
- * A click improves; holding or sliding the star opens the mode bar (mode.ts), and at rest only the
+ * A click improves; hover, holding or sliding the star opens the mode bar (mode.ts), and at rest only the
  * glyph shows the mode, so the button carries no visible switch, hover expansion, glow or animated
  * light. It reuses the host's `--dsw-alias-*`
  * tokens (border, label, hover background — the same ones the composer toolbar uses)
@@ -109,18 +109,22 @@ export const css = [
   '.dsep-root[data-mode]{touch-action:pan-y;-webkit-touch-callout:none}',
 
   /* ---------- the mode bar (page body, fixed above the star) ---------- */
-  // mode.ts sets left/bottom (kept inside the window) and the transform origin (the press point).
-  // It takes no pointer input: the star holds the pointer while it is open.
+  // mode.ts sets left/bottom (kept inside the window) and the transform origin (the trigger point).
+  // Slide mode leaves pointer input with the star; hover mode enables buttons in the portaled bar.
   '.dsep-slide{position:fixed;z-index:' + SLIDE_Z_INDEX + ';display:flex;box-sizing:border-box;width:' + String(SLIDE_BAR_WIDTH_PX) + 'px;',
   'height:' + String(SLIDE.heightPx) + 'px;padding:' + String(SLIDE_PAD_PX) + 'px;border:' + String(SLIDE.borderPx) + 'px solid var(--dsw-alias-border-l2);border-radius:999px;',
   'background:var(--dsw-alias-bg-elevated,var(--dsw-alias-bg-base));box-shadow:' + BUBBLE_SHADOW + ';color:var(--dsw-alias-label-secondary);',
   'font-size:12px;line-height:1;pointer-events:none;user-select:none;animation:dsep-slide-in ' + SLIDE_OPEN + '}',
+  '.dsep-slide[data-source="hover"]{pointer-events:auto}',
   // Offsets of an absolute child start inside the border, so the padding alone lines the thumb up
   // with the segments.
   '.dsep-slide-thumb{position:absolute;top:' + String(SLIDE_PAD_PX) + 'px;bottom:' + String(SLIDE_PAD_PX) + 'px;left:' + String(SLIDE_PAD_PX) + 'px;',
   'width:' + String(SLIDE.segmentPx) + 'px;border-radius:999px;background:' + HOVER_BG + ';transition:transform ' + SLIDE_THUMB_MOVE + '}',
   '.dsep-slide-seg{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;',
-  'width:' + String(SLIDE.segmentPx) + 'px;white-space:nowrap;transition:color .12s}',
+  'width:' + String(SLIDE.segmentPx) + 'px;white-space:nowrap;transition:color .12s;border:0;outline:none;padding:0;margin:0;',
+  'background:transparent;color:inherit;font:inherit;appearance:none;cursor:default}',
+  '.dsep-slide[data-source="hover"] .dsep-slide-seg{cursor:pointer}',
+  '.dsep-slide-seg:focus-visible{box-shadow:' + FOCUS_RING + '}',
   '.dsep-slide-seg[data-selected="true"]{color:var(--dsw-alias-label-primary);font-weight:500}',
   '.dsep-slide-icon{width:14px;height:14px;flex:none;display:block}',
 

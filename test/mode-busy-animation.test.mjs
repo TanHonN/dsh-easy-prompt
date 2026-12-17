@@ -181,7 +181,7 @@ function fakeForm(opts = {}) {
     getSnapshot: () => snap,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
     set(field, next) {
-      // The first-use window's profile record has its own log, so `sets` stays the mode writes.
+      // Keep all profile writes separately visible; tests distinguish onboarding from the default.
       if (field === ONBOARDING_FIELD) {
         form.onboardingSets.push(next)
         if (form.onboardingWrite === 'reject') return Promise.reject(new Error('write rejected'))
@@ -649,7 +649,7 @@ slideTest('BA-12 [State idle->busy->done error] per mode: the star is back with 
   })
 })
 
-slideTest('BA-13 [State idle switch -> busy] after a hold + slide switch while idle, a rewrite runs the new mode animation only', async () => {
+slideTest('BA-13 [State idle switch -> busy] after a session-local hold + slide, a rewrite runs only the new mode animation', async () => {
   await withFetch(async (net) => {
     for (const [start, dx, target] of [['plan', SLIDE.segmentPx, 'argument'], ['plan', -SLIDE.segmentPx, 'standard'], ['argument', -2 * SLIDE.segmentPx, 'standard'], ['standard', SLIDE.segmentPx, 'plan']]) {
       const { live, form } = await starOn(start)
@@ -659,7 +659,8 @@ slideTest('BA-13 [State idle switch -> busy] after a hold + slide switch while i
       await move(live, dx, 0)
       await up(live, dx, 0)
       await click(live, MOUSE_CLICK) // the click ending the gesture is swallowed
-      assert.deepEqual(form.sets, [[MODE_FIELD, target]], start + '->' + target + ': one write')
+      assert.deepEqual(form.sets.filter(([field]) => field === MODE_FIELD), [], start + '->' + target + ': no profile default write')
+      assert.equal(form.getSnapshot().value.newMode, start, start + '->' + target + ': configured default is unchanged')
       assertShows(live, target, start + '->' + target + ' idle')
       assert.equal(busyOf(live), 'false', 'idle after the switch')
       const before = net.improves().length

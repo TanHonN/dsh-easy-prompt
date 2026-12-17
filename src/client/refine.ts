@@ -10,7 +10,7 @@ import { splitCommand } from '../command.js'
 import type { TFn } from './locales.js'
 import { isAbort, postImprove, type ApiResponse } from './api.js'
 import { MODE_VALUES, isOneOf, type Mode } from '../settings-fields.js'
-import { refineAndSendEnabled } from './mode.js'
+import { refineAndSendEnabled } from './mode-state.js'
 import { clear, nativeQuestionsAvailable, notify, recordRefineSuccess, storeFor, type DraftBaseline, type InputActionsFace, type SendIntent } from './store.js'
 
 /**

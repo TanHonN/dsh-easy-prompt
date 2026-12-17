@@ -241,7 +241,7 @@ test('clicking posts the draft and writes the enhanced text back', async () => {
     assert.equal(calls.length, 1)
     assert.equal(calls[0].url, '/dsh-easy-prompt/api/improve')
     assert.equal(calls[0].body.sessionId, 's1')
-    assert.equal(calls[0].body.mode, undefined, 'the host reads the mode from the plugin settings')
+    assert.equal(calls[0].body.mode, 'standard', 'the new session starts in its configured default mode')
     assert.equal(calls[0].body.text, '把那个接口加上限流')
     assert.equal(written, '为登录接口增加按 IP 的限流，每分钟 60 次。')
   } finally {

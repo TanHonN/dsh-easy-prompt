@@ -2,12 +2,14 @@
 import React from 'react'
 import { splitCommand } from '../command.js'
 import type { TFn } from './locales.js'
-import { useModeSlide, useModeState } from './mode.js'
+import { useModeSlide } from './mode.js'
+import { useModeState } from './mode-state.js'
 import { SlideBar } from './mode-views.js'
 import { claimOnboarding, dismissOnboarding } from './onboarding.js'
-import { applyRefine, cancelRefine, draftBaseline, draftMatches, failedIterate, isPlainMessage, iterateRefine, retryRefine, revertRefine, runImprove } from './refine.js'
+import { applyRefine, cancelRefine, draftBaseline, failedIterate, isPlainMessage, iterateRefine, retryRefine, revertRefine, runImprove } from './refine.js'
+import { useMountedRefineResult } from './mounted-refine-result.js'
 import { useComposerShortcut } from './shortcut.js'
-import { clear, hasNativeQuestion, refineNavigationRevision, shouldRevokeSendIntentOnUnmount, storeFor, type AttachmentSerializer, type DraftBaseline, type InputActionsFace, type SessionState } from './store.js'
+import { clear, storeFor, type AttachmentSerializer, type InputActionsFace } from './store.js'
 import { autoInspiration, clickInspiration, closeOnEdit, dismissInspiration, doubtInspiration, retireInspiration } from './inspiration.js'
 import { capsuleButton, InspirationIcon, keepComposerFocus, ModeIcon, SendIcon } from './ui-controls.js'
 import { useSessionState } from './use-session-state.js'
@@ -55,90 +57,6 @@ function readAttachmentIds(props: SeatProps): readonly string[] {
     return Array.isArray(ids) ? ids : NO_ATTACHMENTS
   })
   return Array.isArray(value) ? value as readonly string[] : NO_ATTACHMENTS
-}
-
-/** A result that was written and still needs confirmation from the mounted input snapshot. */
-interface WrittenResult {
-  draft: DraftBaseline
-  navigationRevision: number
-}
-
-/** Bridge the mounted composer to sibling slots and apply pending refinements in it. */
-function useMountedRefineResult({
-  state, sessionId, actions, serializeAttachments, draft, revision, attachmentIds, frozen, canSend,
-}: {
-  state: SessionState | null
-  sessionId: string | undefined
-  actions: InputActionsFace | null
-  serializeAttachments: AttachmentSerializer | undefined
-  draft: string
-  revision: number | undefined
-  attachmentIds: readonly string[]
-  frozen: boolean
-  canSend: boolean
-}): { pending: boolean; conflict: boolean } {
-  const pending = state?.phase === 'pending'
-  const conflict = pending && !draftMatches(state.baseline, draft, revision, attachmentIds, actions)
-
-  // Sibling slots can use the mounted composer for prompts and failure Retry. A
-  // request that outlives this slot keeps its baseline, never these mutable input actions.
-  React.useLayoutEffect(() => {
-    if (state === null) return undefined
-    state.actions = actions
-    state.attachmentIds = attachmentIds
-    state.serialize = serializeAttachments ?? null
-    return () => {
-      if (state.actions !== actions) return
-      state.actions = null
-      state.attachmentIds = NO_ATTACHMENTS
-      state.serialize = null
-    }
-  }, [state, actions, attachmentIds, serializeAttachments])
-
-  const writtenResult = React.useRef<WrittenResult | null>(null)
-  React.useLayoutEffect(() => () => {
-    writtenResult.current = null
-    // Navigating to another session preserves this one-shot send; leaving the session surface revokes it.
-    if (state?.sendIntent != null && state.baseline?.owner?.deref() === actions
-      && !hasNativeQuestion(sessionId) && shouldRevokeSendIntentOnUnmount(sessionId)) {
-      state.sendIntent.eligible = false
-    }
-  }, [state, actions, sessionId])
-
-  React.useLayoutEffect(() => {
-    if (state === null || sessionId === undefined || actions === null) return
-    const navigationRevision = refineNavigationRevision(sessionId)
-
-    // This layout pass consumes the previous write record, even when the host snapshot does not match.
-    const written = writtenResult.current
-    writtenResult.current = null
-    if (written !== null && written.navigationRevision === navigationRevision && canSend
-      && state.phase === 'done' && state.actions === actions && written.draft.owner?.deref() === actions
-      && draftMatches(written.draft, draft, revision, attachmentIds, actions)
-      && actions.captureInsertion?.().draftRev === revision) {
-      // DSH owns admission, queueing and failure UI.
-      actions.submit?.()
-    }
-
-    const intent = state.sendIntent
-    if (intent !== null && (!canSend
-      || state.baseline?.owner?.deref() !== actions || !draftMatches(state.baseline, draft, revision, attachmentIds, actions))) {
-      intent.eligible = false
-    }
-    if (!pending || conflict || frozen) return
-
-    // Write the pending result now; only a subsequent host snapshot can confirm it for submission.
-    const enhanced = state.enhanced
-    const sendAfterWrite = intent?.eligible === true && isPlainMessage(enhanced)
-    if (!applyRefine(sessionId, draft, revision, actions)) return
-    if (!sendAfterWrite || navigationRevision === undefined) return
-    const writtenRevision = actions.captureInsertion?.().draftRev
-    if (writtenRevision !== undefined) {
-      writtenResult.current = { draft: draftBaseline(enhanced, writtenRevision, attachmentIds, actions), navigationRevision }
-    }
-  }, [state, sessionId, actions, pending, conflict, frozen, draft, revision, attachmentIds, canSend])
-
-  return { pending, conflict }
 }
 
 /** What the session's agent is doing, as far as inspiration prompts care. */
@@ -191,8 +109,8 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
   const t = props.t
   const sessionId = props.sessionId
   useSessionState(sessionId)
-  const modeState = useModeState()
-  const slide = useModeSlide()
+  const modeState = useModeState(sessionId)
+  const slide = useModeSlide(sessionId)
   const draft = readDraft(props)
   const attachmentIds = readAttachmentIds(props)
   const rawRevision = props.useInput?.((input) => (input as { draftRev?: unknown } | null)?.draftRev)
@@ -238,6 +156,7 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     dismissOnboarding()
     const baseline = draftBaseline(draft, revision, attachmentIds, actions)
     runImprove(sessionId, draft, baseline, t, {
+      mode: modeState.mode,
       sendIntent: { eligible: true },
     })
   }
@@ -257,8 +176,8 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
       clickInspiration(sessionId, t, noReplyYet)
       return
     }
-    runImprove(sessionId, draft, draftBaseline(draft, revision, attachmentIds, actions), t)
-  }, [sessionId, actions, draft, revision, attachmentIds, t, slide.endsSlide, isDisabled, busy, noReplyYet])
+    runImprove(sessionId, draft, draftBaseline(draft, revision, attachmentIds, actions), t, { mode: modeState.mode })
+  }, [sessionId, actions, draft, revision, attachmentIds, t, modeState.mode, slide.endsSlide, isDisabled, busy, noReplyYet])
 
   // The prompts belong to an empty composer: typing (or sending) closes them. Rechecked when the
   // popover opens too: a reply that lands after the user started typing must not leave it open.
@@ -361,8 +280,9 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     )
   }
 
-  // Holding the main button or sliding it sideways opens the mode bar (see mode.ts).
-  // The capsule around the button keeps the pointer for the rest of the slide.
+  // Hover opens a clickable mode bar on mouse/pen; holding or sliding keeps the touch interaction
+  // (see mode.ts). The capsule around the button keeps the pointer for the rest of a slide.
+  const { onPointerEnter: openModeBarOnStar, ...pointerHandlers } = slide.handlers
   return React.createElement('div', {
     ref: rootRef,
     className: 'dsep-root',
@@ -375,10 +295,12 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     // A draft the star can act on: its rim turns blue, so it reads as active in its other role
     // (refine rather than inspiration prompts; user decision). Not while it is disabled.
     'data-armed': !inspirationMode && !isDisabled ? 'true' : undefined,
-    ...slide.handlers,
+    ...pointerHandlers,
     onPointerDown: (event: React.PointerEvent<HTMLElement>): void => {
       const target = event.target as Element | undefined
-      if (!busy && !target?.closest?.('.dsep-send')) slide.handlers.onPointerDown(event)
+      const inSend = target?.closest?.('.dsep-send')
+      const inModeBar = target?.closest?.('.dsep-slide')
+      if (!busy && !inSend && !inModeBar) slide.handlers.onPointerDown(event)
     },
   },
   React.createElement('button', {
@@ -390,6 +312,8 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     'aria-expanded': inspirationMode ? inspirationOpen : undefined,
     'data-mode': modeState.mode,
     title,
+    onPointerEnter: openModeBarOnStar,
+    onPointerLeave: slide.hover.onPointerLeave,
     onClick,
   },
   inspirationMode ? InspirationIcon(inspirationOpen) : ModeIcon('dsep-icon', modeState.mode),
@@ -403,6 +327,6 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     title: t('buttonSend'),
     onClick: onSend,
   }, SendIcon()) : null,
-  slide.bar !== null ? SlideBar({ view: slide.bar, t }) : null,
+  slide.bar !== null ? SlideBar({ view: slide.bar, t, hover: slide.hover }) : null,
   )
 }

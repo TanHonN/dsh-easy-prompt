@@ -57,7 +57,7 @@ const STEP_MIN_PX = SEGMENT_PX / 2
 /** A drag of one segment: one step toward standard (left) or argument (right). */
 const DRAG_PX = SEGMENT_PX
 const HINT_KEY = { standard: 'modeStandardHint', plan: 'modePlanHint', argument: 'modeArgumentHint' }
-const LOCALE_KEYS = ['starDragHintGeneric', 'settingsModeDragHintGeneric', 'modeStandard', 'modePlan', 'modeArgument', 'onboardingTitle', 'onboardingDragGeneric', 'onboardingDefault', 'onboardingSettings', 'onboardingDismiss', 'onboardingClose']
+const LOCALE_KEYS = ['starDragHintGeneric', 'settingsModeDragHintGeneric', 'modeBarLabel', 'modeStandard', 'modePlan', 'modeArgument', 'onboardingTitle', 'onboardingDragGeneric', 'onboardingDefault', 'onboardingSettings', 'onboardingDismiss', 'onboardingClose']
 const KEY = { drag: 'onboardingDragGeneric', dismiss: 'onboardingDismiss', close: 'onboardingClose', settingsHint: 'settingsModeDragHintGeneric' }
 const DRAFT = '把那个接口加上限流'
 const REFINED = '为登录接口增加按 IP 的限流，每分钟 60 次。'
@@ -104,10 +104,12 @@ function windowTimers() {
 /** A working localStorage; reuse the same object across loads to simulate a reload. */
 function memoryStorage() {
   const entries = new Map()
+  const writes = []
   return {
     entries,
+    writes,
     getItem: (k) => (entries.has(String(k)) ? entries.get(String(k)) : null),
-    setItem: (k, v) => { entries.set(String(k), String(v)) },
+    setItem: (k, v) => { const key = String(k); const value = String(v); entries.set(key, value); writes.push([key, value]) },
     removeItem: (k) => { entries.delete(String(k)) },
     clear: () => { entries.clear() },
     key: (i) => [...entries.keys()][i] ?? null,
@@ -182,7 +184,7 @@ function fakeForm(opts = {}) {
     getSnapshot: () => snap,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
     set(field, next) {
-      // The first-use window's profile record has its own log, so `sets` stays the mode writes.
+      // Keep all profile writes separately visible; tests distinguish onboarding from the default.
       if (field === ONBOARDING_FIELD) {
         form.onboardingSets.push(next)
         if (form.onboardingWrite === 'reject') return Promise.reject(new Error('write rejected'))
@@ -278,6 +280,7 @@ const REMOTE_SESSION_FACE = { modelCatalog: async () => ({ ok: true, value: { gr
  * uiSession is never served, so no composer-seat entry exists.
  */
 async function boot({ form, deferred = false, storage = memoryStorage(), primitives = fakePrimitives() } = {}) {
+  if (form !== undefined) form.storage = storage
   const module = await loadClient({ storage, primitives })
   const service = form === undefined ? undefined : configFormsService(form)
   const env = { module, form, storage, primitives, registered: [], seats: [], locales: {}, injected: [], served: service !== undefined && !deferred, pending: [], disposers: [] }
@@ -351,7 +354,11 @@ async function mountOverlays(env, sessionId = 's1') {
   for (const entry of env.registered.filter((r) => r.options.name === SLOT.overlay)) {
     renderers.push(await create(entry.component, seatProps(env, entry, sessionId, live, { setDraft() {} })))
   }
-  return { renderers, dialogs: () => renderers.flatMap((r) => byClass(r.root, 'dsep-onboard')) }
+  return {
+    renderers,
+    dialogs: () => renderers.flatMap((r) => byClass(r.root, 'dsep-onboard')),
+    unmount: () => act(() => { for (const renderer of renderers) renderer.unmount() }),
+  }
 }
 
 /** Mount the plugin settings section with a reactive settings hook, as the host does. */
@@ -411,7 +418,7 @@ function stubFetch({ hold = false } = {}) {
   const sent = []
   const original = globalThis.fetch
   globalThis.fetch = (url, init = {}) => {
-    sent.push({ url: String(url), signal: init.signal })
+    sent.push({ url: String(url), body: init.body, signal: init.signal })
     if (!hold) return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, text: REFINED, meta: META }) })
     return new Promise((_resolve, reject) => {
       init.signal?.addEventListener?.('abort', () => reject(Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' })), { once: true })
@@ -431,9 +438,12 @@ function assertShows(live, mode, message) {
   assert.equal(Object.hasOwn(live.icon().props, 'data-prompt-set'), false, message + ': no prompt-set marker')
 }
 
-/** Every write went through form.set(newMode, ...), with exactly these values in order. */
+/** Session mode writes go to localStorage; the profile's newMode default stays untouched. */
 function assertWrites(form, modes, message) {
-  assert.deepEqual(form.sets.map(([field, value]) => [field, value]), modes.map((m) => [MODE_FIELD, m]), message + ': form.set calls')
+  const key = 'dsh-easy-prompt.session-mode.v1:s1'
+  const writes = form.storage?.writes?.filter(([writtenKey]) => writtenKey === key).map(([, value]) => value) ?? []
+  assert.deepEqual(writes.length === 0 ? [] : writes.slice(1), modes, message + ': session mode changes')
+  assert.deepEqual(form.sets.filter(([field]) => field === MODE_FIELD), [], message + ': the profile default is not changed by this session')
   assert.equal(form.unsets.length, 0, message + ': no unset')
   assert.equal(form.mutates.length, 0, message + ': no mutate')
 }
@@ -648,9 +658,9 @@ test('MS-12 [State leave] up then leave is one drag = one step; leave then up is
   await act(() => { handler(b, 'onPointerLeave')(at(DRAG_PX, 0)) })
   await act(() => { handler(b, 'onPointerUp')(at(DRAG_PX, 0)) })
   await settle()
-  assert.ok(leaveFirst.sets.length <= 1, 'one drag writes at most once: ' + JSON.stringify(leaveFirst.sets))
-  assertWrites(leaveFirst, leaveFirst.sets.length === 0 ? [] : ['argument'], 'leave then up')
-  assertShows(b, leaveFirst.sets.length === 0 ? MID_MODE : 'argument', 'leave then up')
+  const selected = leaveFirst.storage.entries.get('dsh-easy-prompt.session-mode.v1:s1')
+  assertWrites(leaveFirst, selected === 'argument' ? ['argument'] : [], 'leave then up')
+  assertShows(b, selected === 'argument' ? 'argument' : MID_MODE, 'leave then up')
 
   // Below the threshold nothing happens, whatever the order.
   const short = fakeForm()
@@ -670,79 +680,111 @@ test('MS-13 [State sequence] standard -right-> plan -right-> argument -right-> (
   for (const [dx, shows] of steps) {
     await drag(live, dx)
     assertShows(live, shows, 'step to ' + shows)
-    assert.equal(form.getSnapshot().value.newMode, shows, 'the saved mode follows')
+    assert.equal(form.getSnapshot().value.newMode, 'standard', 'the configured default does not follow session switches')
   }
   assertWrites(form, ['plan', 'argument', 'plan'], 'the end-of-range drag writes nothing')
 })
 
 // ================================================================ star: in-flight writes (R3)
 
-test('MS-14 [State in flight] the star shows the new mode at once; a second quick drag steps from it', T, async () => {
+test('MS-14 [State consecutive] the star shows a session mode immediately; a second quick drag steps from it', T, async () => {
   const form = fakeForm({ value: { newMode: 'standard' }, write: 'hold' })
   const live = await mountStar(await boot({ form }))
   await drag(live, DRAG_PX)
-  assertShows(live, 'plan', 'first write pending')
+  assertShows(live, 'plan', 'first session selection')
   await drag(live, DRAG_PX)
-  assertShows(live, 'argument', 'second write pending: stepped from plan, not from the saved standard')
+  assertShows(live, 'argument', 'second session selection starts from plan')
   assertWrites(form, ['plan', 'argument'], 'two quick drags')
-  // The host folds the writes in.
-  await act(() => { form.setValue(MODE_FIELD, 'argument'); for (const w of form.held) w.resolve(true) })
-  await settle()
-  assertShows(live, 'argument', 'after both writes landed')
+  assert.equal(form.getSnapshot().value.newMode, 'standard', 'the profile default is unchanged')
 })
 
-test('MS-15 [State write fails] a write resolving false or rejecting returns the star to the snapshot mode', T, async () => {
-  const rows = [
-    { name: 'pending, then false', write: 'hold', finish: (f) => f.held[0].resolve(false) },
-    { name: 'pending, then rejected', write: 'hold', finish: (f) => f.held[0].reject(new Error('write denied')) },
-    { name: 'false at once', write: 'false' },
-    { name: 'rejected at once', write: 'reject' },
-  ]
-  for (const row of rows) {
-    const form = fakeForm({ write: row.write })
-    const live = await mountStar(await boot({ form }))
+test('MS-15 [State storage denied] the current session still switches in memory without changing the profile default', T, async () => {
+  for (const storage of [throwingStorage(), STORAGE_GETTER_THROWS]) {
+    const form = fakeForm({ value: { newMode: 'plan' } })
+    const live = await mountStar(await boot({ form, storage }))
     await drag(live, DRAG_PX)
-    assertWrites(form, ['argument'], row.name)
-    if (row.finish !== undefined) {
-      assertShows(live, 'argument', row.name + ': while pending')
-      await act(() => { row.finish(form) })
-      await settle()
-    }
-    assertShows(live, MID_MODE, row.name + ': back to the snapshot')
+    assertShows(live, 'argument', 'session selection survives denied local storage in this page')
+    assert.equal(form.getSnapshot().value.newMode, 'plan', 'profile default remains plan')
+    assert.deepEqual(form.sets, [], 'session selection never writes the profile form')
   }
 })
 
-test('MS-16 [State write lands] a successful write folded in by the host keeps the mode; later snapshots still win', T, async () => {
-  const form = fakeForm({ write: 'hold' })
+test('MS-16 [State default change] a profile default change applies only to a new session', T, async () => {
+  const form = fakeForm({ value: { newMode: 'plan' } })
   const live = await mountStar(await boot({ form }))
   await drag(live, DRAG_PX)
-  await act(() => { form.setValue(MODE_FIELD, 'argument'); form.held[0].resolve(true) })
-  await settle()
-  assertShows(live, 'argument', 'folded in')
+  assertShows(live, 'argument', 'current session selection')
   await act(() => { form.setValue(MODE_FIELD, 'standard') })
-  assertShows(live, 'standard', 'a later snapshot change after the write')
+  assertShows(live, 'argument', 'current session selection survives default change')
+  const newSession = await mountStar(await boot({ form: fakeForm({ value: { newMode: 'standard' } }) }), 's2')
+  assertShows(newSession, 'standard', 'new session starts with the updated default')
 })
 
 // ================================================================ star: sync (R4)
 
-test('MS-17 [State sync] snapshot changes (settings page, other sessions) update every star, icon included', T, async () => {
+test('MS-17 [State isolation] session choices stay independent and profile changes only affect new sessions', T, async () => {
   const glyphs = await learnGlyphs()
-  const form = fakeForm()
+  const form = fakeForm({ value: { newMode: 'argument' } })
   const env = await boot({ form })
   const s1 = await mountStar(env, 's1')
   const s2 = await mountStar(env, 's2')
-  for (const mode of ['standard', 'argument', 'plan']) {
-    await act(() => { form.setValue(MODE_FIELD, mode) })
-    for (const live of [s1, s2]) {
-      assertShows(live, mode, 'external save of ' + mode)
-      assert.equal(glyph(live.icon()), glyphs[mode], 'the ' + mode + ' icon')
-    }
-  }
-  await act(() => { form.setValue(MODE_FIELD, 'bogus') })
-  assertShows(s1, 'standard', 'an invalid saved value')
-  // A drag in one session reaches the other through the shared snapshot.
+  assertShows(s1, 'argument', 'session one inherits profile default')
+  assertShows(s2, 'argument', 'session two inherits profile default')
+  await drag(s1, -DRAG_PX)
+  assertShows(s1, 'plan', 'changed session shows selected mode')
+  assertShows(s2, 'argument', 'other session is unchanged')
+  assert.equal(form.getSnapshot().value.newMode, 'argument', 'profile default is unchanged')
+  assert.equal(glyph(s2.icon()), glyphs.argument, 'other session keeps the matching icon')
+  await act(() => { form.setValue(MODE_FIELD, 'standard') })
+  assertShows(s1, 'plan', 'current session choice survives default change')
+  assertShows(s2, 'argument', 'existing session keeps its captured initial mode')
+  const s3 = await mountStar(env, 's3')
+  assertShows(s3, 'standard', 'new session uses changed default')
+  assert.equal(glyph(s3.icon()), glyphs.standard, 'new session icon follows default')
   await drag(s1, DRAG_PX)
-  assertShows(s2, 'plan', 'the other session follows the drag')
+  assertShows(s1, 'argument', 'the first session can switch again')
+  assertShows(s2, 'argument', 'the second session remains independent')
+})
+
+test('MS-17b [State request] a rewrite sends the active session mode rather than the profile default', T, async () => {
+  const form = fakeForm({ value: { newMode: 'argument' } })
+  const env = await boot({ form })
+  const first = await mountStar(env, 's1')
+  const second = await mountStar(env, 's2')
+  await drag(first, -DRAG_PX)
+  assertShows(first, 'plan', 'session one selected Plan')
+  assertShows(second, 'argument', 'session two remains on the default')
+
+  const net = stubFetch()
+  try {
+    await click(first, MOUSE_CLICK) // the click paired with the slide is swallowed
+    await click(first, MOUSE_CLICK) // a subsequent ordinary click starts the rewrite
+    const [request] = net.improves()
+    assert.ok(request, 'one rewrite request was sent')
+    assert.equal(JSON.parse(request.body).mode, 'plan', 'the request uses this session’s mode')
+    assert.equal(form.getSnapshot().value.newMode, 'argument', 'the profile default remains unchanged')
+  } finally { net.restore() }
+})
+
+test('MS-17c [State onboarding] each session highlights its own mode in the onboarding window', T, async () => {
+  const env = await boot({ form: fakeForm({ value: { newMode: 'argument' } }) })
+  const first = await mountStar(env, 's1')
+  const second = await mountStar(env, 's2')
+  await drag(first, -DRAG_PX)
+  await settle()
+  const firstOverlay = await mountOverlays(env, 's1')
+  const secondOverlay = await mountOverlays(env, 's2')
+  try {
+    await settle()
+    const activeMode = (dialog) => dialog.findAll((node) => node.props.className === 'dsep-onboard-mode' && node.props['data-active'] === 'true').map((node) => node.props['data-mode'])
+    assert.deepEqual(activeMode(firstOverlay.dialogs()[0]), ['plan'], 'session one shows its selected mode')
+    assert.deepEqual(activeMode(secondOverlay.dialogs()[0]), ['argument'], 'session two shows its own mode')
+  } finally {
+    await firstOverlay.unmount()
+    await secondOverlay.unmount()
+    await first.unmount()
+    await second.unmount()
+  }
 })
 
 test('MS-18 [State availability] loading -> ready+writable -> read-only -> writable -> unavailable', T, async () => {
@@ -786,32 +828,36 @@ test('MS-19 [State late service] configForms provided after the star mounted: St
   assertWrites(form, ['plan'], 'once provided')
 })
 
-test('MS-20 [State withdrawn service] when configForms goes away the star shows Standard and a drag writes nothing', T, async () => {
+test('MS-20 [State withdrawn service] when configForms goes away the saved session mode remains visible and cannot be changed', T, async () => {
   const form = fakeForm({ value: { newMode: 'argument' } })
   const env = await boot({ form })
   const live = await mountStar(env)
   assertShows(live, 'argument', 'served')
   await env.withdraw()
   await settle()
-  assertShows(live, 'standard', 'withdrawn')
+  assertShows(live, 'argument', 'withdrawn retains this session mode')
   await drag(live, -DRAG_PX)
   assertWrites(form, [], 'withdrawn')
 })
 
-test('MS-21 [State reload] the icon matches the mode after a drag and after a reload with the mode saved', T, async () => {
+test('MS-21 [State reload] the icon and session mode survive client reload without modifying the default', T, async () => {
   const glyphs = await learnGlyphs()
   const first = fakeForm()
-  const live1 = await mountStar(await boot({ form: first }))
+  const storage = memoryStorage()
+  const live1 = await mountStar(await boot({ form: first, storage }))
   await drag(live1, -DRAG_PX)
   assertWrites(first, ['standard'], 'the drag')
   assertShows(live1, 'standard', 'after the drag')
   const afterDrag = glyph(live1.icon())
   assert.equal(afterDrag, glyphs.standard, 'the standard icon after the drag')
+  assert.equal(first.getSnapshot().value.newMode, MID_MODE, 'profile default stays Plan')
 
-  // Reload: a fresh bundle whose ConfigForm already holds the saved mode.
-  const live2 = await mountStar(await boot({ form: fakeForm({ value: { ...first.getSnapshot().value } }) }))
+  // Reload: a fresh bundle reads session storage while the profile default remains Plan.
+  const second = fakeForm({ value: { ...first.getSnapshot().value } })
+  const live2 = await mountStar(await boot({ form: second, storage }))
   assertShows(live2, 'standard', 'after a reload')
   assert.equal(glyph(live2.icon()), afterDrag, 'the same standard icon after the reload')
+  assert.equal(second.getSnapshot().value.newMode, MID_MODE, 'reload leaves the profile default alone')
 })
 
 test('MS-22 [EP primitives absent] without the primitives module (no settings section) the star still shows and switches the mode', T, async () => {
@@ -1026,7 +1072,8 @@ test('MS-48 [EP storage unavailable] storage methods throwing, or the storage ge
     await settle()
     assert.deepEqual(form.onboardingSets, [true], name + ': recorded in the profile')
     await drag(live, DRAG_PX)
-    assertWrites(form, ['argument'], name + ': drag still switches')
+    assert.deepEqual(form.sets.filter(([field]) => field === MODE_FIELD), [], name + ': the drag does not write the profile mode')
+    assert.equal(form.getSnapshot().value.newMode, MID_MODE, name + ': the profile default stays unchanged')
     assertShows(live, 'argument', name)
     const restart = await boot({ form: fakeForm({ value: form.getSnapshot().value }), storage })
     await mountStar(restart)
@@ -1131,21 +1178,23 @@ test('MS-50 [EP settings hint] the mode row shows the drag hint; the model row d
   assert.equal(row.findAll((n) => n === section.sourceControl()).length, 0, 'the hint sits in the mode row, not around the model row')
 })
 
-test('MS-51 [State settings <-> star] setMode + save writes newMode and the star follows; a drag shows on the settings page', T, async () => {
+test('MS-51 [State settings default] setMode + save changes the new-session default; the open session stays independent', T, async () => {
   const form = fakeForm({ value: { newMode: 'plan', modelSource: 'conversation' } })
   const env = await boot({ form })
   const live = await mountStar(env)
   const section = await mountSection(env)
-  assert.equal(section.modeControl().props.value, 'plan', 'both start on the saved mode')
+  assert.equal(section.modeControl().props.value, 'plan', 'the setting shows the current default')
+  assertShows(live, 'plan', 'the session starts from the current default')
   await act(() => { section.face.setMode('argument') })
   await act(() => { section.face.save() })
   await settle()
-  assertWrites(form, ['argument'], 'save from the settings page')
-  assertShows(live, 'argument', 'the star follows the settings page')
+  assert.deepEqual(form.sets.filter(([field]) => field === MODE_FIELD), [[MODE_FIELD, 'argument']], 'settings explicitly save the profile default')
+  assertShows(live, 'plan', 'changing the default does not change the open session')
   assert.equal(section.modeControl().props.value, 'argument')
   await drag(live, -DRAG_PX)
-  assertWrites(form, ['argument', 'plan'], 'then a drag')
-  assert.equal(section.modeControl().props.value, 'plan', 'the settings page follows the drag')
+  assertShows(live, 'standard', 'the drag changes only this session')
+  assert.equal(form.getSnapshot().value.newMode, 'argument', 'session mode never overwrites the configured default')
+  assert.equal(section.modeControl().props.value, 'argument', 'the setting remains the default')
 })
 
 // ================================================================ locales (R10)

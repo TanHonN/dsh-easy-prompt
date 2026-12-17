@@ -91,10 +91,10 @@ test('IT-2 Iterate refines the refined prompt in the mode that made it', async (
   try {
     const live = await mountLive(button, 'it2', 'draft')
     await live.press('dsep-btn')
-    assert.equal(host.bodies[0].mode, undefined, 'the star leaves the mode to the settings page')
+    assert.equal(host.bodies[0].mode, 'standard', 'the session starts with the profile default')
     await live.press('dsep-iterate')
     assert.equal(host.bodies[1].text, 'v1', 'Iterate sends the refined prompt')
-    assert.equal(host.bodies[1].mode, 'standard', 'in the mode the host reported for v1')
+    assert.equal(host.bodies[1].mode, 'standard', 'Iterate keeps the mode used for v1')
     assert.equal(live.draft, 'v2')
     assert.equal(live.find('dsep-iterate').length, 1, 'the capsule stays for further iterates')
   } finally { host.restore() }
@@ -160,7 +160,7 @@ test('IT-6 a new refine from the star starts a fresh trail', async () => {
     live.draft = 'another draft'
     await live.rerender()
     await live.press('dsep-btn')
-    assert.equal(host.bodies[2].mode, undefined)
+    assert.equal(host.bodies[2].mode, 'standard', 'a new draft in this session uses the active session mode')
     await live.press('dsep-revert')
     assert.equal(live.draft, 'another draft', 'the earlier iterations are gone')
   } finally { host.restore() }

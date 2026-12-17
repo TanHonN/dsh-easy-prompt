@@ -459,7 +459,7 @@ test('LS-22 [EP some attachments] a click with attachment ids posts the serializ
     assert.equal(net.sent[0].url, '/dsh-easy-prompt/api/improve')
     const { clientId, ...body } = net.sent[0].body
     assert.match(clientId, /^[a-f0-9]{32}$/)
-    assert.deepEqual(body, { sessionId: 's1', text: ORIGINAL, attachments: SERIALIZED })
+    assert.deepEqual(body, { sessionId: 's1', text: ORIGINAL, mode: 'standard', attachments: SERIALIZED })
     assert.deepEqual(conversation.asked, [['a1', 'a2']])
     assert.deepEqual(live.written, [REWRITTEN])
   } finally { net.restore() }
