@@ -81,6 +81,12 @@ interface ToolExchange {
   readonly resultMessages: readonly unknown[]
 }
 
+interface MixedToolRound {
+  readonly results: readonly LookupResult[]
+  readonly progressed: boolean
+  readonly confirmed?: readonly AnsweredQuestion[]
+}
+
 /** One step: the user turn that opened it, its tool exchanges, and how it ended. */
 interface Step {
   readonly turn: Turn
@@ -139,66 +145,82 @@ export class RefineChat {
     if (signal.aborted) return aborted
     const step: Step = { turn, user: userMessage(turn.text, turn.content ?? []), exchanges: [] }
     this.steps.push(step)
-    const fail = (result: CallResult): CallResult => { this.steps.pop(); return result }
-    let stalled = false
-    for (;;) {
-      const result = await this.call(signal)
-      if (!result.ok) return fail(result)
-      if (result.toolCalls.length === 0) {
-        step.final = { reply: result.reply, text: result.text }
-        return result
-      }
-      const questions = this.setup.questions
-      if (questions !== undefined && result.toolCalls.some((call) => call.name === QUESTION_TOOL.name)) {
-        const lookups = result.toolCalls.filter((call) => call.name !== QUESTION_TOOL.name)
-        const ranLookups = lookups.length > 0 && budget.left() > 0
-        if (ranLookups) budget.spend()
-        const lookupResults = ranLookups ? await this.setup.lookups.runRound(lookups, allowed, signal) : Lookups.refuseAll(lookups)
-        let lookupIndex = 0
-        let batch = false
-        let displayed = false
-        const replies: LookupResult[] = []
-        for (const call of result.toolCalls) {
-          if (call.name !== QUESTION_TOOL.name) {
-            replies.push({ callId: call.id, output: lookupResults[lookupIndex++]?.output ?? '' })
-            continue
-          }
-          let output: string
-          if (!allowQuestions) output = questions.refusal('finish_without_asking')
-          else if (batch) output = questions.refusal('one_question_batch_per_reply')
-          else {
-            batch = true
-            try {
-              const asked = await questions.run(call, signal)
-              output = asked.output
-              displayed = asked.displayed
-              if (displayed) step.confirmed = [...questions.confirmed]
-            } catch (error) {
-              if (signal.aborted || error instanceof NativeQuestionCancelled) return fail(aborted)
-              throw error
-            }
-          }
-          replies.push({ callId: call.id, output })
-        }
-        this.record(step, result, replies)
-        const noProgress = !displayed && !ranLookups
-        // Give one tool-result turn to finish after a refusal; a stubborn model then gets a
-        // tool-free request with the confirmed answers instead of an unbounded wait loop.
-        if (noProgress && stalled) this.withTools = false
-        stalled = noProgress
-      } else if (budget.left() > 0) {
-        budget.spend()
-        this.record(step, result, await this.setup.lookups.runRound(result.toolCalls, allowed, signal))
-      } else {
-        if (result.text.trim() === '') return fail({ ok: false, failure: { code: 'TOOL_CALL' }, usage: undefined })
-        // Every tool call in the conversation needs its result: a request with an unanswered
-        // call is invalid on every provider.
-        this.record(step, result, Lookups.refuseAll(result.toolCalls))
-        step.final = { reply: null, text: result.text }
-        return { ...result, toolCalls: [] }
-      }
-      if (signal.aborted) return fail(aborted)
+    const discard = (): void => {
+      if (this.steps.at(-1) === step) this.steps.pop()
     }
+    const fail = (result: CallResult): CallResult => { discard(); return result }
+    let stalled = false
+    try {
+      for (;;) {
+        const result = await this.call(signal)
+        if (!result.ok) return fail(result)
+        if (result.toolCalls.length === 0) {
+          step.final = { reply: result.reply, text: result.text }
+          return result
+        }
+        const questions = this.setup.questions
+        if (questions !== undefined && result.toolCalls.some((call) => call.name === QUESTION_TOOL.name)) {
+          const round = await this.runMixedToolRound(result.toolCalls, questions, budget, allowed, signal, allowQuestions)
+          if (round === undefined) return fail(aborted)
+          if (round.confirmed !== undefined) step.confirmed = round.confirmed
+          this.record(step, result, round.results)
+          // Give one tool-result turn to finish after a refusal; a stubborn model then gets a
+          // tool-free request with the confirmed answers instead of an unbounded wait loop.
+          if (!round.progressed && stalled) this.withTools = false
+          stalled = !round.progressed
+        } else if (budget.left() > 0) {
+          budget.spend()
+          this.record(step, result, await this.setup.lookups.runRound(result.toolCalls, allowed, signal))
+        } else {
+          if (result.text.trim() === '') return fail({ ok: false, failure: { code: 'TOOL_CALL' }, usage: undefined })
+          // Every tool call in the conversation needs its result: a request with an unanswered
+          // call is invalid on every provider.
+          this.record(step, result, Lookups.refuseAll(result.toolCalls))
+          step.final = { reply: null, text: result.text }
+          return { ...result, toolCalls: [] }
+        }
+        if (signal.aborted) return fail(aborted)
+      }
+    } catch (error) {
+      // A dependency may reject even when its interface normally reports failure as a result.
+      // Keep that rejection visible while preserving the conversation's completed-step invariant.
+      discard()
+      throw error
+    }
+  }
+
+  /** Run the lookups before waiting for one native batch, but replay results in model-call order. */
+  private async runMixedToolRound(
+    calls: readonly ToolCall[], questions: NativeQuestions, budget: RoundBudget,
+    allowed: ReadonlySet<string>, signal: AbortSignal, allowQuestions: boolean,
+  ): Promise<MixedToolRound | undefined> {
+    const lookups = calls.filter((call) => call.name !== QUESTION_TOOL.name)
+    const ranLookups = lookups.length > 0 && budget.left() > 0
+    if (ranLookups) budget.spend()
+    const lookupResults = ranLookups ? await this.setup.lookups.runRound(lookups, allowed, signal) : Lookups.refuseAll(lookups)
+    let lookupIndex = 0
+    let attemptedBatch = false
+    let confirmed: readonly AnsweredQuestion[] | undefined
+    const results: LookupResult[] = []
+    for (const call of calls) {
+      let output: string
+      if (call.name !== QUESTION_TOOL.name) output = lookupResults[lookupIndex++]?.output ?? ''
+      else if (!allowQuestions) output = questions.refusal('finish_without_asking')
+      else if (attemptedBatch) output = questions.refusal('one_question_batch_per_reply')
+      else {
+        attemptedBatch = true
+        try {
+          const asked = await questions.run(call, signal)
+          output = asked.output
+          if (asked.displayed) confirmed = [...questions.confirmed]
+        } catch (error) {
+          if (signal.aborted || error instanceof NativeQuestionCancelled) return undefined
+          throw error
+        }
+      }
+      results.push({ callId: call.id, output })
+    }
+    return { results, progressed: ranLookups || confirmed !== undefined, ...(confirmed !== undefined ? { confirmed } : {}) }
   }
 
   private record(step: Step, result: Extract<CallResult, { ok: true }>, results: readonly LookupResult[]): void {

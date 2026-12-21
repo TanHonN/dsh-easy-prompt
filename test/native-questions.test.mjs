@@ -305,20 +305,34 @@ test('retry recalls confirmed answers and does not re-ask the same question', as
 })
 
 test('question batches and lookups in the same refinement spend separate budgets', async () => {
+  const cards = []
   const llm = stubLlm([
-    step(call('first', modelQuestion), { id: 'lookup', name: 'search_session', args: { query: 'scope' } }),
-    step(call('second', q('Who is the release owner?'))), REWRITE,
+    step(
+      call('first', modelQuestion),
+      { id: 'lookup', name: 'search_session', args: { query: 'scope' } },
+      call('second', q('Who is the release owner?')),
+    ),
+    step(call('next', q('Who is the release owner?')),
+      { id: 'lookup-after-budget', name: 'search_session', args: { query: 'scope' } }),
+    REWRITE,
   ])
   const out = await improveDraft({
     llm, selection: { provider: 'p', model: 'm' },
     sessionMessages: async () => [{ role: 'user', content: [{ type: 'text', text: 'Clarify scope' }] }],
-    askNative: (questions) => answerAll({ questions }),
+    askNative: (questions) => { cards.push(questions); return answerAll({ questions }) },
   }, resolveConfig({}), { draft: TEXT, sessionId: SID, mode: 'plan', signal: new AbortController().signal, maxQuestions: 2, lookupRounds: 1 })
   assert.equal(out.text, REWRITE)
   assert.deepEqual(out.meta.questions, { asked: 2, answered: 2 })
   assert.equal(out.meta.lookups, 1)
-  assert.deepEqual(results(llm.calls[1]).map((message) => message.toolCallId), ['first', 'lookup'])
-  assert.equal(result(llm.calls[2], 'second').remainingQuestions, 0)
+  assert.equal(cards.length, 2, 'one batch per reply, independently of lookup budget')
+  const replies = results(llm.calls[1])
+  assert.deepEqual(replies.map((message) => message.toolCallId), ['first', 'lookup', 'second'])
+  assert.deepEqual(JSON.parse(replies[2].content[0].text), {
+    status: 'one_question_batch_per_reply', answers: [], remainingQuestions: 1,
+  })
+  assert.equal(result(llm.calls[2], 'next').remainingQuestions, 0)
+  const refusedLookup = results(llm.calls[2]).find((message) => message.toolCallId === 'lookup-after-budget')
+  assert.match(refusedLookup.content[0].text, /no lookup rounds are left/u)
 })
 
 test('usage distinguishes cached input and sums native questions, lookup, rewrite, and fidelity repair', async () => {

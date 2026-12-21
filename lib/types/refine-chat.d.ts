@@ -73,6 +73,8 @@ export declare class RefineChat {
      */
     step(turn: Turn, budget: RoundBudget, allowed: ReadonlySet<string>, signal: AbortSignal, allowQuestions?: boolean): Promise<CallResult>;
     private run;
+    /** Run the lookups before waiting for one native batch, but replay results in model-call order. */
+    private runMixedToolRound;
     private record;
     /** One call over the conversation so far. */
     private call;
