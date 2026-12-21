@@ -483,7 +483,7 @@ test('the stylesheet is a plain capsule in host tokens', async () => {
   assert.match(css, /prefers-reduced-motion: reduce/)
 })
 
-test('the injected draft styles distinguish the current row, hover and keyboard focus', async (t) => {
+test('the injected draft styles distinguish parked-row hover and keyboard focus', async (t) => {
   const originalDocument = globalThis.document
   t.after(() => {
     if (originalDocument === undefined) delete globalThis.document
@@ -497,9 +497,8 @@ test('the injected draft styles distinguish the current row, hover and keyboard 
   }
   await boot()
   const css = styles.map((style) => style.textContent).join('\n')
-  assert.match(css, /\.dsep-draft-row\[data-active="true"\]\{[^}]*background:color-mix\(in srgb,var\(--dsw-alias-state-business-primary\) 6%/)
-  assert.match(css, /\.dsep-draft-row\[data-active="true"\]\{[^}]*box-shadow:inset 0 0 0 1px color-mix/)
-  assert.match(css, /\.dsep-draft-row\[data-active="false"\] \.dsep-draft-preview:hover:not\(:disabled\)/, 'hover does not cover the current row')
+  assert.doesNotMatch(css, /\.dsep-draft-row\[data-active=/, 'the active item is represented by the composer, not a selected list row')
+  assert.match(css, /\.dsep-draft-preview:hover:not\(:disabled\)/, 'every parked row can be previewed')
   assert.match(css, /\.dsep-draft-preview:focus-visible\{box-shadow:/, 'keyboard focus remains a separate indicator')
   assert.doesNotMatch(css, /dsep-draft-insert/)
 })

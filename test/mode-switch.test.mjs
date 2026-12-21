@@ -484,9 +484,11 @@ test('MS-02 [EP standard icon] Standard uses the page, lines and pen glyph', T, 
   const live = await mountStar(await boot({ form: fakeForm({ value: { newMode: 'standard' } }) }))
   assertShows(live, 'standard', 'standard')
   const paths = pathsOf(live.icon())
-  assert.equal(paths.length, 3, 'page, lines and pen')
-  assert.match(paths[0].props.d, /^M3\.2 1\.5h8/u)
-  assert.match(paths[2].props.d, /l4-4 1\.5 1\.5/u)
+  assert.equal(paths.length, 6, 'page, three independently animated writing lines, pen body and nib')
+  const own = (className) => live.icon().findAll((node) => node.type === 'path' && node.props.className === className)
+  assert.match(own('dsep-mode-standard-page')[0].props.d, /^M3\.2 1\.5h8/u)
+  assert.match(own('dsep-mode-standard-pen-body')[0].props.d, /l4-4 1\.5 1\.5/u)
+  assert.match(own('dsep-mode-standard-pen-tip')[0].props.d, /^M7\.8 10\.5/u)
 })
 
 test('MS-03 [EP invalid / missing] missing or invalid newMode shows Standard', T, async () => {

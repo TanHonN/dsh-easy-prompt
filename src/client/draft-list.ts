@@ -5,7 +5,8 @@ import { useModeState } from './mode-state.js'
 import { isDraftListOrComposerEvent, isShortcutComposition, useComposerShortcut } from './shortcut.js'
 import { keepComposerFocus } from './ui-controls.js'
 import {
-  canLoadDraft, isStableDraftPhase, loadDraftSnapshot, snapshotForSave,
+  canLoadDraft, canSwitchDraftAttachments, isStableDraftPhase, loadDraftSnapshot,
+  restoreDraftAttachments, snapshotForSave, switchDraftAttachments,
   type DraftInputActions, type DraftInputTriggers, type DraftSessionInput,
 } from './draft-editor.js'
 import {
@@ -27,7 +28,7 @@ interface EnabledDraftListPanelProps extends DraftListPanelProps {
 }
 
 const EMPTY_ARRAY: readonly unknown[] = Object.freeze([])
-const EMPTY_LIST: ReturnType<typeof draftListFor> = Object.freeze({ items: [], activeId: '', activeHasAttachments: false })
+const EMPTY_LIST: ReturnType<typeof draftListFor> = Object.freeze({ items: [], activeId: '' })
 
 function useDraftListVersion(sessionId: string | undefined): void {
   const [, setVersion] = React.useState(0)
@@ -88,8 +89,10 @@ function EnabledDraftListPanel(props: EnabledDraftListPanelProps): React.ReactEl
   }, [sessionId])
 
   const state = sessionId === undefined ? EMPTY_LIST : draftListFor(sessionId)
+  // The native composer is the active draft's visible surface. The list contains only
+  // parked drafts; the active item remains in the session store for persistence/switching.
+  const parkedItems = state.items.filter((item) => item.id !== state.activeId)
   const storedActive = state.items.find((item) => item.id === state.activeId)?.snapshot
-  const attachmentsPresent = attachments.length > 0
   const phaseCanReplace = isStableDraftPhase(phase)
 
   React.useLayoutEffect(() => {
@@ -97,8 +100,8 @@ function EnabledDraftListPanel(props: EnabledDraftListPanelProps): React.ReactEl
       || draftListFor(sessionId).activeId !== state.activeId) return
     // The native editor keeps the draft on send failure and clears committed content on success.
     // Ignore intermediate snapshots while it is getting the result, or while restoring a row.
-    saveActiveDraft(sessionId, snapshotForSave(liveDraft, occurrences, claim, storedActive), attachmentsPresent)
-  }, [sessionId, useInput, phaseCanReplace, state.activeId, storedActive, liveDraft, occurrences, claim, attachmentsPresent])
+    saveActiveDraft(sessionId, snapshotForSave(liveDraft, occurrences, claim, storedActive), attachments)
+  }, [sessionId, useInput, phaseCanReplace, state.activeId, storedActive, liveDraft, occurrences, claim, attachments])
 
   const editor = {
     actions: inputActions, input: sessionInput, triggers: inputTriggers,
@@ -115,22 +118,36 @@ function EnabledDraftListPanel(props: EnabledDraftListPanelProps): React.ReactEl
     if (latest.activeId !== state.activeId) return
     if (id === latest.activeId) { sessionInput?.focus(); return }
     const native = sessionInput?.state.getSnapshot()
-    if (attachmentsPresent || (native !== undefined && (native.attachmentIds.length > 0
-      || !isStableDraftPhase(native.phase)))) return
+    if (native !== undefined && !isStableDraftPhase(native.phase)) return
     const target = latest.items.find((item) => item.id === id)
     if (target === undefined || !canLoadDraft(target.snapshot, editor)) return
+    const currentAttachmentIds = native?.attachmentIds ?? attachments
+    if (!canSwitchDraftAttachments(sessionInput, currentAttachmentIds, target.attachmentIds)) return
     const prior = latest.items.find((item) => item.id === latest.activeId)?.snapshot
     const current = native === undefined ? snapshotForSave(liveDraft, occurrences, claim, prior)
       : snapshotForSave(native.draft, native.occurrences, native.claim, prior)
     switching.current = true
     try {
-      const snapshot = prepareDraftSelection(sessionId, id, current)
-      if (snapshot === undefined) return
+      const selection = prepareDraftSelection(sessionId, id, current, currentAttachmentIds)
+      if (selection === undefined) return
       restoreController.current?.abort()
-      if (!loadDraftSnapshot(snapshot, editor, claimOwner(sessionId, id)) || !activateDraft(sessionId, id)) {
+      if (!loadDraftSnapshot(selection.snapshot, editor, claimOwner(sessionId, id))) {
         loadDraftSnapshot(current, editor, claimOwner(sessionId, latest.activeId), false)
         return
       }
+
+      const rollback = (): void => {
+        restoreController.current?.abort()
+        restoreDraftAttachments(sessionInput, currentAttachmentIds, selection.attachmentIds)
+        loadDraftSnapshot(current, editor, claimOwner(sessionId, latest.activeId), false)
+        editor.notifyFailure()
+      }
+      let switched = false
+      try {
+        switched = switchDraftAttachments(sessionInput, currentAttachmentIds, selection.attachmentIds)
+          && activateDraft(sessionId, id)
+      } catch { /* The native editor threw before the switch could finish. */ }
+      if (!switched) { rollback(); return }
     } finally { switching.current = false }
     sessionInput?.focus()
   }
@@ -138,28 +155,31 @@ function EnabledDraftListPanel(props: EnabledDraftListPanelProps): React.ReactEl
   const activeIndex = state.items.findIndex((item) => item.id === state.activeId)
   const next = state.items[activeIndex + 1] ?? state.items[0]
   const canCycle = next !== undefined && next.id !== state.activeId && phaseCanReplace
-    && !attachmentsPresent && canLoadDraft(next.snapshot, editor)
+    && canSwitchDraftAttachments(sessionInput, attachments, next.attachmentIds)
+    && canLoadDraft(next.snapshot, editor)
   useComposerShortcut(() => { if (next !== undefined) load(next.id) }, nextDraftShortcut, canCycle, rootRef, isDraftListOrComposerEvent)
 
-  if (sessionId === undefined || typeof useInput !== 'function') return null
+  if (sessionId === undefined || typeof useInput !== 'function' || parkedItems.length === 0) return null
   return React.createElement('section', { ref: rootRef, className: 'dsep-drafts', 'aria-label': t('draftListTitle') },
     React.createElement('div', { className: 'dsep-drafts-head' },
       React.createElement('span', { className: 'dsep-drafts-title' }, t('draftListTitle'))),
     React.createElement('ul', { className: 'dsep-drafts-list' },
-      ...state.items.map((item) => {
-        const active = item.id === state.activeId
-        const hasUploads = active && (attachmentsPresent || state.activeHasAttachments)
-        const empty = isBlankDraft(item.snapshot) && !hasUploads
-        const title = item.snapshot.text || t(hasUploads ? 'draftWithAttachments' : 'draftEmpty')
-        const canLoad = phaseCanReplace && (active ? sessionInput !== undefined
-          : !attachmentsPresent && canLoadDraft(item.snapshot, editor))
-        return React.createElement('li', {
-          key: item.id, className: 'dsep-draft-row', 'data-active': active ? 'true' : 'false',
-          'data-empty': empty ? 'true' : 'false',
-        },
-        React.createElement('button', {
-          type: 'button', className: 'dsep-draft-preview', title, disabled: !canLoad,
-          'aria-current': active ? true : undefined, onMouseDown: keepComposerFocus, onClick: () => { load(item.id) },
+       ...parkedItems.map((item) => {
+         const attachmentCount = item.attachmentIds.length
+         const hasUploads = attachmentCount > 0
+         const empty = isBlankDraft(item.snapshot, item.attachmentIds)
+         const title = item.snapshot.text || t(hasUploads ? 'draftWithAttachments' : 'draftEmpty')
+         const canLoad = phaseCanReplace
+           && canSwitchDraftAttachments(sessionInput, attachments, item.attachmentIds)
+           && canLoadDraft(item.snapshot, editor)
+         return React.createElement('li', {
+           key: item.id, className: 'dsep-draft-row',
+           'data-empty': empty ? 'true' : 'false', 'data-attachment-count': String(attachmentCount),
+         },
+         React.createElement('button', {
+           type: 'button', className: 'dsep-draft-preview', title, disabled: !canLoad,
+           'aria-label': hasUploads ? `${title} · ${t('draftWithAttachments')}: ${attachmentCount}` : title,
+           onMouseDown: keepComposerFocus, onClick: () => { load(item.id) },
           // Move focus only after Enter is released so its repeat cannot send the newly loaded draft.
           onKeyDown: (event: React.KeyboardEvent) => {
             if (isPlainEnter(event)) {
@@ -173,6 +193,7 @@ function EnabledDraftListPanel(props: EnabledDraftListPanelProps): React.ReactEl
             if (canLoad && isPlainEnter(event)) { event.preventDefault(); load(item.id) }
           },
           onBlur: () => { if (enterTarget.current === item.id) enterTarget.current = null },
-        }, React.createElement('span', { className: 'dsep-draft-text' }, title)))
+        }, React.createElement('span', { className: 'dsep-draft-text' }, title),
+        hasUploads ? React.createElement('span', { className: 'dsep-draft-attachment-count', 'aria-hidden': true }, String(attachmentCount)) : null))
       })))
 }

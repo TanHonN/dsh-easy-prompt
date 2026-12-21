@@ -55,10 +55,79 @@ export function capsuleButton(className: string, icon: keyof typeof STROKE_ICON_
 /** Four-point sparkle outline on a 16x16 grid, centred on (8, 8). */
 const SPARKLE_PATH = 'M8 1.2l1.35 3.9a2 2 0 001.25 1.25l3.9 1.35-3.9 1.35a2 2 0 00-1.25 1.25L8 14.8l-1.35-3.9a2 2 0 00-1.25-1.25L1.5 8.3l3.9-1.35A2 2 0 006.65 5.7L8 1.2z'
 
-/** Sidebar activity is a sparkle independently of the composer mode. */
-export function StatusSparkleIcon(className: string): React.ReactElement {
-  return React.createElement('svg', { className, viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' },
-    React.createElement('path', { d: SPARKLE_PATH, fill: 'currentColor' }))
+export type SidebarRefineActivity = 'running' | 'waiting' | 'unread' | 'error'
+
+const SIDEBAR_STROKE_WIDTH = '1.55'
+const SIDEBAR_ROWS = [
+  { y: '3.3', end: '7.5' },
+  { y: '7.5', end: '6.5' },
+  { y: '11.7', end: '5.5' },
+] as const
+const SIDEBAR_ARROW_SHAFT = 'M11.5 2V10.5'
+const SIDEBAR_ARROW_HEAD = 'M9.6 8.5L11.5 10.5L13.4 8.5'
+
+function sidebarStroke(className: string, d: string, extra: Record<string, string | number> = {}): React.ReactElement {
+  return React.createElement('path', {
+    className, d, fill: 'none', stroke: 'currentColor', strokeWidth: SIDEBAR_STROKE_WIDTH,
+    strokeLinecap: 'round', strokeLinejoin: 'round', ...extra,
+  })
+}
+
+function sidebarRunningGlyph(): React.ReactNode[] {
+  return [
+    ...SIDEBAR_ROWS.flatMap(({ y, end }, index) => [
+      sidebarStroke('dsep-sidebar-track', `M1.2 ${y}H${end}`, { opacity: '.28' }),
+      sidebarStroke(`dsep-sidebar-run-line-${index + 1}`, `M1.2 ${y}H${end}`, {
+        pathLength: '100', strokeDasharray: '100', strokeDashoffset: '100', opacity: '0',
+      }),
+    ]),
+    sidebarStroke('dsep-sidebar-track', SIDEBAR_ARROW_SHAFT, { opacity: '.28' }),
+    sidebarStroke('dsep-sidebar-track', SIDEBAR_ARROW_HEAD, { opacity: '.28' }),
+    sidebarStroke('dsep-sidebar-run-arrow-shaft', SIDEBAR_ARROW_SHAFT, {
+      pathLength: '100', strokeDasharray: '100', strokeDashoffset: '100', opacity: '0',
+    }),
+    sidebarStroke('dsep-sidebar-run-arrow-head', SIDEBAR_ARROW_HEAD, {
+      pathLength: '100', strokeDasharray: '100', strokeDashoffset: '100', opacity: '0',
+    }),
+  ]
+}
+
+function sidebarStaticGlyph(activity: Exclude<SidebarRefineActivity, 'running'>): React.ReactNode[] {
+  const lines: React.ReactNode[] = SIDEBAR_ROWS.flatMap(({ y, end }, index) => {
+    const className = `dsep-sidebar-static-line-${index + 1}`
+    if (activity === 'waiting' && index === 2) {
+      return [sidebarStroke(className, `M1.2 ${y}H3.6`),
+        React.createElement('circle', { key: 'waiting-dot-1', cx: '4.2', cy: y, r: '.18', fill: 'currentColor' }),
+        React.createElement('circle', { key: 'waiting-dot-2', cx: '4.9', cy: y, r: '.18', fill: 'currentColor' }),
+        React.createElement('circle', { key: 'waiting-dot-3', cx: '5.6', cy: y, r: '.18', fill: 'currentColor' })]
+    }
+    if (activity === 'error' && index === 2) {
+      return [sidebarStroke(className, `M1.2 ${y}H3.1`), sidebarStroke(className, `M4.2 ${y}H4.8`)]
+    }
+    return [sidebarStroke(className, `M1.2 ${y}H${end}`)]
+  })
+  const mark = activity === 'waiting'
+    ? [
+      sidebarStroke('dsep-sidebar-mark-question', 'M10.5 12.6c.15-.7.7-1.05 1.3-1.05.8 0 1.25.5 1.25 1.2 0 .6-.3.85-.85 1.25-.5.35-.7.6-.7 1.1v.1'),
+      React.createElement('circle', { className: 'dsep-sidebar-mark-question-dot', cx: '11.5', cy: '15.25', r: '.22', fill: 'currentColor' }),
+    ]
+    : activity === 'unread'
+      ? [sidebarStroke('dsep-sidebar-mark-check', 'M10.1 13.6l1.3 1.2 2.5-2.7')]
+      : [
+        sidebarStroke('dsep-sidebar-mark-error', 'M10.35 12.9l2.3 2.3'),
+        sidebarStroke('dsep-sidebar-mark-error', 'M12.65 12.9l-2.3 2.3'),
+      ]
+
+  return [...lines, sidebarStroke('dsep-sidebar-static-arrow-shaft', SIDEBAR_ARROW_SHAFT),
+    sidebarStroke('dsep-sidebar-static-arrow-head', SIDEBAR_ARROW_HEAD), ...mark]
+}
+
+/** Same text-and-down-arrow motif for all sidebar statuses; only a running refine animates. */
+export function SidebarRefineIcon(activity: SidebarRefineActivity): React.ReactElement {
+  const className = `dsep-sidebar-icon dsep-sidebar-${activity}`
+  return React.createElement('svg', {
+    className, viewBox: '0 0 16 16', 'data-activity-glyph': activity, 'aria-hidden': 'true', focusable: 'false',
+  }, ...(activity === 'running' ? sidebarRunningGlyph() : sidebarStaticGlyph(activity)))
 }
 
 /** Short burst rays (16x16 grid) on the diagonals between the sparkle's four points. */
@@ -100,21 +169,62 @@ export function InspirationIcon(open: boolean): React.ReactElement {
     }))
 }
 
-/** Mode glyphs: a document edit, a checklist and converging premises. */
-const MODE_GLYPH: Readonly<Record<Mode, readonly string[]>> = {
-  standard: [
-    'M3.2 1.5h8v13h-8z',
-    'M5.3 4.5h4M5.3 7h4M5.3 9.5h2.8',
-    'M8.3 12.3l4-4 1.5 1.5-4 4-1.8.3z',
-  ],
-  plan: [
-    'M2 4.3l1.3 1.4 2.2-2.5M7.2 4.8h6.3M2 8l1.3 1.4L5.5 7M7.2 8.5h6.3M2 11.7l1.3 1.4 2.2-2.5M7.2 12.2h6.3',
-  ],
-  argument: [
-    'M4 3.2h2.5l4.2 4.2M4 12.8h2.5l4.2-4.2M10.7 8h1.3',
-    'M4 3.2a1.5 1.5 0 1 1-3 0a1.5 1.5 0 0 1 3 0M4 12.8a1.5 1.5 0 1 1-3 0a1.5 1.5 0 0 1 3 0',
-    'M15 8a1.5 1.5 0 1 1-3 0a1.5 1.5 0 0 1 3 0',
-  ],
+const modePath = (className: string, d: string, extra: Record<string, string | number> = {}): React.ReactElement =>
+  React.createElement('path', {
+    className, d, fill: 'none', stroke: 'currentColor', strokeWidth: GLYPH_STROKE_WIDTH,
+    strokeLinecap: 'round', strokeLinejoin: 'round', ...extra,
+  })
+
+/**
+ * Mode glyph parts stay still when idle. Their classes are deliberately semantic so the busy
+ * animation can write the document, complete a plan in two phases, or converge an argument.
+ */
+function modeGlyph(mode: Mode): React.ReactNode[] {
+  if (mode === 'standard') {
+    return [
+      modePath('dsep-mode-standard-page', 'M3.2 1.5h8v13h-8z'),
+      ...[
+        ['1', 'M5.3 4.5h4'],
+        ['2', 'M5.3 7h4'],
+        ['3', 'M5.3 9.5h2.8'],
+      ].map(([row, d]) => modePath('dsep-mode-standard-line-' + row, d, { strokeDasharray: row === '3' ? '2.8' : '4' })),
+      React.createElement('g', { className: 'dsep-mode-standard-pen' },
+        modePath('dsep-mode-standard-pen-body', 'M7.8 10.5l4-4 1.5 1.5-4 4-1.8.3z'),
+        React.createElement('path', {
+          className: 'dsep-mode-standard-pen-tip', d: 'M7.8 10.5l1.8-.3-.3 1.8z', fill: 'currentColor', stroke: 'none',
+        })),
+    ]
+  }
+  if (mode === 'plan') {
+    const rows = [
+      { row: '1', line: 'M7.2 4.8h6.3', check: 'M2 4.3l1.3 1.4 2.2-2.5' },
+      { row: '2', line: 'M7.2 8.5h6.3', check: 'M2 8l1.3 1.4L5.5 7' },
+      { row: '3', line: 'M7.2 12.2h6.3', check: 'M2 11.7l1.3 1.4 2.2-2.5' },
+    ]
+    return rows.flatMap(({ row, line, check }) => [
+      modePath('dsep-mode-plan-line-' + row, line, { strokeDasharray: '6.3' }),
+      modePath('dsep-mode-plan-check-' + row, check, { strokeWidth: '1.45', strokeDasharray: '5.2' }),
+    ])
+  }
+  const junction = '10.7 8'
+  const top = `M4 3.2h2.5L${junction}`
+  const bottom = `M4 12.8h2.5L${junction}`
+  const link = `M${junction}H12`
+  const pulse = (part: string, d: string, dash: string): React.ReactElement =>
+    React.createElement('path', { className: `dsep-mode-argument-pulse-${part}`, d, pathLength: '100',
+      fill: 'none', stroke: 'currentColor', strokeWidth: '1.8', strokeDasharray: dash, opacity: '0' })
+  return [
+    modePath('dsep-mode-argument-branch-top', top),
+    modePath('dsep-mode-argument-branch-bottom', bottom),
+    modePath('dsep-mode-argument-link', link),
+    React.createElement('circle', { className: 'dsep-mode-argument-source-top', cx: '2.5', cy: '3.2', r: '1.5', fill: 'none', stroke: 'currentColor', strokeWidth: GLYPH_STROKE_WIDTH }),
+    React.createElement('circle', { className: 'dsep-mode-argument-source-bottom', cx: '2.5', cy: '12.8', r: '1.5', fill: 'none', stroke: 'currentColor', strokeWidth: GLYPH_STROKE_WIDTH }),
+    pulse('top', top, '10 90'),
+    pulse('bottom', bottom, '10 90'),
+    pulse('link', link, '36 64'),
+    React.createElement('circle', { className: 'dsep-mode-argument-result', cx: '13.5', cy: '8', r: '1.5', fill: 'none', stroke: 'currentColor', strokeWidth: GLYPH_STROKE_WIDTH }),
+    React.createElement('circle', { className: 'dsep-mode-argument-result-dot', cx: '13.5', cy: '8', r: '.48', fill: 'currentColor', opacity: '0' }),
+  ]
 }
 
 /**
@@ -126,9 +236,7 @@ const MODE_GLYPH: Readonly<Record<Mode, readonly string[]>> = {
  */
 export function ModeIcon(className: string, mode: Mode): React.ReactElement {
   return React.createElement('svg', { className, viewBox: '0 0 16 16', 'data-mode': mode, 'aria-hidden': 'true', focusable: 'false' },
-    ...MODE_GLYPH[mode].map((d) => React.createElement('path', {
-      key: d, d, fill: 'none', stroke: 'currentColor', strokeWidth: GLYPH_STROKE_WIDTH, strokeLinecap: 'round', strokeLinejoin: 'round',
-    })),
+    ...modeGlyph(mode),
   )
 }
 

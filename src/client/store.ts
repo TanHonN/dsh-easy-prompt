@@ -237,10 +237,11 @@ export function setVisibleRefineSession(sessionId: string | null | undefined): v
 }
 
 /** Sidebar snapshot, without allocating state for rows that have never run a refine. */
-export function refineActivity(sessionId: string): 'running' | 'waiting' | 'unread' | null {
+export function refineActivity(sessionId: string): 'running' | 'waiting' | 'unread' | 'error' | null {
   if (!sidebarRefineStatusEnabled) return null
   const state = states.get(sessionId)
   if (state?.phase === 'busy') return hasNativeQuestion(sessionId) ? 'waiting' : 'running'
+  if (state?.phase === 'error') return 'error'
   return state?.unreadRefine === true ? 'unread' : null
 }
 

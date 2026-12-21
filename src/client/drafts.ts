@@ -20,13 +20,13 @@ export interface DraftSnapshot {
 export interface DraftItem {
   readonly id: string
   readonly snapshot: DraftSnapshot
+  /** Runtime-only DSH attachment handles; never serialized to browser storage. */
+  readonly attachmentIds: readonly string[]
 }
 
 export interface DraftListState {
   readonly items: readonly DraftItem[]
   readonly activeId: string
-  /** Uploads belong to DSH's active composer and are never stored in a draft snapshot. */
-  readonly activeHasAttachments: boolean
 }
 
 const STORAGE_PREFIX = 'dsh-easy-prompt.drafts.v1:'
@@ -40,7 +40,7 @@ function newId(): string {
 }
 
 function blankItem(): DraftItem {
-  return { id: newId(), snapshot: { text: '', references: [] } }
+  return { id: newId(), snapshot: { text: '', references: [] }, attachmentIds: [] }
 }
 
 function copySnapshot(snapshot: DraftSnapshot): DraftSnapshot {
@@ -95,14 +95,14 @@ function validSnapshot(value: unknown): DraftSnapshot | undefined {
   return { text: record.text, references, command: { token: token as string } }
 }
 
-export function isBlankDraft(snapshot: DraftSnapshot): boolean {
+export function isBlankDraft(snapshot: DraftSnapshot, attachmentIds: readonly string[] = []): boolean {
   return snapshot.text === '' && snapshot.references.length === 0 && snapshot.command === undefined
+    && attachmentIds.length === 0
 }
 
-/** Retain one blank slot, preferring the active one unless the native editor owns uploads. */
+/** Retain one blank slot, preferring the active one. */
 function normalize(state: DraftListState): DraftListState {
-  const blank = (item: DraftItem): boolean => isBlankDraft(item.snapshot)
-    && !(item.id === state.activeId && state.activeHasAttachments)
+  const blank = (item: DraftItem): boolean => isBlankDraft(item.snapshot, item.attachmentIds)
   const spare = state.items.find((item) => item.id === state.activeId && blank(item))
     ?? state.items.find(blank) ?? blankItem()
   const items = state.items.filter((item) => !blank(item) || item.id === spare.id)
@@ -124,10 +124,12 @@ function parseState(value: unknown): DraftListState | undefined {
     const snapshot = validSnapshot(item.snapshot)
     if (snapshot === undefined) return undefined
     ids.add(item.id)
-    items.push({ id: item.id, snapshot })
+    // Attachment IDs are owned by the live DSH ConversationController. Ignore any
+    // IDs in old or hand-edited storage records rather than restoring stale handles.
+    items.push({ id: item.id, snapshot, attachmentIds: [] })
   }
   if (!ids.has(record.activeId)) return undefined
-  return normalize({ items, activeId: record.activeId, activeHasAttachments: false })
+  return normalize({ items, activeId: record.activeId })
 }
 
 function readStored(sessionId: string): DraftListState | undefined {
@@ -142,7 +144,7 @@ function persist(sessionId: string, state: DraftListState): void {
   try {
     if (typeof window === 'undefined') return
     window.localStorage.setItem(STORAGE_PREFIX + encodeURIComponent(sessionId), JSON.stringify({
-      items: state.items,
+      items: state.items.map(({ id, snapshot }) => ({ id, snapshot })),
       activeId: state.activeId,
     }))
   } catch { /* Keep the active session usable when browser storage is unavailable. */ }
@@ -160,7 +162,7 @@ function publish(sessionId: string, state: DraftListState): void {
 export function draftListFor(sessionId: string): DraftListState {
   let state = states.get(sessionId)
   if (state === undefined) {
-    state = readStored(sessionId) ?? normalize({ items: [], activeId: '', activeHasAttachments: false })
+    state = readStored(sessionId) ?? normalize({ items: [], activeId: '' })
     states.set(sessionId, state)
   }
   return state
@@ -175,21 +177,38 @@ export function subscribeDraftList(sessionId: string, listener: () => void): () 
   }
 }
 
-export function saveActiveDraft(sessionId: string, snapshot: DraftSnapshot, activeHasAttachments: boolean): void {
-  const state = draftListFor(sessionId)
-  const active = state.items.find((item) => item.id === state.activeId)
-  if (active !== undefined && JSON.stringify(active.snapshot) === JSON.stringify(snapshot)
-    && state.activeHasAttachments === activeHasAttachments) return
-  const items = state.items.map((item) => item.id === state.activeId ? { ...item, snapshot: copySnapshot(snapshot) } : item)
-  publish(sessionId, { ...state, items, activeHasAttachments })
+function sameIds(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((id, index) => id === right[index])
 }
 
-export function prepareDraftSelection(sessionId: string, id: string, current: DraftSnapshot): DraftSnapshot | undefined {
-  saveActiveDraft(sessionId, current, false)
+function copyIds(ids: readonly string[]): readonly string[] {
+  return [...new Set(ids.filter((id) => typeof id === 'string' && id !== ''))]
+}
+
+export function saveActiveDraft(sessionId: string, snapshot: DraftSnapshot, attachmentIds: readonly string[]): void {
+  const state = draftListFor(sessionId)
+  const active = state.items.find((item) => item.id === state.activeId)
+  const ids = copyIds(attachmentIds)
+  if (active !== undefined && JSON.stringify(active.snapshot) === JSON.stringify(snapshot)
+    && sameIds(active.attachmentIds, ids)) return
+  const items = state.items.map((item) => item.id === state.activeId
+    ? { ...item, snapshot: copySnapshot(snapshot), attachmentIds: ids } : item)
+  publish(sessionId, { ...state, items })
+}
+
+export interface DraftSelection {
+  readonly snapshot: DraftSnapshot
+  readonly attachmentIds: readonly string[]
+}
+
+export function prepareDraftSelection(
+  sessionId: string, id: string, current: DraftSnapshot, currentAttachmentIds: readonly string[],
+): DraftSelection | undefined {
+  saveActiveDraft(sessionId, current, currentAttachmentIds)
   const state = draftListFor(sessionId)
   const selected = state.items.find((item) => item.id === id)
   if (selected === undefined || id === state.activeId) return undefined
-  return copySnapshot(selected.snapshot)
+  return { snapshot: copySnapshot(selected.snapshot), attachmentIds: copyIds(selected.attachmentIds) }
 }
 
 export function activateDraft(sessionId: string, id: string): boolean {
@@ -197,4 +216,16 @@ export function activateDraft(sessionId: string, id: string): boolean {
   if (!state.items.some((item) => item.id === id)) return false
   if (state.activeId !== id) publish(sessionId, { ...state, activeId: id })
   return true
+}
+
+/** Release attachments parked on inactive drafts when this client plugin is unloaded. */
+export function releaseParkedDraftAttachments(release: (id: string) => void): void {
+  for (const [sessionId, state] of states) {
+    const activeIds = new Set(state.items.find((item) => item.id === state.activeId)?.attachmentIds ?? [])
+    const parkedIds = new Set(state.items.filter((item) => item.id !== state.activeId).flatMap((item) => item.attachmentIds))
+    for (const id of parkedIds) if (!activeIds.has(id)) release(id)
+    const items = state.items.map((item) => item.id === state.activeId || item.attachmentIds.length === 0
+      ? item : { ...item, attachmentIds: [] })
+    if (items.some((item, index) => item !== state.items[index])) states.set(sessionId, { ...state, items })
+  }
 }

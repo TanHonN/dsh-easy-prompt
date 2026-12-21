@@ -14,9 +14,11 @@
 //  - State transition: idle -> busy -> done (success) | done (error) | cancelled (click while
 //    busy); idle mode switch (hold + slide) -> busy in the new mode.
 //
-// The Standard document/pen glyph spins when busy; Plan and Argument remain static.
-// The running sidebar sparkle spins independently; waiting/unread are static. All animated
-// glyphs respect reduced motion. Mode bar and onboarding use the same glyphs as the star.
+// Each mode writes only its own SVG parts while busy: Standard writes, Plan lists then checks,
+// and Argument sends pulses down fixed branches before filling its conclusion node.
+// The running sidebar document writes text and draws a down arrow; waiting/unread/error are
+// static marks in the same motif. All animated glyphs respect reduced motion. Mode bar and
+// onboarding use the same glyphs as the star.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -41,9 +43,12 @@ const DEFAULT_MODE = 'standard'
 const SLIDE = Object.freeze({ holdMs: 300, segmentPx: 88 })
 const CLS = { root: 'dsep-root', star: 'dsep-btn', icon: 'dsep-icon', bar: 'dsep-slide', seg: 'dsep-slide-seg', onboard: 'dsep-onboard' }
 const BUSY_SEL = '[data-busy="true"]'
-const SPIN = 'dsep-icon-spin'
 /** Decision table: the keyframes running on the star per mode while busy; none while idle. */
-const RUNS_WHEN_BUSY = { standard: [SPIN], plan: [], argument: [] }
+const RUNS_WHEN_BUSY = {
+  standard: ['dsep-standard-pen', 'dsep-standard-line-1', 'dsep-standard-line-2', 'dsep-standard-line-3'],
+  plan: ['dsep-plan-line-1', 'dsep-plan-line-2', 'dsep-plan-line-3', 'dsep-plan-check-1', 'dsep-plan-check-2', 'dsep-plan-check-3'],
+  argument: ['dsep-argument-flow', 'dsep-argument-link-flow', 'dsep-argument-result', 'dsep-argument-result-dot'],
+}
 const VIEWPORT = { innerWidth: 1000, innerHeight: 800 }
 const PRESS = { x: 500, y: 700 }
 const STAR_TOP = 650
@@ -523,43 +528,110 @@ const structure = (svg) => JSON.stringify(svg.findAll((n) => typeof n.type === '
 
 // ================================================================ stylesheet (R1..R6)
 
-slideTest('BA-01 [EP standard x busy] a [data-busy="true"]-scoped rule spins .dsep-icon[data-mode="standard"] with dsep-icon-spin', async () => {
+slideTest('BA-01 [EP mode x busy] each mode has busy-scoped SVG-part animations for its own workflow', async () => {
   const parsed = await sheet()
-  const hits = rulesNaming(parsed, SPIN).flatMap((r) => r.selectors).filter((s) => s.includes(BUSY_SEL) && s.includes('.dsep-icon[data-mode="standard"]'))
-  assert.ok(hits.length >= 1, 'a busy rule spins the standard icon; selectors naming spin: ' + JSON.stringify(rulesNaming(parsed, SPIN).flatMap((r) => r.selectors)))
-  assert.ok(parsed.keyframes[SPIN] !== undefined, '@keyframes dsep-icon-spin exists')
+  for (const [mode, keyframes] of Object.entries(RUNS_WHEN_BUSY)) {
+    for (const name of keyframes) {
+      assert.ok(parsed.keyframes[name] !== undefined, mode + ': @keyframes ' + name + ' exists')
+      assert.ok(rulesNaming(parsed, name).some((rule) => rule.selectors.some((selector) =>
+        selector.includes(BUSY_SEL) && selector.includes('.dsep-mode-' + mode),
+      )), mode + ': ' + name + ' is scoped to the busy mode glyph parts')
+    }
+  }
 })
 
-slideTest('the sidebar sparkle spins unless reduced motion is requested', async () => {
+function stops(parsed, name, declaration) {
+  return blocks(parsed.keyframes[name]).filter(({ body }) => body.split(';').includes(declaration))
+    .flatMap(({ prelude }) => prelude.split(',').map((percent) => Number.parseFloat(percent)))
+}
+
+slideTest('standard busy moves the pen down the page and reveals the text in order', async () => {
   const parsed = await sheet()
-  const selector = '.dsep-sidebar-sparkle'
-  const spins = rulesNaming(parsed, SPIN).filter((rule) => rule.selectors.includes(selector))
-  assert.equal(spins.length, 1)
-  assert.match(spins[0].animation, /\binfinite\b/)
+  assert.deepEqual(stops(parsed, 'dsep-standard-pen', 'transform:translateY(-6px)'), [0, 15, 82, 100])
+  const shown = [1, 2, 3].map((row) => stops(parsed, `dsep-standard-line-${row}`, 'stroke-dashoffset:0')[0])
+  assert.ok(0 < shown[0] && shown[0] < shown[1] && shown[1] < shown[2] && shown[2] < 100)
+})
+
+slideTest('every plan cycle starts empty, lists all rows, then checks them in order', async () => {
+  const parsed = await sheet()
+  const entries = RUNS_WHEN_BUSY.plan.map((name) => {
+    const [rule] = rulesNaming(parsed, name)
+    const timing = /^\S+ ([\d.]+s) ease-in-out infinite$/u.exec(rule.animation)
+    assert.ok(timing, `${name} has no independent delay`)
+    const hidden = stops(parsed, name, 'opacity:0')
+    const shown = stops(parsed, name, 'opacity:1')
+    assert.equal(hidden[0], 0, `${name} resets at the shared cycle boundary`)
+    assert.equal(shown.at(-1), 100, `${name} stays visible until the whole cycle resets`)
+    return { duration: timing[1], start: hidden.at(-1), finish: shown[0] }
+  })
+  assert.equal(new Set(entries.map(({ duration }) => duration)).size, 1)
+  const [line1, line2, line3, check1, check2, check3] = entries
+  assert.ok(0 < line1.start && line1.finish < line2.start && line2.finish < line3.start)
+  assert.ok(line3.finish < check1.start, 'all lines are finished before the first check')
+  assert.ok(check1.finish < check2.start && check2.finish < check3.start && check3.finish < 100)
+})
+
+slideTest('argument pulses meet at a shared junction and traverse the link before lighting the result', async () => {
+  const parsed = await sheet()
+  const { live } = await starOn('argument')
+  const part = (name) => live.icon().findByProps({ className: `dsep-mode-argument-${name}` }).props
+  for (const position of ['top', 'bottom']) {
+    const source = part(`source-${position}`)
+    const branch = part(`branch-${position}`).d
+    assert.ok(branch.startsWith(`M${Number(source.cx) + Number(source.r)} ${source.cy}`))
+    assert.equal(part(`pulse-${position}`).d, branch, 'the pulse uses the exact branch geometry')
+  }
+  const junction = part('branch-top').d.split('L').at(-1)
+  assert.equal(part('branch-bottom').d.split('L').at(-1), junction)
+  const link = part('link').d
+  const result = part('result')
+  assert.equal(link, `M${junction}H${Number(result.cx) - Number(result.r)}`)
+  assert.equal(part('pulse-link').d, link)
+  const branchArrival = stops(parsed, 'dsep-argument-flow', 'stroke-dashoffset:-90')[0]
+  const linkDeparture = stops(parsed, 'dsep-argument-link-flow', 'stroke-dashoffset:36').at(-1)
+  const linkArrival = stops(parsed, 'dsep-argument-link-flow', 'stroke-dashoffset:-64')[0]
+  const resultUnlit = stops(parsed, 'dsep-argument-result', 'fill:transparent').at(-1)
+  assert.equal(branchArrival, linkDeparture)
+  assert.ok(branchArrival < linkArrival && linkArrival <= resultUnlit && resultUnlit < 100)
+})
+
+slideTest('the running sidebar document writes rows and draws a down arrow unless reduced motion is requested', async () => {
+  const parsed = await sheet()
+  const parts = [
+    ['run-line-1', 'line-1'], ['run-line-2', 'line-2'], ['run-line-3', 'line-3'],
+    ['run-arrow-shaft', 'arrow-shaft'], ['run-arrow-head', 'arrow-head'],
+  ]
+  for (const [part, keyframePart] of parts) {
+    const name = `dsep-sidebar-write-${keyframePart}`
+    const rules = rulesNaming(parsed, name)
+    assert.equal(rules.length, 1, name + ' has one scoped animation rule')
+    assert.ok(rules[0].selectors.includes(`.dsep-sidebar-running .dsep-sidebar-${part}`), name + ' only applies to the running icon')
+    assert.match(rules[0].animation, /2\.4s ease-in-out infinite/)
+    assert.ok(Object.hasOwn(parsed.keyframes, name), name + ' keyframes are emitted')
+  }
   const reduced = parsed.media.filter((entry) => /prefers-reduced-motion:\s*reduce/.test(entry.query))
-  assert.ok(reduced.flatMap((entry) => entry.rules).some((rule) =>
-    rule.selectors.includes(selector) && /(^|;)\s*animation\s*:\s*none/.test(rule.decls),
-  ), 'the running sparkle stays static under reduced motion')
+  const reducedRules = reduced.flatMap((entry) => entry.rules)
+  for (const [part] of parts) {
+    const selector = `.dsep-sidebar-${part}`
+    assert.ok(reducedRules.some((rule) => rule.selectors.includes(selector) && /(^|;)\s*animation\s*:\s*none/.test(rule.decls)),
+      selector + ' is static under reduced motion')
+  }
+  assert.ok(reducedRules.some((rule) => rule.selectors.includes('.dsep-sidebar-running .dsep-sidebar-run-arrow-shaft')
+    && /stroke-dashoffset:0!important/.test(rule.decls) && /opacity:1!important/.test(rule.decls)),
+  'reduced motion shows the complete, static arrow rather than an empty progress track')
 })
 
-slideTest('the waiting sidebar sparkle is themed amber and stays static', async () => {
+slideTest('waiting, unread and error sidebar document glyphs are themed and static', async () => {
   const parsed = await sheet()
-  const selector = '.dsep-sidebar-activity[data-activity="waiting"]'
-  const rule = parsed.rules.find((entry) => entry.selectors.includes(selector))
-  assert.match(rule?.decls ?? '', /color:var\(--dsw-alias-state-warn-primary\)/)
-  assert.ok(![...parsed.rules, ...parsed.media.flatMap((entry) => entry.rules)].some((entry) =>
-    entry.animation !== null && entry.selectors.some((sel) => sel.includes(selector) || sel.includes('.dsep-sidebar-waiting')),
-  ))
-})
-
-slideTest('the unread sidebar sparkle is themed green and does not use the running animation', async () => {
-  const parsed = await sheet()
-  const selector = '.dsep-sidebar-activity[data-activity="unread"]'
-  const rule = parsed.rules.find((entry) => entry.selectors.includes(selector))
-  assert.match(rule?.decls ?? '', /color:var\(--dsw-alias-state-success-primary\)/)
-  assert.ok(!parsed.rules.some((entry) => entry.animation !== null && entry.selectors.some((sel) =>
-    sel.includes(selector) || sel.includes('.dsep-sidebar-unread'),
-  )))
+  const allRules = [...parsed.rules, ...parsed.media.flatMap((entry) => entry.rules)]
+  for (const [activity, token] of [['waiting', 'warn'], ['unread', 'success'], ['error', 'error']]) {
+    const selector = `.dsep-sidebar-activity[data-activity="${activity}"]`
+    const rule = parsed.rules.find((entry) => entry.selectors.includes(selector))
+    assert.match(rule?.decls ?? '', new RegExp(`color:var\\(--dsw-alias-state-${token}-primary\\)`))
+    assert.ok(!allRules.some((entry) => entry.animation !== null && entry.selectors.some((sel) =>
+      sel.includes(selector) || sel.includes(`.dsep-sidebar-${activity}`),
+    )), activity + ' remains static')
+  }
 })
 
 slideTest('retired mode-specific animation rules and keyframes are absent', async () => {
@@ -570,18 +642,24 @@ slideTest('retired mode-specific animation rules and keyframes are absent', asyn
   }
 })
 
-slideTest('BA-08 [R6] prefers-reduced-motion freezes the spinning Standard glyph', async () => {
+slideTest('BA-08 [R6] prefers-reduced-motion freezes all mode-specific busy glyph animations', async () => {
   const parsed = await sheet()
   const reduced = parsed.media.filter((m) => /prefers-reduced-motion:\s*reduce/.test(m.query))
   assert.ok(reduced.length >= 1, 'a prefers-reduced-motion: reduce block exists')
   const none = reduced.flatMap((m) => m.rules).filter((r) => /(^|;)\s*animation\s*:\s*none/.test(r.decls))
   const listed = new Set(none.flatMap((r) => r.selectors))
-  assert.ok(listed.has('.dsep-icon'), 'the composer glyph has animation:none under reduced motion')
+  for (const selector of [
+    '.dsep-mode-standard-pen', '.dsep-mode-standard-line-1', '.dsep-mode-standard-line-2', '.dsep-mode-standard-line-3',
+    '.dsep-mode-plan-line-1', '.dsep-mode-plan-line-2', '.dsep-mode-plan-line-3',
+    '.dsep-mode-plan-check-1', '.dsep-mode-plan-check-2', '.dsep-mode-plan-check-3',
+    '.dsep-mode-argument-pulse-top', '.dsep-mode-argument-pulse-bottom', '.dsep-mode-argument-pulse-link',
+    '.dsep-mode-argument-result', '.dsep-mode-argument-result-dot',
+  ]) assert.ok(listed.has(selector), selector + ' has animation:none under reduced motion')
 })
 
 // ================================================================ rendered behaviour (R1..R5)
 
-slideTest('BA-09 [Decision mode x busy] the running keyframes matched on the rendered star: none idle; only Standard spins while busy', async () => {
+slideTest('BA-09 [Decision mode x busy] only the selected mode workflow animates while idle remains static', async () => {
   await withFetch(async (net) => {
     for (const mode of MODES) {
       const before = net.improves().length
@@ -649,7 +727,7 @@ slideTest('BA-12 [State idle->busy->done error] per mode: the star is back with 
   })
 })
 
-slideTest('BA-13 [State idle switch -> busy] after a session-local hold + slide, a rewrite runs only the new mode animation', async () => {
+slideTest('BA-13 [State idle switch -> busy] after a session-local hold + slide, only the new mode workflow animates', async () => {
   await withFetch(async (net) => {
     for (const [start, dx, target] of [['plan', SLIDE.segmentPx, 'argument'], ['plan', -SLIDE.segmentPx, 'standard'], ['argument', -2 * SLIDE.segmentPx, 'standard'], ['standard', SLIDE.segmentPx, 'plan']]) {
       const { live, form } = await starOn(start)

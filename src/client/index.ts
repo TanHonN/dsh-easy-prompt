@@ -28,6 +28,7 @@ import { OnboardingWindow } from './mode-views.js'
 import { SidebarRefineActivity, StatusBar } from './status-views.js'
 import { InspirationPopover } from './inspiration-panel.js'
 import { DraftListPanel, type DraftListPanelProps } from './draft-list.js'
+import { releaseParkedDraftAttachments } from './drafts.js'
 import { hostModule } from './host-modules.js'
 import { NS, en, zh, type TFn } from './locales.js'
 import { provideModeForm } from './mode-state.js'
@@ -59,6 +60,8 @@ interface InputTriggersFace {
 }
 interface ConversationFace {
   serializeDraftAttachments?: (ids: readonly string[]) => Promise<{ attachments?: readonly unknown[] }>
+  /** Releases browser-owned draft bytes when the plugin relinquishes parked drafts. */
+  releaseDraftAttachment?: (id: string) => void
   input?: { for(context: SessionScopeFace): NonNullable<InputServiceBridge['sessionInput']> }
 }
 
@@ -263,6 +266,16 @@ export function apply(ctx: ClientContext): void {
     console.error('[dsh-easy-prompt] no slots service; composer entries not registered')
     return
   }
+
+  // Parked attachments stay owned by their drafts while the plugin is mounted;
+  // release only inactive ones when this client half is unloaded. The active
+  // draft remains owned by DSH's native composer.
+  ctx.effect(() => () => {
+    const conversation = ctx.get?.('conversation') as ConversationFace | undefined
+    if (typeof conversation?.releaseDraftAttachment === 'function') {
+      releaseParkedDraftAttachments((id) => conversation.releaseDraftAttachment!(id))
+    }
+  }, 'dsh-easy-prompt: parked attachment cleanup')
 
   // Draft attachments in the wire form the host's own commands receive. The service is
   // read at call time and never injected: a host without it still gets the button.

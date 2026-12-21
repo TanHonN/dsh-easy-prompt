@@ -20,6 +20,8 @@ interface ComposerState {
 export interface DraftSessionInput {
   readonly state: { getSnapshot(): ComposerState }
   setDraft(text: string): void
+  addAttachments(ids: readonly string[]): boolean
+  removeAttachment(id: string): boolean
   beginCommand(claim: object, span: TokenSpan): boolean
   insertReference(reference: DraftReference, span: TokenSpan): boolean
   focus(): void
@@ -44,6 +46,46 @@ interface ClaimRestore {
 
 export function isStableDraftPhase(phase: string | undefined): boolean {
   return phase === 'plain' || phase === 'claimed'
+}
+
+export function canSwitchDraftAttachments(
+  input: DraftSessionInput | undefined, current: readonly string[], target: readonly string[],
+): boolean {
+  return attachmentSwitchIsEmpty(current, target) || supportsAttachmentMoves(input)
+}
+
+function attachmentSwitchIsEmpty(current: readonly string[], target: readonly string[]): boolean {
+  return current.length === 0 && target.length === 0
+}
+
+function supportsAttachmentMoves(input: DraftSessionInput | undefined): input is DraftSessionInput {
+  return typeof input?.removeAttachment === 'function' && typeof input.addAttachments === 'function'
+}
+
+/** Move handles in the native editor, without releasing the files parked on other drafts. */
+export function switchDraftAttachments(
+  input: DraftSessionInput | undefined, current: readonly string[], target: readonly string[],
+): boolean {
+  if (attachmentSwitchIsEmpty(current, target)) return true
+  if (!supportsAttachmentMoves(input)) return false
+  for (const id of current) if (!input.removeAttachment(id)) return false
+  return target.length === 0 || input.addAttachments(target)
+}
+
+/** A native mutation may fail after changing some IDs; reconcile against the live editor. */
+export function restoreDraftAttachments(
+  input: DraftSessionInput | undefined, current: readonly string[], target: readonly string[],
+): void {
+  if (attachmentSwitchIsEmpty(current, target) || !supportsAttachmentMoves(input)) return
+  try {
+    const expected = new Set(current)
+    for (const id of input.state.getSnapshot().attachmentIds) {
+      if (!expected.has(id)) input.removeAttachment(id)
+    }
+    const present = new Set(input.state.getSnapshot().attachmentIds)
+    const missing = current.filter((id) => !present.has(id))
+    if (missing.length > 0) input.addAttachments(missing)
+  } catch { /* Best effort; the caller reports the refused switch. */ }
 }
 
 function readOccurrence(value: unknown): DraftReference | undefined {

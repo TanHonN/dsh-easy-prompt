@@ -5,7 +5,7 @@ import type { TFn } from './locales.js'
 import { expireFailure, retryRefine } from './refine.js'
 import { effortLabel } from './settings.js'
 import { refineActivity, storeFor, subscribe, type Meta } from './store.js'
-import { capsuleButton, StatusSparkleIcon } from './ui-controls.js'
+import { capsuleButton, SidebarRefineIcon } from './ui-controls.js'
 import { useSessionState } from './use-session-state.js'
 
 /** Read-only activity for one sidebar row, even when its composer is not mounted. */
@@ -14,15 +14,9 @@ export function SidebarRefineActivity({ sessionId, t }: { sessionId: string; t: 
   const snapshot = React.useCallback(() => refineActivity(sessionId), [sessionId])
   const activity = React.useSyncExternalStore(listen, snapshot, snapshot)
   if (activity === null) return null
-  if (activity === 'unread') {
-    return React.createElement('span', { className: 'dsep-sidebar-activity', 'data-activity': activity },
-      StatusSparkleIcon('dsep-sidebar-unread'))
-  }
-
-  const running = activity === 'running'
-  const label = t(running ? 'sidebarRefineRunning' : 'sidebarRefineWaiting')
-  const glyph = StatusSparkleIcon(running ? 'dsep-sidebar-sparkle' : 'dsep-sidebar-waiting')
-  return React.createElement('span', { className: 'dsep-sidebar-activity', 'data-activity': activity, role: 'img', 'aria-label': label, title: label }, glyph)
+  const label = t(({ running: 'sidebarRefineRunning', waiting: 'sidebarRefineWaiting', unread: 'sidebarRefineUnread', error: 'sidebarRefineError' } as const)[activity])
+  return React.createElement('span', { className: 'dsep-sidebar-activity', 'data-activity': activity, role: 'img', 'aria-label': label, title: label },
+    SidebarRefineIcon(activity))
 }
 
 /** Token use as `input(cached) - output`, e.g. `1200(3400) - 560`, in plain integers. */

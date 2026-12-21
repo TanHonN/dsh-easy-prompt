@@ -740,16 +740,15 @@ test('sidebar activity stays on the source row through navigation and ends befor
     assert.equal(icon.props['data-activity'], 'running')
     const glyph = icon.children[0]
     const composerGlyph = h.button.root.findByProps({ className: 'dsep-icon' })
-    assert.equal(glyph.props.viewBox, composerGlyph.props.viewBox)
+    assert.equal(glyph.props.viewBox, '0 0 16 16')
     assert.equal(Object.hasOwn(glyph.props, 'data-prompt-set'), false)
     assert.equal(Object.hasOwn(glyph.props, 'data-mode'), false, 'the sidebar glyph is independent of the mode')
     assert.equal(composerGlyph.props['data-mode'], 'standard')
     assert.equal(Object.hasOwn(composerGlyph.props, 'data-prompt-set'), false)
-    assert.equal(glyph.children.length, 1)
-    assert.match(glyph.children[0].props.d, /^M8 1\.2l1\.35 3\.9/u, 'the sidebar keeps its four-point sparkle')
-    assert.notEqual(glyph.children[0].props.d, composerGlyph.findAllByType('path')[0].props.d, 'Standard does not replace the sidebar status mark')
-    assert.equal(glyph.children[0].props.fill, 'currentColor')
-    assert.equal(glyph.props.className, 'dsep-sidebar-sparkle')
+    assert.equal(glyph.props.className, 'dsep-sidebar-icon dsep-sidebar-running')
+    const glyphClasses = glyph.children.map((part) => part.props.className)
+    for (const part of ['dsep-sidebar-run-line-1', 'dsep-sidebar-run-line-2', 'dsep-sidebar-run-line-3',
+      'dsep-sidebar-run-arrow-shaft', 'dsep-sidebar-run-arrow-head']) assert.ok(glyphClasses.includes(part), part)
     assert.equal(icon.props.role, 'img')
     assert.equal(icon.props['aria-label'], 'sidebarRefineRunning')
     assert.equal(icon.props.title, icon.props['aria-label'])
@@ -783,7 +782,7 @@ test('sidebar activity stays on the source row through navigation and ends befor
   }
 })
 
-test('a background success leaves the same sparkle on its own row until that session is visible', async () => {
+test('a background success leaves its green document-and-check mark on its own row until visible', async () => {
   const env = await bootClient({ navigation: true })
   const net = stubFetch(['hold'])
   const h = host(env)
@@ -806,10 +805,13 @@ test('a background success leaves the same sparkle on its own row until that ses
     await act(() => rows.update(view(true)))
     const [unread] = rows.toJSON().children
     assert.equal(unread.props['data-activity'], 'unread')
-    for (const prop of ['title', 'aria-label', 'role', 'tabIndex']) assert.equal(unread.props[prop], undefined)
+    assert.equal(unread.props['aria-label'], 'sidebarRefineUnread')
+    assert.equal(unread.props.title, 'sidebarRefineUnread')
+    assert.equal(unread.props.role, 'img')
+    assert.equal(unread.props.tabIndex, undefined, 'the icon is not a new keyboard stop')
     const glyph = unread.children[0]
-    assert.equal(glyph.props.className, 'dsep-sidebar-unread')
-    assert.equal(glyph.children[0].props.d, running.children[0].children[0].props.d)
+    assert.equal(glyph.props.className, 'dsep-sidebar-icon dsep-sidebar-unread')
+    assert.ok(glyph.children.some((part) => part.props.className === 'dsep-sidebar-mark-check'), 'the completion check sits below the down arrow')
     await act(() => rows.update(view(false)))
     await act(() => rows.update(view(true)))
     assert.deepEqual(rows.toJSON().children, [unread], 'a hidden and remounted row still shows unread')
@@ -864,7 +866,7 @@ test('the selected conversation is not marked read while another main panel cove
   }
 })
 
-test('foreground success, background failure and a late reply after cancel never mark unread', async () => {
+test('foreground success, background failure and a late reply after cancel use distinct sidebar states', async () => {
   const env = await bootClient({ navigation: true })
   const net = stubFetch([okReply(), 'hold', 'hold'])
   const h = host(env)
@@ -885,7 +887,7 @@ test('foreground success, background failure and a late reply after cancel never
     assert.equal(row.toJSON().props['data-activity'], 'running')
     await act(() => env.current.set({ key: B }))
     await act(() => net.held[0](failReply()))
-    assert.equal(row.toJSON(), null, 'a background failure does not become unread')
+    assert.equal(row.toJSON().props['data-activity'], 'error', 'a background failure gets its own error mark, not the unread-success mark')
 
     await act(() => env.current.set({ key: A }))
     await h.click()
@@ -894,7 +896,7 @@ test('foreground success, background failure and a late reply after cancel never
     assert.equal(net.signals[2].aborted, true)
     await act(() => env.current.set({ key: B }))
     await act(() => net.held[1](okReply()()))
-    assert.equal(row.toJSON(), null, 'a cancelled refine cannot mark unread even when fetch replies late')
+    assert.equal(row.toJSON().props['data-activity'], 'error', 'cancellation stays in the error state; a late success cannot replace it with unread')
   } finally {
     net.restore()
     await h.unmountAll()
@@ -942,8 +944,11 @@ test('a saved sidebar preference hides and restores running and native waiting s
     assert.equal(activity(), 'waiting')
     assert.equal(indicators()[0].props['aria-label'], 'sidebarRefineWaiting')
     const waitingGlyph = indicators()[0].children[0]
-    assert.equal(waitingGlyph.props.className, 'dsep-sidebar-waiting')
-    assert.deepEqual(waitingGlyph.children, runningGlyph.children, 'waiting uses the same sparkle without animation')
+    assert.equal(waitingGlyph.props.className, 'dsep-sidebar-icon dsep-sidebar-waiting')
+    assert.ok(waitingGlyph.children.some((part) => part.props.className === 'dsep-sidebar-mark-question'), 'the question mark sits below the down arrow')
+    assert.equal(waitingGlyph.children.find((part) => part.props.className === 'dsep-sidebar-static-arrow-shaft').props.d,
+      runningGlyph.children.find((part) => part.props.className === 'dsep-sidebar-track' && part.props.d === 'M11.5 2V10.5').props.d,
+      'waiting and running share the same arrow shaft geometry')
     assert.equal(h.draftOf(A), ORIGINAL, 'the draft stays unchanged while DSH waits')
     assert.deepEqual(h.writes, [])
     assert.deepEqual(h.submissions, [])
@@ -964,6 +969,34 @@ test('a saved sidebar preference hides and restores running and native waiting s
     net.restore()
     await h.unmountAll()
     await act(() => { rows?.unmount() })
+    env.dispose()
+  }
+})
+
+test('a failed refine shows the matching static error mark below the sidebar down arrow', async () => {
+  const env = await bootClient({ navigation: true })
+  const net = stubFetch([failReply])
+  const h = host(env)
+  let row
+  try {
+    await act(() => {
+      env.current.set({ key: A })
+      row = TestRenderer.create(React.createElement(env.sidebar, { sessionId: A }))
+    })
+    await h.open(A)
+    await h.click()
+    const icon = row.toJSON()
+    assert.equal(icon.props['data-activity'], 'error')
+    assert.equal(icon.props['aria-label'], 'sidebarRefineError')
+    assert.equal(icon.props.role, 'img')
+    const glyph = icon.children[0]
+    assert.equal(glyph.props.className, 'dsep-sidebar-icon dsep-sidebar-error')
+    assert.ok(glyph.children.some((part) => part.props.className === 'dsep-sidebar-mark-error'), 'the cross sits below the down arrow')
+    assert.ok(glyph.children.some((part) => part.props.className === 'dsep-sidebar-static-arrow-head'))
+  } finally {
+    net.restore()
+    await h.unmountAll()
+    if (row !== undefined) await act(() => row.unmount())
     env.dispose()
   }
 })

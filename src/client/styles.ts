@@ -77,6 +77,66 @@ const INSPIRATION_RADIUS = 'var(--dsw-radius-lg,12px)'
 /** Length of one Inspiration pop/burst; short enough to read the new prompts right away. */
 const SPARKLE_POP = '420ms cubic-bezier(.2,.8,.2,1) both'
 
+interface GlyphMotion {
+  readonly parts: readonly string[]
+  readonly name: string
+  readonly timing: string
+  readonly frames: string
+  readonly extra?: string
+}
+
+const SVG_CENTER = ';transform-box:fill-box;transform-origin:center'
+
+function planStroke(kind: 'line' | 'check', row: number, start: number): GlyphMotion {
+  const part = `${kind}-${row}`
+  const dash = kind === 'line' ? '6.3' : '5.2'
+  return {
+    parts: [`plan-${part}`], name: `plan-${part}`, timing: '3.6s ease-in-out',
+    frames: `0%,${start}%{stroke-dashoffset:${dash};opacity:0}${start + 8}%,100%{stroke-dashoffset:0;opacity:1}`,
+  }
+}
+
+/** Each part uses its mode's full cycle; stagger within keyframes so every repeat resets together. */
+const GLYPH_MOTION: readonly GlyphMotion[] = [
+  { parts: ['standard-pen'], name: 'standard-pen', timing: '2.4s ease-in-out', extra: SVG_CENTER,
+    frames: '0%,15%{transform:translateY(-6px)}22%{transform:translateY(-4.5px)}31%{transform:translateY(-3.5px)}38%{transform:translateY(-2.2px)}48%,70%{transform:translateY(-1px)}82%,100%{transform:translateY(-6px)}' },
+  { parts: ['standard-line-1'], name: 'standard-line-1', timing: '2.4s ease-in-out',
+    frames: '0%,4%{stroke-dashoffset:4;opacity:.2}15%,100%{stroke-dashoffset:0;opacity:1}' },
+  { parts: ['standard-line-2'], name: 'standard-line-2', timing: '2.4s ease-in-out',
+    frames: '0%,20%{stroke-dashoffset:4;opacity:.2}31%,100%{stroke-dashoffset:0;opacity:1}' },
+  { parts: ['standard-line-3'], name: 'standard-line-3', timing: '2.4s ease-in-out',
+    frames: '0%,37%{stroke-dashoffset:2.8;opacity:.2}48%,100%{stroke-dashoffset:0;opacity:1}' },
+  ...[1, 2, 3].flatMap((row, index) => [planStroke('line', row, 1 + index * 10), planStroke('check', row, 43 + index * 10)]),
+  { parts: ['argument-pulse-top', 'argument-pulse-bottom'], name: 'argument-flow', timing: '1.8s linear',
+    frames: '0%{stroke-dashoffset:10;opacity:0}6%{opacity:1}55%{stroke-dashoffset:-90;opacity:1}62%,100%{stroke-dashoffset:-100;opacity:0}' },
+  { parts: ['argument-pulse-link'], name: 'argument-link-flow', timing: '1.8s linear',
+    frames: '0%,55%{stroke-dashoffset:36;opacity:0}58%{opacity:1}70%{stroke-dashoffset:-64;opacity:1}76%,100%{stroke-dashoffset:-100;opacity:0}' },
+  { parts: ['argument-result'], name: 'argument-result', timing: '1.8s ease-out', extra: SVG_CENTER,
+    frames: '0%,70%{fill:transparent;transform:scale(1)}84%,100%{fill:currentColor;transform:scale(1.08)}' },
+  { parts: ['argument-result-dot'], name: 'argument-result-dot', timing: '1.8s ease-out',
+    frames: '0%,70%{opacity:0}84%,100%{opacity:1}' },
+]
+
+const glyphPart = (part: string): string => '.dsep-mode-' + part
+const busyGlyphRules = GLYPH_MOTION.map(({ parts, name, timing, extra = '' }) =>
+  `${parts.map((part) => `.dsep-root[data-busy="true"] ${glyphPart(part)}`).join(',')}{animation:dsep-${name} ${timing} infinite${extra}}`)
+const glyphKeyframes = GLYPH_MOTION.map(({ name, frames }) => `@keyframes dsep-${name}{${frames}}`)
+const reducedMotionGlyphs = GLYPH_MOTION.flatMap(({ parts }) => parts.map(glyphPart)).join(',')
+
+interface SidebarGlyphMotion { readonly part: string; readonly name: string; readonly start: number; readonly end: number }
+const SIDEBAR_GLYPH_MOTION: readonly SidebarGlyphMotion[] = [
+  { part: 'run-line-1', name: 'sidebar-write-line-1', start: 0, end: 18 },
+  { part: 'run-line-2', name: 'sidebar-write-line-2', start: 15, end: 33 },
+  { part: 'run-line-3', name: 'sidebar-write-line-3', start: 30, end: 48 },
+  { part: 'run-arrow-shaft', name: 'sidebar-write-arrow-shaft', start: 43, end: 72 },
+  { part: 'run-arrow-head', name: 'sidebar-write-arrow-head', start: 68, end: 86 },
+]
+const sidebarGlyphRules = SIDEBAR_GLYPH_MOTION.map(({ part, name }) =>
+  `.dsep-sidebar-running .dsep-sidebar-${part}{animation:dsep-${name} 2.4s ease-in-out infinite}`)
+const sidebarGlyphKeyframes = SIDEBAR_GLYPH_MOTION.map(({ name, start, end }) =>
+  `@keyframes dsep-${name}{0%,${String(start)}%{stroke-dashoffset:100;opacity:0}${String(end)}%,100%{stroke-dashoffset:0;opacity:1}}`)
+const reducedMotionSidebarGlyphs = SIDEBAR_GLYPH_MOTION.map(({ part }) => `.dsep-sidebar-${part}`).join(',')
+
 export const css = [
   /* ---------- the capsule ---------- */
   '.dsep-root{position:relative;display:inline-flex;align-items:stretch;height:30px;box-sizing:border-box;',
@@ -132,15 +192,16 @@ export const css = [
   '.dsep-root[data-busy="true"] .dsep-btn{cursor:progress;color:var(--dsw-alias-state-business-primary)}',
   '.dsep-root[data-busy="true"] .dsep-send{cursor:progress;color:var(--dsw-alias-label-secondary)}',
   '.dsep-root[data-send-busy="true"] .dsep-send{color:var(--dsw-alias-state-business-primary)}',
-  // The Standard glyph also spins to indicate progress.
-  '.dsep-root[data-busy="true"] .dsep-icon[data-mode="standard"]{animation:dsep-icon-spin .8s linear infinite}',
+  ...busyGlyphRules,
 
-  /* ---------- sidebar row: fixed icon size for running, waiting and unread ---------- */
+  /* ---------- sidebar row: one document-and-down-arrow glyph for each refine state ---------- */
   '.dsep-sidebar-activity{display:inline-flex;flex:none;color:var(--dsw-alias-label-secondary,currentColor)}',
-  '.dsep-sidebar-activity>svg{display:block;width:12px;height:12px}',
-  '.dsep-sidebar-sparkle{animation:dsep-icon-spin .8s linear infinite}',
+  '.dsep-sidebar-activity>svg{display:block;width:12px;height:12px;overflow:visible}',
+  '.dsep-sidebar-running{color:var(--dsw-alias-state-business-primary)}',
   '.dsep-sidebar-activity[data-activity="waiting"]{color:var(--dsw-alias-state-warn-primary)}',
   '.dsep-sidebar-activity[data-activity="unread"]{color:var(--dsw-alias-state-success-primary)}',
+  '.dsep-sidebar-activity[data-activity="error"]{color:var(--dsw-alias-state-error-primary)}',
+  ...sidebarGlyphRules,
 
   /* ---------- refined: the Revert | Retry | Iterate segments ---------- */
   '.dsep-divider{width:1px;align-self:stretch;margin:7px 0;background:var(--dsw-alias-border-l2);pointer-events:none}',
@@ -284,14 +345,13 @@ export const css = [
   '.dsep-drafts-title{color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:500}',
   '.dsep-drafts-list{display:flex;flex-direction:column;gap:2px;max-height:142px;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:0;list-style:none}',
   '.dsep-draft-row{display:block;min-width:0;border-radius:var(--dsw-radius-sm,4px)}',
-  '.dsep-draft-row[data-active="true"]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 6%,var(--dsw-alias-bg-base));',
-  'box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--dsw-alias-state-business-primary) 65%,var(--dsw-alias-border-l2))}',
   '.dsep-draft-preview{display:flex;align-items:center;width:100%;min-height:28px;box-sizing:border-box;border:0;border-radius:var(--dsw-radius-sm,4px);outline:none;background:transparent;',
   'color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer}',
   '.dsep-draft-preview{min-width:0;padding:4px 8px;text-align:start}',
-  '.dsep-draft-text{min-width:0;max-height:36px;overflow:hidden;color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}',
+  '.dsep-draft-text{flex:1;min-width:0;max-height:36px;overflow:hidden;color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}',
+  '.dsep-draft-attachment-count{flex:none;min-width:16px;height:16px;margin-inline-start:8px;padding:0 4px;border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-label-tertiary) 12%,transparent);color:var(--dsw-alias-label-secondary);font-size:10px;line-height:16px;text-align:center}',
   '.dsep-draft-row[data-empty="true"] .dsep-draft-text,.dsep-draft-preview:disabled .dsep-draft-text{color:var(--dsw-alias-label-tertiary)}',
-  '.dsep-draft-row[data-active="false"] .dsep-draft-preview:hover:not(:disabled){background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
+  '.dsep-draft-preview:hover:not(:disabled){background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
   '.dsep-draft-preview:focus-visible{box-shadow:' + FOCUS_RING + '}',
   '.dsep-draft-preview:disabled{color:var(--dsw-alias-label-quaternary,var(--dsw-alias-label-tertiary));cursor:default}',
   '@media (max-width:560px){.dsep-drafts{padding:0 4px}}',
@@ -348,6 +408,8 @@ export const css = [
 
   /* ---------- keyframes ---------- */
   '@keyframes dsep-icon-spin{to{transform:rotate(360deg)}}',
+  ...sidebarGlyphKeyframes,
+  ...glyphKeyframes,
   '@keyframes dsep-slide-in{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}',
   '@keyframes dsep-bar-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}',
   '@keyframes dsep-bar-out{from{opacity:1;transform:none}to{opacity:0;transform:translateY(6px)}}',
@@ -356,8 +418,11 @@ export const css = [
 
   /* ---------- motion preferences ---------- */
   '@media (prefers-reduced-motion: reduce){',
-  '.dsep-icon,.dsep-slide,.dsep-slide-thumb,.dsep-slide-seg,.dsep-btn,.dsep-send,.dsep-revert,.dsep-retry,.dsep-iterate,.dsep-apply,.dsep-bar,.dsep-bar-retry,.dsep-inspiration-more,.dsep-onboard,',
+  '.dsep-icon,' + reducedMotionGlyphs + ',',
+  '.dsep-slide,.dsep-slide-thumb,.dsep-slide-seg,.dsep-btn,.dsep-send,.dsep-revert,.dsep-retry,.dsep-iterate,.dsep-apply,.dsep-bar,.dsep-bar-retry,.dsep-inspiration-more,.dsep-onboard,',
   '.dsep-root,.dsep-inspiration,.dsep-inspiration-item,.dsep-inspiration-item[data-loading="true"],',
-  '.dsep-sidebar-sparkle,.dsep-sparkle-glyph,.dsep-sparkle-star,.dsep-sparkle-rays{animation:none!important;transition-duration:.01ms!important}',
+  reducedMotionSidebarGlyphs + ',.dsep-sparkle-glyph,.dsep-sparkle-star,.dsep-sparkle-rays{animation:none!important;transition-duration:.01ms!important}',
+  '.dsep-sidebar-running .dsep-sidebar-run-line-1,.dsep-sidebar-running .dsep-sidebar-run-line-2,.dsep-sidebar-running .dsep-sidebar-run-line-3,',
+  '.dsep-sidebar-running .dsep-sidebar-run-arrow-shaft,.dsep-sidebar-running .dsep-sidebar-run-arrow-head{stroke-dashoffset:0!important;opacity:1!important}',
   '}',
 ].join('\n')
