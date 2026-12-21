@@ -1,0 +1,155 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+
+  package:
+    name: Build release package
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Pack and verify release asset
+        run: |
+          set -euo pipefail
+          package_version="$(node -e "process.stdout.write(JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).version)")"
+          if [[ "$GITHUB_REF_NAME" != "v$package_version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME must match package version v$package_version"
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/release-package"
+          pnpm pack --pack-destination "$RUNNER_TEMP/release-package"
+          tarball="$RUNNER_TEMP/release-package/dsh-easy-prompt-$package_version.tgz"
+          test -f "$tarball"
+          tarball_version="$(tar -xOf "$tarball" package/package.json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(JSON.parse(s).version))")"
+          test "$tarball_version" = "$package_version"
+
+          contents="$(tar -tzf "$tarball")"
+          for required in \
+            package/lib/index.js \
+            package/lib/client.js \
+            package/cordis.patch.yml \
+            package/prompts/new/standard.md \
+            package/prompts/new/plan.md \
+            package/prompts/new/argument.md \
+            package/prompts/new/questions.md \
+            package/prompts/new/answers.md; do
+            if ! grep -Fxq "$required" <<< "$contents"; then
+              echo "::error::Release package is missing $required"
+              exit 1
+            fi
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-package
+          path: ${{ runner.temp }}/release-package/*.tgz
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  publish:
+    name: Create GitHub Release
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: ${{ runner.temp }}/release-package
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tarball="$RUNNER_TEMP/release-package/dsh-easy-prompt-${RELEASE_TAG#v}.tgz"
+          test -f "$tarball"
+          if gh release view "$RELEASE_TAG" --repo "$REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$tarball" --clobber --repo "$REPOSITORY"
+          else
+            release_args=(--title "$RELEASE_TAG" --generate-notes --verify-tag)
+            if [[ "$RELEASE_TAG" == *-* ]]; then
+              release_args+=(--prerelease)
+            fi
+            gh release create "$RELEASE_TAG" "$tarball" --repo "$REPOSITORY" "${release_args[@]}"
+          fi
+
+  publish-npm:
+    name: Publish npm package
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: ${{ runner.temp }}/release-package
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.18.0
+
+      - name: Install npm with trusted publishing support
+        run: |
+          npm install --global npm@11.5.1
+          test "$(npm --version)" = '11.5.1'
+
+      - name: Publish verified package to npm
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          package_name='dsh-easy-prompt'
+          package_version="${RELEASE_TAG#v}"
+          tarball="$RUNNER_TEMP/release-package/$package_name-$package_version.tgz"
+          test -f "$tarball"
+
+          tarball_version="$(tar -xOf "$tarball" package/package.json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(JSON.parse(s).version))")"
+          if [[ "$tarball_version" != "$package_version" ]]; then
+            echo "::error::Release tag version $package_version does not match package version $tarball_version"
+            exit 1
+          fi
+
+          local_integrity="sha512-$(node -e "const fs=require('node:fs');const crypto=require('node:crypto');process.stdout.write(crypto.createHash('sha512').update(fs.readFileSync(process.argv[1])).digest('base64'))" "$tarball")"
+          published_integrity="$(npm view "$package_name@$package_version" dist.integrity 2>/dev/null || true)"
+          if [[ -n "$published_integrity" ]]; then
+            if [[ "$published_integrity" == "$local_integrity" ]]; then
+              echo "npm already has $package_name@$package_version with the same tarball integrity; skipping the duplicate publish."
+              exit 0
+            fi
+            echo "::error::$package_name@$package_version already exists on npm with a different tarball integrity"
+            exit 1
+          fi
+
+          publish_args=(--access public)
+          if [[ "$package_version" == *-* ]]; then
+            publish_args+=(--tag next)
+          fi
+          npm publish "$tarball" "${publish_args[@]}"

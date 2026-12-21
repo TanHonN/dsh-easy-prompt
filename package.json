@@ -1,6 +1,6 @@
 {
   "name": "dsh-easy-prompt",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Rewrite the composer draft into a clearer, agent-ready prompt in one click, with Revert and Retry. 一键把输入框草稿改写为更清晰、更贴 Agent 执行的提示词。",
   "icon": "./assets/icon.svg",
   "publishConfig": {
@@ -43,6 +43,9 @@
     "@deepseek-ai/dsh-client-ui-slots": ">=0.1.0-rc <2",
     "cordis": ">=4.0.0-rc <5",
     "@deepseek-ai/schemastery": "^3.18.4"
+  },
+  "engines": {
+    "dsh": ">=0.3.0-0 <0.4.0-0"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",
