@@ -37,8 +37,9 @@ function parseReply(data: ApiResponse): { key: string; prompts: string[] } | nul
  * @param sessionId - the session.
  * @param request - what to ask for.
  * @param t - localized copy lookup.
+ * @param showAutomatically - checks the live draft before automatically opening the panel.
  */
-async function send(sessionId: string, request: InspirationRequest, t: TFn): Promise<void> {
+async function send(sessionId: string, request: InspirationRequest, t: TFn, showAutomatically?: () => boolean): Promise<void> {
   const state = storeFor(sessionId).inspiration
   state.controller?.abort()
   const controller = new AbortController()
@@ -46,20 +47,26 @@ async function send(sessionId: string, request: InspirationRequest, t: TFn): Pro
   state.generating = request === INSPIRATION_REQUEST.more || !state.current || state.prompts.length === 0
   state.error = null
   notify(sessionId)
+  let reply: ReturnType<typeof parseReply> = null
   let error: string | null = null
   try {
     const data = await postJson(POST.inspiration, { sessionId, request }, controller.signal)
-    const reply = parseReply(data)
+    reply = parseReply(data)
     if (reply === null) error = failureText(data, t)
-    else apply(state, reply.key, reply.prompts)
   } catch (failure) {
-    if (controller.signal.aborted) return
     error = transportFailureText(failure, t)
   }
-  if (state.controller !== controller) return
+  // A dismissed or superseded request no longer owns any state, even if its transport resolves.
+  if (state.controller !== controller || controller.signal.aborted) return
   state.controller = null
   state.generating = false
-  state.error = error
+  state.error = showAutomatically === undefined || state.open ? error : null
+  if (reply !== null) {
+    apply(state, reply.key, reply.prompts)
+    if (!state.open && state.prompts.length > 0 && state.dismissedKey !== state.key && showAutomatically?.() === true) {
+      state.open = true
+    }
+  }
   notify(sessionId)
 }
 
@@ -113,14 +120,18 @@ export function requestMoreInspiration(sessionId: string, t: TFn): void {
 export function dismissInspiration(sessionId: string): void {
   const state = storeFor(sessionId).inspiration
   if (!state.open) return
+  closeInspiration(state)
+  notify(sessionId)
+}
+
+function closeInspiration(state: InspirationState): void {
+  if (state.open && !state.waitingForReply) state.dismissedKey = state.key
   state.open = false
-  if (!state.waitingForReply) state.dismissedKey = state.key
   state.waitingForReply = false
   state.controller?.abort()
   state.controller = null
   state.generating = false
   state.error = null
-  notify(sessionId)
 }
 
 /**
@@ -130,8 +141,11 @@ export function dismissInspiration(sessionId: string): void {
  * @param sessionId - the session.
  */
 export function retireInspiration(sessionId: string): void {
-  dismissInspiration(sessionId)
-  storeFor(sessionId).inspiration.current = false
+  const state = storeFor(sessionId).inspiration
+  // Automatic requests can be in flight before there is a visible panel to dismiss.
+  closeInspiration(state)
+  state.current = false
+  notify(sessionId)
 }
 
 /**
@@ -189,11 +203,5 @@ export async function autoInspiration(sessionId: string, draft: () => string, t:
   if (draft().trim() !== '') return
   const state = storeFor(sessionId).inspiration
   if (state.controller !== null || state.waitingForReply) return
-  await send(sessionId, INSPIRATION_REQUEST.get, t)
-  const latest = storeFor(sessionId).inspiration
-  if (!latest.open) latest.error = null
-  if (latest.prompts.length > 0 && latest.dismissedKey !== latest.key && !latest.open && draft().trim() === '') {
-    latest.open = true
-    notify(sessionId)
-  }
+  await send(sessionId, INSPIRATION_REQUEST.get, t, () => draft().trim() === '')
 }

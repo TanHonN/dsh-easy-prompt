@@ -7,21 +7,17 @@ import type { Mode } from '../settings-fields.js'
  *
  * The host's Lexical setDraft() puts the caret at the end of the new text, but Lexical
  * only applies a selection to the DOM while its contenteditable has focus. A plain
- * button press moved focus onto the chip (and the refine then swaps the star for the
- * Revert | Retry capsule, unmounting the focused button), so the caret ended up outside
- * the input. The host's own toolbar buttons use the same mousedown preventDefault
+ * button press moves focus onto the chip, away from the input. The host's own toolbar
+ * buttons use the same mousedown preventDefault
  * (keepDraftFocus in dsh-client-ui-conversation); click and keyboard activation still work.
  */
 export const keepComposerFocus = (event: React.MouseEvent): void => { event.preventDefault() }
 
 /**
- * Stroke paths (12x12 grid) for the small line glyphs: a back-arrow for Revert, a circular
- * arrow for Retry, a double chevron up for Iterate (one more pass), and a cross for closing panels.
+ * Stroke paths (12x12 grid) for the small line glyphs used by status and conflict actions.
  */
 const STROKE_ICON_PATH = {
-  revert: 'M4.6 2.2L1.8 5L4.6 7.8M1.8 5H7.4A3 3 0 0 1 7.4 11H5.2',
   retry: 'M10.2 6A4.2 4.2 0 1 1 8.6 2.7M8.9 0.9L9.2 3.2L6.9 3.6',
-  iterate: 'M2.8 6.2L6 3L9.2 6.2M2.8 9.6L6 6.4L9.2 9.6',
   close: 'M3 3L9 9M9 3L3 9',
   apply: 'M2.5 6L5 8.5L9.5 4',
 } as const
@@ -45,8 +41,7 @@ export function SendIcon(): React.ReactElement {
 }
 
 /**
- * One labelled capsule button (Revert, Retry, Iterate, or the failure bubble's Retry). Every one
- * keeps the composer's focus on press.
+ * One labelled capsule button that keeps the composer's focus on press.
  */
 export function capsuleButton(className: string, icon: keyof typeof STROKE_ICON_PATH, title: string, label: string, onClick: (event: React.MouseEvent) => void, disabled?: boolean): React.ReactElement {
   return React.createElement('button', { type: 'button', className, title, disabled, onMouseDown: keepComposerFocus, onClick }, StrokeIcon('dsep-capsule-icon', icon), label)

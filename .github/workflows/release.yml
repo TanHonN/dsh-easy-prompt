@@ -48,7 +48,14 @@ jobs:
           for required in \
             package/lib/index.js \
             package/lib/client.js \
+            package/lib/types/index.d.ts \
+            package/lib/types/client/index.d.ts \
+            package/assets/icon.svg \
             package/cordis.patch.yml \
+            package/prompts/discipline.md \
+            package/prompts/attachments.md \
+            package/prompts/session-lookup.md \
+            package/prompts/inspiration.md \
             package/prompts/new/standard.md \
             package/prompts/new/plan.md \
             package/prompts/new/argument.md \

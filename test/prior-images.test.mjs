@@ -21,6 +21,7 @@ const imageBlock = (id, offloaded = false) => (offloaded ? { type: 'image', atta
 const expected = (id) => ({ type: 'image', attachment: att(id) })
 
 const user = (text, ...images) => ({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }, ...images] })
+const imageOnly = (...images) => ({ role: 'user', source: { kind: 'user' }, content: images })
 const model = (text) => ({ role: 'assistant', source: { kind: 'model' }, content: [{ type: 'text', text }] })
 
 /** Drop every image block, leaving the text conversation unchanged. */
@@ -61,7 +62,7 @@ test('PI-05 [EP values] the image block keeps the attachment values as they were
   assert.deepEqual(turns[0].images, [{ type: 'image', attachment: ref }])
 })
 
-test('PI-06 [Differential] images never change which turns are selected', () => {
+test('PI-06 [Differential] adding images to text messages does not change which turns are selected', () => {
   const messages = []
   for (let i = 0; i < 6; i += 1) {
     messages.push(user('question ' + String(i), imageBlock('i' + String(i))))
@@ -98,6 +99,18 @@ test('PI-09 [EP assistant images] images in an assistant message are not carried
   const turns = collectTurns([user('q'), reply], 3, 6000)
   assert.equal(turns.length, 1)
   assert.equal('images' in turns[0], false)
+})
+
+test('a user message with only images starts its own turn and keeps its own reply', () => {
+  const prior = [user('Earlier question'), model('Earlier answer')]
+  const screenshot = imageOnly(imageBlock('screenshot'), imageBlock('detail', true))
+  assert.deepEqual(collectTurns([...prior, screenshot, model('Screenshot answer')], 2, 6000), [
+    { user: 'Earlier question', assistant: 'Earlier answer' },
+    { user: '', assistant: 'Screenshot answer', images: [expected('screenshot'), expected('detail')] },
+  ])
+  assert.deepEqual(collectTurns([...prior, screenshot], 2, 6000), [
+    { user: 'Earlier question', assistant: 'Earlier answer' },
+  ], 'a picture without a reply is not a completed turn')
 })
 
 // ================================================================ improveDraft (D3, D4)
@@ -205,6 +218,19 @@ test('PI-16 [BVA contextTurns 1] with one kept pair only the latest pair\'s imag
   const messages = [user('用 FastAPI 写登录', imageBlock('first')), model('好的'), user('登录接口截图', imageBlock('last')), model('看到了')]
   const { llm } = await refine(messages, { cfg: resolveConfig({ contextTurns: 1 }) })
   assert.deepEqual(ids(sentImages(llm.calls[0])), ['sha256:last'])
+})
+
+test('a pure screenshot in the last completed turn reaches the refinement with its reply', async () => {
+  const messages = [
+    user('Earlier deployment question', imageBlock('deployment')), model('Earlier deployment answer'),
+    imageOnly(imageBlock('screenshot')), model('The screenshot shows a login error.'),
+  ]
+  const { out, llm } = await refine(messages, { cfg: resolveConfig({ contextTurns: 1 }) })
+  assert.equal(out.ok, true, JSON.stringify(out))
+  const [prompt] = content(llm.calls[0])
+  assert.match(prompt.text, /<conversation_context>[\s\S]*助手结论: The screenshot shows a login error\./u)
+  assert.doesNotMatch(prompt.text, /Earlier deployment/)
+  assert.deepEqual(groupAfter(llm.calls[0], /earlier turn 1/i), [expected('screenshot')])
 })
 
 test('PI-17 [EP short draft] a short draft (12 characters or fewer) also sends the selected turns\' images', async () => {

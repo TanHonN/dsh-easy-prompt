@@ -73,9 +73,6 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     refineShortcut: z<string, string, "volatile-defined">;
     refineAndSendShortcut: z<string, string, "volatile-defined">;
     nextDraftShortcut: z<string, string, "volatile-defined">;
-    revertShortcut: z<string, string, "volatile-defined">;
-    retryShortcut: z<string, string, "volatile-defined">;
-    iterateShortcut: z<string, string, "volatile-defined">;
     onboardingSeen: z<boolean, boolean, "volatile-defined">;
     reasoningEffort: z<string, string, "defined">;
     logFailures: z<boolean, boolean, "defined">;
@@ -105,9 +102,6 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     refineShortcut: z<string, string, "volatile-defined">;
     refineAndSendShortcut: z<string, string, "volatile-defined">;
     nextDraftShortcut: z<string, string, "volatile-defined">;
-    revertShortcut: z<string, string, "volatile-defined">;
-    retryShortcut: z<string, string, "volatile-defined">;
-    iterateShortcut: z<string, string, "volatile-defined">;
     onboardingSeen: z<boolean, boolean, "volatile-defined">;
     reasoningEffort: z<string, string, "defined">;
     logFailures: z<boolean, boolean, "defined">;

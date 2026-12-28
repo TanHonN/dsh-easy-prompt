@@ -13,6 +13,7 @@
  * @module dsh-easy-prompt/attachments
  */
 
+import { createHash } from 'node:crypto'
 import { escapeClosingTag } from './prompts.js'
 import { asRecord } from './values.js'
 
@@ -38,9 +39,33 @@ const FILE_CHARS = 20000
 const TOTAL_FILE_CHARS = 60000
 
 interface FileRef { readonly name?: unknown; readonly bytes?: unknown }
-interface WireItem { readonly type?: unknown; readonly mediaType?: unknown; readonly data?: unknown; readonly name?: unknown; readonly receiptId?: unknown }
+type WireAttachment =
+  | { readonly type: 'file'; readonly receiptId: string }
+  | { readonly type: 'image'; readonly mediaType: string; readonly data: string; readonly name?: string }
 interface AdmittedPart { readonly type?: unknown; readonly attachment?: unknown }
 interface StagedPart { readonly type?: unknown; readonly attachment?: unknown }
+
+function parseWireAttachment(raw: unknown): WireAttachment | undefined {
+  const { type, mediaType, data, name, receiptId } = asRecord(raw)
+  if (type === 'image' && typeof mediaType === 'string' && typeof data === 'string') {
+    return { type, mediaType, data, ...(typeof name === 'string' && name !== '' ? { name } : {}) }
+  }
+  return type === 'file' && typeof receiptId === 'string' ? { type, receiptId } : undefined
+}
+
+/** Compare attachments in composer order without retaining inline image data in answer memory. */
+export function orderedAttachmentKey(wire: readonly unknown[]): string | undefined {
+  if (wire.length === 0) return ''
+  const keys: string[][] = []
+  for (const raw of wire) {
+    const item = parseWireAttachment(raw)
+    if (item === undefined) return undefined
+    keys.push(item.type === 'file'
+      ? [item.type, item.receiptId]
+      : [item.type, item.mediaType, item.name ?? '', createHash('sha256').update(item.data).digest('hex')])
+  }
+  return JSON.stringify(keys)
+}
 
 /**
  * The admission part for one resolved receipt. A staged attachment (DSH 0.2.2+) carries its
@@ -59,24 +84,22 @@ function receiptPart(resolved: unknown): unknown {
  * @param services - host attachment services.
  * @param sessionId - the session whose composer holds the attachments (file receipts are per session).
  * @param wire - the attachments as the composer serialized them.
- * @param signal - cancels file reads.
+ * @param signal - stops attachment processing and cancels file reads that support it.
  * @returns image blocks and file-text blocks, in attachment order.
  * @throws Error when an attachment is malformed, no longer staged, or refused by admission.
  */
 export async function readAttachments(services: AttachmentServices, sessionId: string, wire: readonly unknown[], signal: AbortSignal): Promise<unknown[]> {
+  signal.throwIfAborted()
   const parts = wire.map((raw): unknown => {
-    const item = asRecord(raw) as WireItem
-    if (item.type === 'image' && typeof item.mediaType === 'string' && typeof item.data === 'string') {
-      return { type: 'image', mediaType: item.mediaType, data: item.data, ...(typeof item.name === 'string' && item.name !== '' ? { name: item.name } : {}) }
-    }
-    if (item.type === 'file' && typeof item.receiptId === 'string') {
-      const attachment = services.resolveFile(sessionId, item.receiptId)
-      if (attachment === undefined || attachment === null) throw new Error('an attached file is no longer available; attach it again')
-      return receiptPart(attachment)
-    }
-    throw new Error('unsupported attachment')
+    const item = parseWireAttachment(raw)
+    if (item === undefined) throw new Error('unsupported attachment')
+    if (item.type === 'image') return item
+    const attachment = services.resolveFile(sessionId, item.receiptId)
+    if (attachment === undefined || attachment === null) throw new Error('an attached file is no longer available; attach it again')
+    return receiptPart(attachment)
   })
   const admitted = await services.admit(parts)
+  signal.throwIfAborted()
   const blocks: unknown[] = []
   let budget = TOTAL_FILE_CHARS
   for (const raw of admitted) {
@@ -85,6 +108,7 @@ export async function readAttachments(services: AttachmentServices, sessionId: s
       blocks.push(Object.freeze({ type: 'image', attachment: part.attachment }))
     } else if (part.type === 'file') {
       const text = await fileText(services, part.attachment, signal, budget)
+      signal.throwIfAborted()
       budget -= text.shown
       blocks.push(Object.freeze({ type: 'text', text: text.block }))
     }
@@ -101,7 +125,7 @@ async function fileText(services: AttachmentServices, ref: unknown, signal: Abor
     ({ block: '[Attached file "' + name + '" (' + String(size) + ' bytes): ' + why + ']', shown: 0 })
   if (budget <= 0) return note('content not shown, the attachments are too long to show in full')
 
-  const head = await readHead(services.readFile(ref, signal), FILE_BYTES)
+  const head = await readHead(services.readFile(ref, signal), FILE_BYTES, signal)
   const text = decodeText(head, size > head.length)
   if (text === null) return note('not plain text, content not shown')
   const limit = Math.min(FILE_CHARS, budget)
@@ -115,10 +139,11 @@ async function fileText(services: AttachmentServices, ref: unknown, signal: Abor
 }
 
 /** The first `limit` bytes of a stream; stops reading (and releases the stream) once it has them. */
-async function readHead(stream: AsyncIterable<Uint8Array>, limit: number): Promise<Uint8Array> {
+async function readHead(stream: AsyncIterable<Uint8Array>, limit: number, signal: AbortSignal): Promise<Uint8Array> {
   const chunks: Uint8Array[] = []
   let total = 0
   for await (const chunk of stream) {
+    signal.throwIfAborted()
     chunks.push(chunk)
     total += chunk.length
     if (total >= limit) break

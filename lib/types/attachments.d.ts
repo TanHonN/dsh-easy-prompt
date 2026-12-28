@@ -25,13 +25,15 @@ export interface AttachmentServices {
     /** `ctx.attachments.readFileStream`: the stored file's bytes, in chunks. */
     readFile(ref: unknown, signal: AbortSignal): AsyncIterable<Uint8Array>;
 }
+/** Compare attachments in composer order without retaining inline image data in answer memory. */
+export declare function orderedAttachmentKey(wire: readonly unknown[]): string | undefined;
 /**
  * Read the draft's attachments, in the order the user added them.
  *
  * @param services - host attachment services.
  * @param sessionId - the session whose composer holds the attachments (file receipts are per session).
  * @param wire - the attachments as the composer serialized them.
- * @param signal - cancels file reads.
+ * @param signal - stops attachment processing and cancels file reads that support it.
  * @returns image blocks and file-text blocks, in attachment order.
  * @throws Error when an attachment is malformed, no longer staged, or refused by admission.
  */

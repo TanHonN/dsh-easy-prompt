@@ -33,7 +33,7 @@ import { hostModule } from './host-modules.js'
 import { NS, en, zh, type TFn } from './locales.js'
 import { provideModeForm } from './mode-state.js'
 import { mountSidebarNavigation, type SessionNavigationFace } from './sidebar-navigation.js'
-import { setNativeQuestions } from './store.js'
+import { revokeAllSendIntents, setNativeQuestions } from './store.js'
 import { STYLE_ATTR, css } from './styles.js'
 import { ENTRY_ID, PACKAGE_NAME, SETTINGS_STATE_SOURCE, settingsSection, type CatalogGroup, type Primitives } from './settings.js'
 import { SettingsSection } from './settings-view.js'
@@ -70,7 +70,6 @@ interface RemoteFace {
 }
 type ReadCatalog = () => Promise<{ ok: boolean; value?: { groups?: readonly CatalogGroup[] } }>
 interface RemoteModelsFace { catalog?: ReadCatalog }
-interface RemoteSessionFace { modelCatalog?: ReadCatalog }
 
 interface LocaleFace {
   register(namespace: string, dicts: { zh: Record<string, string>; en: Record<string, string> }): () => void
@@ -219,12 +218,19 @@ function loadPrimitives(): Primitives | undefined {
 
 type SlotProps = Record<string, unknown> & { sessionId?: string }
 
+function sessionScope(ctx: ClientContext, sessionId: string): SessionScopeFace | undefined {
+  return (ctx.get?.('sessions') as SessionsFace | undefined)?.scope(sessionId)
+}
+
+function sessionInputFor(ctx: ClientContext, scoped: SessionScopeFace): InputServiceBridge['sessionInput'] {
+  return (ctx.get?.('conversation') as ConversationFace | undefined)?.input?.for(scoped)
+}
+
 /** Resolve session services through the scope the composer already owns. */
 function inputBridge(ctx: ClientContext, sessionId: string): InputServiceBridge {
-  const scoped = (ctx.get?.('sessions') as SessionsFace | undefined)?.scope(sessionId)
+  const scoped = sessionScope(ctx, sessionId)
   if (scoped === undefined) return {}
-  const conversation = ctx.get?.('conversation') as ConversationFace | undefined
-  const sessionInput = conversation?.input?.for(scoped)
+  const sessionInput = sessionInputFor(ctx, scoped)
   const inputTriggers = (ctx.get?.('inputTriggers') as InputTriggersFace | undefined)?.sessionOf(scoped)
   return {
     ...(sessionInput === undefined ? {} : { sessionInput }),
@@ -267,6 +273,9 @@ export function apply(ctx: ClientContext): void {
     return
   }
 
+  // A Session's input can outlive this client plugin. Only ordinary navigation may keep its send.
+  ctx.effect(() => revokeAllSendIntents, 'dsh-easy-prompt: revoke sends on client unload')
+
   // Parked attachments stay owned by their drafts while the plugin is mounted;
   // release only inactive ones when this client half is unloaded. The active
   // draft remains owned by DSH's native composer.
@@ -287,7 +296,10 @@ export function apply(ctx: ClientContext): void {
 
   // Composer tool row: the sparkle button, immediately before the submit action.
   registerComposerEntry(ctx, SLOT.button, 'dsh-easy-prompt-button',
-    (sessionId) => ({ sessionId, serializeAttachments }),
+    (sessionId) => {
+      const scope = sessionScope(ctx, sessionId)
+      return { sessionId, serializeAttachments, inputSource: scope === undefined ? undefined : sessionInputFor(ctx, scope) }
+    },
     (slotProps) => React.createElement(ImproveButton, Object.assign({}, slotProps, { t }) as never),
     'composer button', 'button')
 
@@ -336,19 +348,16 @@ export function apply(ctx: ClientContext): void {
     mountSidebarNavigation(ctx, session)
   }
 
-  // The settings services: the star's session mode switch and the Plugins page (DSH 0.2+) mode and
+  // The settings services: the star's session mode switch and the Plugins page's mode and
   // model settings. Never on the plugin's own inject list, so the composer button never waits
   // for them; without them the star keeps the default mode's icon and does not switch.
   const primitives = loadPrimitives()
   const Section = primitives !== undefined ? SettingsSection(primitives) : undefined
   const loadCatalog = async (): Promise<readonly CatalogGroup[] | undefined> => {
-    // DSH 0.3 moved the catalog from session to models. Read the namespaces directly
-    // at call time, without making either a dependency of the composer button.
-    const models = ctx.get?.('remote.models') as RemoteModelsFace | undefined
-    const read = models?.catalog !== undefined
-      ? models.catalog()
-      : (ctx.get?.('remote.session') as RemoteSessionFace | undefined)?.modelCatalog?.()
-    const response = await read
+    // DSH 0.4 registers Remote namespaces under flat Cordis keys. Read at call time
+    // so the catalog is not a dependency of the composer button.
+    const models = ctx.get?.('remote:models') as RemoteModelsFace | undefined
+    const response = await models?.catalog?.()
     return response?.ok === true ? response.value?.groups ?? [] : undefined
   }
   // DSH does not order client plugin start-up, so `configForms` may not exist yet when

@@ -237,10 +237,7 @@ export function SettingsSection(primitives: Primitives): (props: SettingsProps) 
       t,
     })
     const shortcuts = section('shortcuts', 'settingsShortcut', 'settingsShortcutHint',
-      subgroup('input-shortcuts', 'settingsShortcutInputGroup', undefined,
-        shortcutRow(SHORTCUT_ROWS[0]), shortcutRow(SHORTCUT_ROWS[1]), shortcutRow(SHORTCUT_ROWS[2])),
-      subgroup('result-shortcuts', 'settingsShortcutResultGroup', 'settingsShortcutResultHint',
-        shortcutRow(SHORTCUT_ROWS[3]), shortcutRow(SHORTCUT_ROWS[4]), shortcutRow(SHORTCUT_ROWS[5])),
+      subgroup('input-shortcuts', 'settingsShortcutInputGroup', undefined, ...SHORTCUT_ROWS.map(shortcutRow)),
       shortcutConflict(state, state.refineAndSend, state.multiDraftsEnabled)
         ? React.createElement('p', { className: 'dsep-set-error', role: 'alert' }, t('settingsShortcutConflict')) : null)
     const multiDraftsRow = row(t('settingsMultiDrafts'), t('settingsMultiDraftsHint'),

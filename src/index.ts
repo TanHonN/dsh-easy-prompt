@@ -212,15 +212,16 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     const attachments = Array.isArray(input.attachments) ? input.attachments as unknown[] : []
     // The settings page owns the mode; a request may still name one explicitly.
     const mode = isOneOf(input.mode, MODE_VALUES) ? input.mode : settings.mode
+    const feedback = typeof input.feedback === 'string' ? input.feedback.trim() : ''
     const modelInput = {
-      draft, sessionId, mode, attachments,
+      draft, sessionId, mode, attachments, feedback,
       answerScope: scope,
       conversationReasoningEffort: settings.conversationReasoningEffort,
       maxQuestions: settings.maxQuestions,
       lookupRounds: settings.sessionLookupRounds,
     }
     const askNative = nativeInteractionAllowed && input.nativeQuestions === true
-      && sessionId !== '' && settings.maxQuestions > 0 ? nativeAnswerer(sessionId, draft, input.sendAfterRefine === true) : undefined
+      && sessionId !== '' && settings.maxQuestions > 0 ? nativeAnswerer(sessionId, draft, feedback === '' && input.sendAfterRefine === true) : undefined
     return refinements.start(scope, signal, (runSignal) => improveDraft(
       { ...deps(settings), askNative }, config, { ...modelInput, signal: runSignal },
     ))

@@ -8,20 +8,30 @@
 
 import type { ReasoningReport } from '../llm-call.js'
 import { DEFAULT_SHOW_SIDEBAR_REFINE_STATUS, type Mode } from '../settings-fields.js'
+import type { DraftSessionInput } from './draft-editor.js'
 
 /** Minimal composer action face the plugin uses. */
 export interface InputActionsFace {
   setDraft(text: string): void
   captureInsertion?(): { draftRev: number }
+  insertQuote?(text: string): boolean
   submit?(): void
 }
 
-/** Comparison point for a rewrite. Revisions belong only to the shell that issued them. */
-export interface DraftBaseline {
+/** Draft contents available from the mounted seat or the owning Session input service. */
+export interface RefineDraft {
   text: string
   revision: number | undefined
   attachmentIds: readonly string[]
+}
+
+/** Native Session input, whose owner keeps both snapshots alive while the button is detached. */
+export type RefineInputSource = Pick<DraftSessionInput, 'state' | 'draftSnapshot' | 'insertQuote'>
+
+/** Comparison point for a rewrite. Revisions belong only to the shell that issued them. */
+export interface DraftBaseline extends RefineDraft {
   owner: WeakRef<InputActionsFace> | undefined
+  selectionVersion: number
 }
 
 /** Serializes the composer's draft attachments (by id) to their wire form. */
@@ -83,22 +93,28 @@ export interface InspirationState {
   error: string | null
 }
 
-/**
- * One refine an Iterate built on: what the composer showed before the iterate, so Revert can
- * step back to it (user decision: one version per click).
- */
-export interface RefineVersion {
-  backup: string
-  enhanced: string
-  meta: Meta | null
-  mode: Mode | null
+/** Last result actually written, not merely returned by the host. */
+export interface AppliedRefinement {
+  readonly text: string
+  readonly mode: Mode | null
 }
 
 /** The plane authorized one send for this run; its target shell is weakly held by the baseline. */
 export interface SendIntent {
   eligible: boolean
+  /** The original Session's native snapshot, still readable when the button is detached. */
+  source?: WeakRef<RefineInputSource>
   /** Do not send through a detached input when a native question temporarily took its seat. */
   waitForMountedComposer?: boolean
+}
+
+/** The inputs for one attempt. Object identity distinguishes identical requests and their bubbles. */
+export interface RefineAttempt {
+  readonly text: string
+  readonly feedback: string
+  readonly mode: Mode | null
+  /** The status bar that first showed this attempt's success, across navigation/remounts. */
+  doneBubbleOwner: object | null
 }
 
 /** Per-session state. */
@@ -109,15 +125,10 @@ export interface SessionState {
   /** Draft that may be replaced automatically, independent of the text sent to the model. */
   baseline: DraftBaseline | null
   sendIntent: SendIntent | null
-  /** The text this refine started from: the draft, or the refined version an Iterate built on. */
-  backup: string
-  /**
-   * The mode this refine was asked for explicitly, or null for the settings page's mode. Iterate
-   * and its Retry name the mode of the version they build on, so iterating stays consistent.
-   */
-  mode: Mode | null
-  /** The refines Iterate built on, oldest first; Revert steps back through them one per click. */
-  trail: RefineVersion[]
+  /** Retained through pending, done and error, including the inputs for a failure retry. */
+  attempt: RefineAttempt | null
+  /** Kept separately so a cancellation, failure, or discarded reply cannot replace it. */
+  lastApplied: AppliedRefinement | null
   /** The successful rewrite, held in the session before it is written into the composer. */
   enhanced: string
   meta: Meta | null
@@ -126,19 +137,10 @@ export interface SessionState {
   controller: AbortController | null
   /** The mounted composer actions, cleared when its slot unmounts. */
   actions: InputActionsFace | null
-  /**
-   * The composer's attachment ids and their serializer, captured like `actions` so every
-   * refine (button, capsule Retry, error-bubble Retry) sends the attachments in the
-   * composer at that moment. Refining never changes them.
-   */
-  attachmentIds: readonly string[]
+  /** Retry prefers the live Session input, falling back to the last committed seat snapshot. */
+  inputSource: RefineInputSource | undefined
+  mountedDraft: (RefineDraft & { frozen: boolean }) | null
   serialize: AttachmentSerializer | null
-  /**
-   * The status-bar instance that showed this refine's success bubble, or null before any has.
-   * Kept here, not in the component, because navigating away unmounts the bar and a fresh
-   * instance must know the bubble was already shown (it showed again on every return).
-   */
-  doneBubbleOwner: object | null
   /** Inspiration prompts (independent of the refine phase above). */
   inspiration: InspirationState
 }
@@ -148,6 +150,7 @@ const listeners = new Map<string, Set<() => void>>()
 // Undefined means host navigation is unavailable; null means no conversation is visible.
 let visibleRefineSession: string | null | undefined
 let navigationRevision = 0
+let sendAuthorizationRevision = 0
 let nativeQuestionSessions: ReadonlySet<string> = new Set()
 let canObserveNativeQuestions = false
 
@@ -169,12 +172,16 @@ export function setNativeQuestions(sessions: ReadonlySet<string>, available: boo
   for (const sessionId of previous) if (!sessions.has(sessionId)) notify(sessionId)
 }
 
-/** Revoke outstanding one-shot sends when the saved feature setting is turned off. */
+/** Revoke outstanding one-shot sends on client teardown or when the feature is turned off. */
 export function revokeAllSendIntents(): void {
+  sendAuthorizationRevision += 1
   for (const state of states.values()) {
     if (state.sendIntent !== null) state.sendIntent.eligible = false
   }
 }
+
+/** Also invalidates an authorization already consumed to write a result, but not yet submitted. */
+export function refineSendAuthorizationRevision(): number { return sendAuthorizationRevision }
 
 /** Preserve a send on A→B navigation; revoke it on same-session remount or leaving the session surface. */
 export function shouldRevokeSendIntentOnUnmount(sessionId: string | undefined): boolean {
@@ -191,7 +198,7 @@ export function isVisibleRefineSession(sessionId: string): boolean { return visi
 let sidebarRefineStatusEnabled: boolean = DEFAULT_SHOW_SIDEBAR_REFINE_STATUS
 
 function fresh(): SessionState {
-  return { phase: 'idle', unreadRefine: false, baseline: null, sendIntent: null, backup: '', mode: null, trail: [], enhanced: '', meta: null, error: null, controller: null, actions: null, attachmentIds: [], serialize: null, doneBubbleOwner: null,
+  return { phase: 'idle', unreadRefine: false, baseline: null, sendIntent: null, attempt: null, lastApplied: null, enhanced: '', meta: null, error: null, controller: null, actions: null, inputSource: undefined, mountedDraft: null, serialize: null,
     inspiration: { prompts: [], key: '', current: false, open: false, waitingForReply: false, dismissedKey: '', controller: null, generating: false, error: null } }
 }
 
@@ -265,25 +272,20 @@ export function notify(sessionId: string): void {
 }
 
 /**
- * Reset one session to idle, dropping any stale Revert/Retry information.
+ * Reset the current request without forgetting the last applied refinement.
  *
  * @param sessionId - the session to reset.
- * @param phase - the phase to land on.
- * @param error - message for the error phase.
  */
-export function clear(sessionId: string, phase: 'idle' | 'error' = 'idle', error: string | null = null): void {
+export function clear(sessionId: string): void {
   // The composer faces (actions, attachments) survive a reset; only the refine result goes.
   const state = storeFor(sessionId)
-  state.phase = phase
-  state.error = error
-  state.backup = ''
+  state.phase = 'idle'
+  state.error = null
+  state.attempt = null
   state.baseline = null
   state.sendIntent = null
-  state.mode = null
-  state.trail = []
   state.enhanced = ''
   state.meta = null
   state.controller = null
-  state.doneBubbleOwner = null
   notify(sessionId)
 }

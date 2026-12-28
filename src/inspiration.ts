@@ -185,13 +185,15 @@ export class InspirationBook {
   async request(sessionId: string, context: InspirationContext, more: boolean, signal: AbortSignal): Promise<InspirationOutcome> {
     const key = conversationKey(context.messages)
     if (key === '') return refuse(ERR.NO_CONTEXT, MESSAGE.NO_CONTEXT)
+    const turns = collectTurns(context.messages, Math.max(1, context.config.contextTurns), context.config.contextChars)
+    if (turns.length === 0) return refuse(ERR.NO_CONTEXT, MESSAGE.NO_CONTEXT)
     let entry = this.current(sessionId, key)
     if (entry === undefined) {
       entry = { key, prompts: [], running: null }
       this.remember(sessionId, entry)
     }
-    if (more) return race(this.more(entry, context), signal)
-    if (entry.running === null && entry.prompts.length === 0) entry.running = this.run(entry, context)
+    if (more) return race(this.more(entry, context, turns), signal)
+    if (entry.running === null && entry.prompts.length === 0) entry.running = this.run(entry, context, turns)
     if (entry.running === null) return { ok: true, key, prompts: entry.prompts }
     return race(entry.running, signal)
   }
@@ -202,11 +204,11 @@ export class InspirationBook {
    * makes its own, avoiding what that one made. Joining it instead answered the click with the
    * running generation's prompts, so the user saw the automatic ones in place of new ones.
    */
-  private async more(entry: Entry, context: InspirationContext): Promise<InspirationOutcome> {
+  private async more(entry: Entry, context: InspirationContext, turns: readonly HistoryTurn[]): Promise<InspirationOutcome> {
     while (entry.running !== null) {
       try { await entry.running } catch { /* that generation's failure is its own caller's */ }
     }
-    entry.running = this.run(entry, context)
+    entry.running = this.run(entry, context, turns)
     return entry.running
   }
 
@@ -216,8 +218,7 @@ export class InspirationBook {
     this.entries.clear()
   }
 
-  private async run(entry: Entry, context: InspirationContext): Promise<InspirationOutcome> {
-    const turns = collectTurns(context.messages, Math.max(1, context.config.contextTurns), context.config.contextChars)
+  private async run(entry: Entry, context: InspirationContext, turns: readonly HistoryTurn[]): Promise<InspirationOutcome> {
     try {
       const found = await generate(context, turns, entry.prompts, this.stop.signal)
       if (!Array.isArray(found)) return found

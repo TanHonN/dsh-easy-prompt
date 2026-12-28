@@ -86,6 +86,8 @@ export declare function collectTurns(messages: unknown, turns: number, totalChar
  * @returns the block, or '' when there is nothing to carry.
  */
 export declare function formatHistoryBlock(turns: readonly HistoryTurn[]): string;
+/** Match the rendered context and its ordered image references without retaining history in the answer cache. */
+export declare function historyContextKey(context: string, turns: readonly HistoryTurn[]): string | undefined;
 /**
  * Render turns as labelled speaker lines, oldest first: the body of {@link formatHistoryBlock},
  * also framed on its own by inspiration prompts.

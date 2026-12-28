@@ -136,9 +136,6 @@ function refresh(): void {
       refineAndSend: typeof refineAndSend === 'boolean' ? refineAndSend : DEFAULT_REFINE_AND_SEND,
       refineAndSendShortcut: shortcutOf('refineAndSendShortcut', value.refineAndSendShortcut),
       nextDraftShortcut: shortcutOf('nextDraftShortcut', value.nextDraftShortcut),
-      revertShortcut: shortcutOf('revertShortcut', value.revertShortcut),
-      retryShortcut: shortcutOf('retryShortcut', value.retryShortcut),
-      iterateShortcut: shortcutOf('iterateShortcut', value.iterateShortcut),
       onboardingSeen: value[FIELD.onboardingSeen] === true,
     }
   }
@@ -147,8 +144,6 @@ function refresh(): void {
     && next.autoInspiration === state.autoInspiration && next.multiDraftsEnabled === state.multiDraftsEnabled
     && next.refineShortcut === state.refineShortcut && next.refineAndSend === state.refineAndSend
     && next.refineAndSendShortcut === state.refineAndSendShortcut && next.nextDraftShortcut === state.nextDraftShortcut
-    && next.revertShortcut === state.revertShortcut
-    && next.retryShortcut === state.retryShortcut && next.iterateShortcut === state.iterateShortcut
     && next.onboardingSeen === state.onboardingSeen && nextDefaultModeReady === defaultModeReady) return
   if (next.refineAndSend === false && state.refineAndSend) revokeAllSendIntents()
   state = next

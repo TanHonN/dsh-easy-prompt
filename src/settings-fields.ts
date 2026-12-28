@@ -72,9 +72,6 @@ export const SHORTCUT_DEFAULTS = {
   refineShortcut: 'Ctrl+P',
   refineAndSendShortcut: 'Ctrl+Shift+P',
   nextDraftShortcut: 'Ctrl+[',
-  revertShortcut: '',
-  retryShortcut: '',
-  iterateShortcut: '',
 } as const
 export type ShortcutField = keyof typeof SHORTCUT_DEFAULTS
 

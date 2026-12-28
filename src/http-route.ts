@@ -122,6 +122,10 @@ export function createHttpRoute(ops: RouteOperations) {
 
       try {
         if (endpoint === POST.improve) {
+          if (input.feedback !== undefined && (typeof input.feedback !== 'string' || input.feedback.trim() === '')) {
+            reply(badBody('feedback must be a non-empty string when supplied'))
+            return
+          }
           const rawClientId = input.clientId
           const clientId = isRefineClientId(rawClientId) ? rawClientId : undefined
           if (rawClientId !== undefined && clientId === undefined) {

@@ -112,9 +112,6 @@ export const Config = z.object({
   refineShortcut: z.string().pattern(REFINE_SHORTCUT_PATTERN).default(SHORTCUT_DEFAULTS.refineShortcut).volatile(),
   refineAndSendShortcut: z.string().pattern(REFINE_SHORTCUT_PATTERN).default(SHORTCUT_DEFAULTS.refineAndSendShortcut).volatile(),
   nextDraftShortcut: z.string().pattern(REFINE_SHORTCUT_PATTERN).default(SHORTCUT_DEFAULTS.nextDraftShortcut).volatile(),
-  revertShortcut: z.string().pattern(REFINE_SHORTCUT_PATTERN).default(SHORTCUT_DEFAULTS.revertShortcut).volatile(),
-  retryShortcut: z.string().pattern(REFINE_SHORTCUT_PATTERN).default(SHORTCUT_DEFAULTS.retryShortcut).volatile(),
-  iterateShortcut: z.string().pattern(REFINE_SHORTCUT_PATTERN).default(SHORTCUT_DEFAULTS.iterateShortcut).volatile(),
   // Not a settings-page field: the client records here that the first-use window was shown or
   // dismissed. Volatile so the browser may write it through the same entry form as the mode; kept
   // in the profile because browser storage is per origin and the DSH Web origin's port changes on

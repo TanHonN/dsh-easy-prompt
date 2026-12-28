@@ -13,7 +13,7 @@
 import type { ResolvedConfig } from './config.js';
 import type { ConversationEffort } from './settings-fields.js';
 import { type CallResult, type LlmFace, type Route, type TokenUsage } from './llm-call.js';
-import { Lookups, type RoundBudget } from './lookups.js';
+import { Lookups, type LookupEvidence, type RoundBudget } from './lookups.js';
 import { type NativeQuestions } from './native-questions.js';
 /** Token use of a whole refinement, in the plugin's report format. */
 export interface UsageReport {
@@ -59,10 +59,12 @@ export declare class RefineChat {
     /** Steps run one at a time: a step must find the conversation as the previous one left it. */
     private queue;
     constructor(setup: ChatSetup);
+    /** Lookups already sent to the model; the reply that is currently asking is not recorded yet. */
+    lookupEvidence(): LookupEvidence[];
     /**
      * Run a user turn and replay the results of its lookups and native question batches before
      * taking the final text. Native questions use their own budget and can only run in the
-     * initial rewrite. A lookup-only reply past its budget ends with any text it included.
+     * initial rewrite. A lookup past its budget gets one reply without tools to finish.
      *
      * @param turn - the user turn that opens the step.
      * @param budget - lookup rounds this step may use.

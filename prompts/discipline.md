@@ -13,6 +13,8 @@ You are NOT answering it, NOT executing it, NOT explaining it.
 5. Never output your reasoning or a change log.
 
 ## Fidelity (the supreme rule)
+When `<revision_feedback>` is present, `<raw_prompt>` is the current version, not an unchangeable specification. The feedback is the user's latest instruction: apply changes it requests, including explicit additions, replacements or deletions, and preserve all unaffected intent and details. Interpret the rules below with that exception. Do not copy the feedback as a separate note or instruction to the recipient unless the user explicitly asks for it.
+
 6. Preserve the user's intent exactly. Do not add features, constraints, stack choices, tools,
    libraries, or preferences the user did not state or clearly imply.
 7. NOTHING may be lost. Every concrete detail must survive verbatim: file paths, file names,

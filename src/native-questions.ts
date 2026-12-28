@@ -1,4 +1,5 @@
 /** The refinement-local question tool and its independent budget. No Agent tools are registered. */
+import { waitForService } from './abortable.js'
 import type { ToolCall, ToolSchema } from './llm-call.js'
 import { argsOf } from './lookups.js'
 import { answeredQuestions, questionId, type AnsweredQuestion, type SeamAnswer } from './questions.js'
@@ -84,12 +85,13 @@ export class NativeQuestions {
     signal.throwIfAborted()
     let reply: SeamAnswer
     try {
-      reply = await this.ask(questions, signal)
+      reply = await waitForService(signal, () => this.ask(questions, signal))
     } catch (error) {
       if (signal.aborted || error instanceof NativeQuestionCancelled) throw error
       this.stopped = true
       return reject('unavailable_finish_without_asking')
     }
+    signal.throwIfAborted()
     this.asked += questions.length
     for (const key of keys) this.seen.add(key)
     const answers = questions.map(({ id, question, options }) => {

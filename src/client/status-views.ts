@@ -1,10 +1,9 @@
 /** Passive session indicators: the sidebar row and the composer's result bubble. */
 import React from 'react'
-import { splitCommand } from '../command.js'
 import type { TFn } from './locales.js'
-import { expireFailure, retryRefine } from './refine.js'
+import { retryRefine } from './refine.js'
 import { effortLabel } from './settings.js'
-import { refineActivity, storeFor, subscribe, type Meta } from './store.js'
+import { clear, refineActivity, storeFor, subscribe, type Meta, type RefineAttempt } from './store.js'
 import { capsuleButton, SidebarRefineIcon } from './ui-controls.js'
 import { useSessionState } from './use-session-state.js'
 
@@ -88,21 +87,22 @@ export function StatusBar(props: { sessionId?: string; t: TFn }): React.ReactEle
   useSessionState(sessionId)
   const state = sessionId !== undefined ? storeFor(sessionId) : null
   const phase = state !== null ? state.phase : 'idle'
-  const token = state !== null ? [state.enhanced.length, state.error ?? '', state.meta !== null ? state.meta.elapsedMs : 0].join(':') : ''
-  const [hiddenToken, setHiddenToken] = React.useState<string | null>(null)
+  const attempt = state?.attempt ?? null
+  const [hiddenAttempt, setHiddenAttempt] = React.useState<RefineAttempt | null>(null)
 
   React.useEffect(() => {
-    if (sessionId === undefined) return undefined
+    if (sessionId === undefined || attempt === null) return undefined
     if (phase !== 'done' && phase !== 'error') return undefined
     const ms = phase === 'done' ? BUBBLE_DONE_MS : BUBBLE_ERROR_MS
-    // A finished refine only hides the bar: clearing the store would drop the backup the
-    // composer capsule needs for Revert/Retry until the draft is edited or sent.
+    // A success only hides the bar. An expired failure drops the failed request, not the last applied text.
     const timer = window.setTimeout(() => {
-      if (phase === 'done') setHiddenToken(token)
-      else expireFailure(sessionId)
+      const current = storeFor(sessionId)
+      if (current.attempt !== attempt || current.phase !== phase) return
+      if (phase === 'done') setHiddenAttempt(attempt)
+      else clear(sessionId)
     }, ms)
     return () => { window.clearTimeout(timer) }
-  }, [sessionId, phase, token])
+  }, [sessionId, phase, attempt])
 
   // Each refine's success bubble shows once. The bar that first displays it claims it in the
   // store; a bar that later finds it claimed by someone else stays hidden. That covers both
@@ -111,12 +111,12 @@ export function StatusBar(props: { sessionId?: string; t: TFn }): React.ReactEle
   const claim = React.useRef<{ sessionId: string | undefined; token: object }>({ sessionId, token: {} })
   if (claim.current.sessionId !== sessionId) claim.current = { sessionId, token: {} }
   const self = claim.current.token
-  const claimable = state !== null && phase === 'done' && state.doneBubbleOwner === null
   React.useEffect(() => {
     // Claimed after commit so a discarded render (StrictMode) cannot claim it unseen.
-    if (claimable && state !== null) state.doneBubbleOwner = self
-  }, [claimable, state, self])
-  const doneHidden = hiddenToken === token || (state !== null && state.doneBubbleOwner !== null && state.doneBubbleOwner !== self)
+    if (phase === 'done' && attempt?.doneBubbleOwner === null) attempt.doneBubbleOwner = self
+  }, [phase, attempt, self])
+  const owner = attempt?.doneBubbleOwner ?? null
+  const doneHidden = attempt === hiddenAttempt || (owner !== null && owner !== self)
   const bubble = bubbleFor(state, phase, phase === 'done' && doneHidden, t)
 
   // Keep the last bubble mounted briefly after it is hidden so it can slide down and fade
@@ -136,7 +136,7 @@ export function StatusBar(props: { sessionId?: string; t: TFn }): React.ReactEle
     return () => { window.clearTimeout(timer) }
   }, [leaving])
 
-  // Retry resends the draft the failed request started from (kept as `backup`); the host
+  // Retry resends the draft and any feedback the failed request started with; the host
   // can reuse the native follow-up answers already provided.
   // The overlay anchor sits inside the composer card, whose own click handler (workspace
   // trigger) must not also fire.
@@ -150,7 +150,8 @@ export function StatusBar(props: { sessionId?: string; t: TFn }): React.ReactEle
 
   const visible = bubble ?? leaving
   if (visible === null) return null
-  const canRetry = visible.kind === 'error' && state !== null && splitCommand(state.backup).body !== ''
+  // Only requests with a non-empty command body create an attempt.
+  const canRetry = bubble?.kind === 'error' && attempt !== null
   return React.createElement('div', {
     className: 'dsep-bar',
     'data-kind': visible.kind,

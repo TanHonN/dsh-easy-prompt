@@ -10,6 +10,7 @@
  */
 
 import type { AnsweredQuestion } from './questions.js'
+import type { LookupReferences } from './session-lookup.js'
 
 /** What one refinement learned from the user. */
 export interface AnswerMemo {
@@ -17,30 +18,43 @@ export interface AnswerMemo {
   readonly asked: number
   /** The answered ones, in ask order; never empty. */
   readonly answered: readonly AnsweredQuestion[]
+  /** Lookups the model had already seen when it asked these questions. */
+  readonly lookups?: LookupReferences
 }
 
 /** Composer scopes kept at once; the oldest is dropped beyond this limit. */
 const MAX_SCOPES = 50
 
+interface AnswerReferences {
+  readonly attachments: string
+  readonly history: string
+}
+
+const NO_REFERENCES: AnswerReferences = Object.freeze({ attachments: '', history: '' })
+
 /**
- * Per-composer memo matched against the exact draft body it answers.
+ * Per-composer memo matched against the draft body, feedback, attachments, and supplied history.
  *
  * One entry per scope: only the latest draft can be retried from the composer, and
  * answers to an earlier, different draft do not apply to a new one.
  */
 export class AnswerMemory {
-  private readonly entries = new Map<string, { readonly draft: string; readonly memo: AnswerMemo }>()
+  private readonly entries = new Map<string, {
+    readonly draft: string; readonly feedback: string; readonly references: AnswerReferences; readonly memo: AnswerMemo
+  }>()
 
-  /** Answers given for exactly this draft in this scope, if any. */
-  recall(scope: string, draft: string): AnswerMemo | undefined {
+  /** Answers given for exactly these inputs in this scope, if any. */
+  recall(scope: string, draft: string, feedback = '', references = NO_REFERENCES): AnswerMemo | undefined {
     const entry = this.entries.get(scope)
-    return entry !== undefined && entry.draft === draft ? entry.memo : undefined
+    return entry !== undefined && entry.draft === draft && entry.feedback === feedback
+      && entry.references.attachments === references.attachments
+      && entry.references.history === references.history ? entry.memo : undefined
   }
 
   /** Record answers for this draft, replacing the scope's previous entry. */
-  remember(scope: string, draft: string, memo: AnswerMemo): void {
+  remember(scope: string, draft: string, memo: AnswerMemo, feedback = '', references = NO_REFERENCES): void {
     this.entries.delete(scope)
-    this.entries.set(scope, { draft, memo })
+    this.entries.set(scope, { draft, feedback, references, memo })
     if (this.entries.size > MAX_SCOPES) {
       const oldest = this.entries.keys().next().value
       if (oldest !== undefined) this.entries.delete(oldest)

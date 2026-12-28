@@ -1,7 +1,7 @@
 /** Session-specific reads from optional DSH Host services. */
-import { liveMessages, type SessionsFace } from './history.js'
+import type { SessionsFace } from './history.js'
 import type { ImproveDeps } from './orchestrate.js'
-import { messagesOfLog } from './session-lookup.js'
+import { messagesOfLog, type TranscriptRead } from './session-lookup.js'
 
 type ConversationModel = NonNullable<ImproveDeps['conversationModel']>
 
@@ -26,15 +26,21 @@ export function hostSessions(service: (name: string) => unknown) {
     }
   }
 
-  /** Lookups can see the whole log before compaction; use live messages if the query fails. */
-  async function sessionMessages(sessionId: string): Promise<unknown> {
+  /** Use the full log if available. After a failed log read, the live view is only a fallback. */
+  async function sessionMessages(sessionId: string, signal?: AbortSignal): Promise<TranscriptRead> {
+    signal?.throwIfAborted()
     const query = service('sessionQuery') as { readSession?: (id: string) => Promise<{ events?: unknown }> } | undefined
+    const hasLog = typeof query?.readSession === 'function'
     if (typeof query?.readSession === 'function') {
       try {
-        return messagesOfLog((await query.readSession(sessionId)).events)
+        const events = (await query.readSession(sessionId)).events
+        signal?.throwIfAborted()
+        if (Array.isArray(events)) return { messages: messagesOfLog(events), source: 'log' }
       } catch { /* fall back to the live session */ }
     }
-    return liveMessages(sessions(), sessionId)
+    signal?.throwIfAborted()
+    const messages = sessions()?.get(sessionId)?.deriveMessages?.()
+    return { messages, source: !hasLog && Array.isArray(messages) ? 'live' : undefined }
   }
 
   return { sessions, conversationModel, sessionMessages }

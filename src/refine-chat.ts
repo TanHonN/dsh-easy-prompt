@@ -17,7 +17,7 @@ import {
   assistantTextMessage, callModel, toolResultMessage, userMessage,
   type CallResult, type LlmFace, type Route, type TokenUsage, type ToolCall,
 } from './llm-call.js'
-import { Lookups, type LookupResult, type RoundBudget } from './lookups.js'
+import { Lookups, type LookupEvidence, type LookupResult, type RoundBudget } from './lookups.js'
 import { NativeQuestionCancelled, QUESTION_TOOL, type NativeQuestions } from './native-questions.js'
 import { escapeClosingTag, referenceBlock } from './prompts.js'
 import { formatAnswers, type AnsweredQuestion } from './questions.js'
@@ -94,11 +94,8 @@ interface Step {
   readonly exchanges: ToolExchange[]
   /** Native answers to keep if this step must be replayed without tools. */
   confirmed?: readonly AnsweredQuestion[]
-  /**
-   * The final reply's text, and the reply itself when it is not already the last exchange's
-   * (a reply that called tools after the rounds ran out ends the step as that exchange).
-   */
-  final?: { readonly reply: unknown | null; readonly text: string }
+  /** The completed reply to this step, which contains no tool calls. */
+  final?: { readonly reply: unknown; readonly text: string }
   /** This step's user turn and final reply in the tool-free form, each built once (see plainMessages). */
   plainUser?: unknown
   plainReply?: unknown
@@ -122,10 +119,16 @@ export class RefineChat {
     this.withTools = setup.lookups.tools().length > 0 || setup.questions !== undefined
   }
 
+  /** Lookups already sent to the model; the reply that is currently asking is not recorded yet. */
+  lookupEvidence(): LookupEvidence[] {
+    return this.steps.flatMap((step) => step.exchanges.flatMap((exchange) =>
+      exchange.results.flatMap((result) => result.evidence === undefined ? [] : [result.evidence])))
+  }
+
   /**
    * Run a user turn and replay the results of its lookups and native question batches before
    * taking the final text. Native questions use their own budget and can only run in the
-   * initial rewrite. A lookup-only reply past its budget ends with any text it included.
+   * initial rewrite. A lookup past its budget gets one reply without tools to finish.
    *
    * @param turn - the user turn that opens the step.
    * @param budget - lookup rounds this step may use.
@@ -172,16 +175,14 @@ export class RefineChat {
           budget.spend()
           this.record(step, result, await this.setup.lookups.runRound(result.toolCalls, allowed, signal))
         } else {
-          if (result.text.trim() === '') return fail({ ok: false, failure: { code: 'TOOL_CALL' }, usage: undefined })
-          // Every tool call in the conversation needs its result: a request with an unanswered
-          // call is invalid on every provider.
-          this.record(step, result, Lookups.refuseAll(result.toolCalls))
-          step.final = { reply: null, text: result.text }
-          return { ...result, toolCalls: [] }
+          // Discard this intermediate reply. The tool-free request keeps earlier results and
+          // confirmed answers, but must produce a fresh final reply instead of accepting this text.
+          this.withTools = false
         }
         if (signal.aborted) return fail(aborted)
       }
     } catch (error) {
+      if (signal.aborted) return fail(aborted)
       // A dependency may reject even when its interface normally reports failure as a result.
       // Keep that rejection visible while preserving the conversation's completed-step invariant.
       discard()
@@ -203,9 +204,12 @@ export class RefineChat {
     let confirmed: readonly AnsweredQuestion[] | undefined
     const results: LookupResult[] = []
     for (const call of calls) {
+      if (call.name !== QUESTION_TOOL.name) {
+        results.push(lookupResults[lookupIndex++] ?? { callId: call.id, output: '' })
+        continue
+      }
       let output: string
-      if (call.name !== QUESTION_TOOL.name) output = lookupResults[lookupIndex++]?.output ?? ''
-      else if (!allowQuestions) output = questions.refusal('finish_without_asking')
+      if (!allowQuestions) output = questions.refusal('finish_without_asking')
       else if (attemptedBatch) output = questions.refusal('one_question_batch_per_reply')
       else {
         attemptedBatch = true
@@ -247,7 +251,7 @@ export class RefineChat {
       // A route that refuses tools must not cost the user the refinement: ask again without
       // them, for the rest of the refinement. This one-time switch re-sends the conversation
       // in a tool-free form (plainMessages), giving up the cached prefix once.
-      if (!result.ok && this.withTools && result.failure.code === 'UPSTREAM') {
+      if (!result.ok && this.withTools && result.failure.code === 'UPSTREAM' && result.failure.allowToolFallback) {
         this.withTools = false
         continue
       }
@@ -260,7 +264,7 @@ export class RefineChat {
     return this.steps.flatMap((step) => [
       step.user,
       ...step.exchanges.flatMap((exchange) => [exchange.reply, ...exchange.resultMessages]),
-      ...(step.final !== undefined && step.final.reply !== null ? [step.final.reply] : []),
+      ...(step.final !== undefined ? [step.final.reply] : []),
     ])
   }
 
@@ -273,7 +277,7 @@ export class RefineChat {
     return this.steps.flatMap((step) => {
       step.plainUser ??= step.exchanges.length === 0 ? step.user : userMessage(this.inlineLookups(step), step.turn.content ?? [])
       if (step.final === undefined) return [step.plainUser]
-      step.plainReply ??= step.exchanges.length === 0 && step.final.reply !== null
+      step.plainReply ??= step.exchanges.length === 0
         ? step.final.reply
         : assistantTextMessage(this.setup.route, step.final.text)
       return [step.plainUser, step.plainReply]

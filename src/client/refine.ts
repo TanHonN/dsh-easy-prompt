@@ -10,8 +10,11 @@ import { splitCommand } from '../command.js'
 import type { TFn } from './locales.js'
 import { isAbort, postImprove, type ApiResponse } from './api.js'
 import { MODE_VALUES, isOneOf, type Mode } from '../settings-fields.js'
+import { readNativeSnapshot } from './draft-editor.js'
+import { draftSelectionVersion } from './drafts.js'
 import { refineAndSendEnabled } from './mode-state.js'
-import { clear, nativeQuestionsAvailable, notify, recordRefineSuccess, storeFor, type DraftBaseline, type InputActionsFace, type SendIntent } from './store.js'
+import { nativeQuestionsAvailable, notify, recordRefineSuccess, refineSendAuthorizationRevision, storeFor, type DraftBaseline, type InputActionsFace,
+  type RefineDraft, type RefineInputSource, type SendIntent, type SessionState } from './store.js'
 
 /**
  * Localized copy for a failure reply: the copy for its code, else the host's own message,
@@ -29,7 +32,7 @@ export function transportFailureText(error: unknown, t: TFn): string {
   return isAbort(error) ? t('err_ABORTED') : t('err_UPSTREAM')
 }
 
-/** End the refine as failed. The draft is untouched; `backup` keeps the request's draft for Retry. */
+/** End the refine as failed without changing the draft or discarding the inputs for Retry. */
 function fail(sessionId: string, message: string): void {
   const latest = storeFor(sessionId)
   latest.phase = 'error'
@@ -45,11 +48,33 @@ export function isPlainMessage(text: string): boolean {
   return trimmed !== '' && !trimmed.startsWith('/') && !/^[ \t]*>/mu.test(text)
 }
 
+/** Inline native quotes need not start a Markdown line; use the editor's semantic document. */
+export function hasNoNativeQuotes(source: RefineInputSource | undefined, actions: InputActionsFace | null, text: string): boolean {
+  const native = readNativeSnapshot(source)
+  if (native !== undefined) {
+    return native.text === text && (native.quotes === undefined || (Array.isArray(native.quotes) && native.quotes.length === 0))
+  }
+  // On hosts that can insert a quote, an unreadable document cannot establish that it is plain.
+  return typeof source?.insertQuote !== 'function' && typeof actions?.insertQuote !== 'function'
+}
+
+/** Finish a single write, whether the original composer is mounted or detached. */
+function writeResult(sessionId: string, state: SessionState, actions: InputActionsFace): void {
+  const text = state.enhanced
+  const report = state.meta?.mode
+  const mode = isOneOf(report, MODE_VALUES) ? report : state.attempt?.mode ?? null
+  state.phase = 'done'
+  state.baseline = null
+  state.sendIntent = null
+  state.error = null
+  actions.setDraft(text)
+  state.lastApplied = { text, mode }
+  notify(sessionId)
+}
+
 /**
- * A detached session has no mounted component to apply its completed send. Resolve the original
- * session's action face through the baseline's weak owner reference, then require its text revision
- * to remain unchanged. The public face cannot read detached attachments, so submit intentionally
- * uses that Session's current attachment list and normal queue behavior.
+ * Read the original native Session input, never the selected Session or the last UI render.
+ * If its snapshot is unavailable, keep the result pending for the mounted composer.
  */
 function submitDetachedResult(sessionId: string): void {
   const state = storeFor(sessionId)
@@ -64,31 +89,23 @@ function submitDetachedResult(sessionId: string): void {
     intent.eligible = false
     return
   }
-  if (baseline === null) {
+  const actions = baseline?.owner?.deref()
+  const source = intent.source?.deref()
+  if (baseline === null || actions === undefined || source === undefined || !matchesLiveSendDraft(sessionId, baseline, source, actions)) {
     intent.eligible = false
     return
   }
-  const actions = baseline.owner?.deref()
-  if (actions === undefined) {
-    intent.eligible = false
-    return
-  }
-  const revision = actions.captureInsertion?.().draftRev
-  if (revision === undefined || baseline.revision !== revision) {
-    intent.eligible = false
-    return
-  }
-
   const enhanced = state.enhanced
+  const authorization = refineSendAuthorizationRevision()
   intent.eligible = false
-  state.phase = 'done'
-  state.baseline = null
-  state.sendIntent = null
-  state.error = null
-  actions.setDraft(enhanced)
-  notify(sessionId)
-  // The action is session-scoped. The host queues it in that same Session, or ignores it if disposed.
-  actions.submit?.()
+  writeResult(sessionId, state, actions)
+  // Native writes can publish synchronously. Verify the result and the same attachments just
+  // before the Session-scoped submit, which lets DSH choose queueing and admission as usual.
+  const revision = actions.captureInsertion?.().draftRev
+  if (revision !== undefined && matchesLiveSendDraft(sessionId, { ...baseline, text: enhanced, revision }, source, actions)
+    && authorization === refineSendAuthorizationRevision()) {
+    actions.submit?.()
+  }
 }
 
 /** Store the result of `/improve` or report its failure. */
@@ -123,15 +140,55 @@ async function send(sessionId: string, controller: AbortController, body: object
 }
 
 /** Save a comparison point without keeping a detached composer's actions alive. */
-export function draftBaseline(text: string, revision: number | undefined, attachmentIds: readonly string[], actions: InputActionsFace | null): DraftBaseline {
-  return { text, revision, attachmentIds: [...attachmentIds], owner: revision !== undefined && actions !== null ? new WeakRef(actions) : undefined }
+export function draftBaseline(sessionId: string, text: string, revision: number | undefined, attachmentIds: readonly string[], actions: InputActionsFace | null): DraftBaseline {
+  return { text, revision, attachmentIds: [...attachmentIds], selectionVersion: draftSelectionVersion(sessionId),
+    owner: revision !== undefined && actions !== null ? new WeakRef(actions) : undefined }
+}
+
+function sameDraftContent(expected: RefineDraft, actual: RefineDraft): boolean {
+  return expected.text === actual.text && expected.attachmentIds.length === actual.attachmentIds.length
+    && expected.attachmentIds.every((id, index) => id === actual.attachmentIds[index])
+}
+
+function nativeDraft(source: RefineInputSource | undefined): (RefineDraft & { phase: string; noReferences: boolean }) | undefined {
+  try {
+    const input = source?.state.getSnapshot()
+    if (input !== undefined && typeof input.draft === 'string' && Array.isArray(input.attachmentIds)) {
+      return { text: input.draft, revision: input.draftRev, attachmentIds: input.attachmentIds, phase: input.phase,
+        noReferences: Array.isArray(input.occurrences) && input.occurrences.length === 0 }
+    }
+  } catch { /* A session that is being disposed may no longer expose its input. */ }
+  return undefined
+}
+
+/** DSH freezes the editor during native submission, not while the agent is replying. */
+export function isRefineInputLocked(phase: unknown): boolean {
+  return phase === 'adjudicating' || phase === 'submitting' || phase === 'sending'
+}
+
+/** Prefer the live input over a rendered phase; use the latter only on hosts without the service. */
+export function canRefineInput(source: RefineInputSource | undefined, frozen = false): boolean {
+  if (source === undefined) return !frozen
+  try {
+    const phase = source.state.getSnapshot().phase
+    return typeof phase === 'string' && !isRefineInputLocked(phase)
+  } catch { return false }
+}
+
+/** Auto-send requires the same selection, a fresh plain draft with no native nodes, and the same shell revision. */
+export function matchesLiveSendDraft(sessionId: string, expected: DraftBaseline, source: RefineInputSource, actions: InputActionsFace): boolean {
+  const live = nativeDraft(source)
+  return live?.phase === 'plain' && live.noReferences && expected.revision !== undefined
+    && live.revision === expected.revision && expected.selectionVersion === draftSelectionVersion(sessionId)
+    && sameDraftContent(expected, live)
+    && actions.captureInsertion?.().draftRev === expected.revision
+    && hasNoNativeQuotes(source, actions, live.text)
 }
 
 /** A recreated shell has a new revision counter, so compare its restored text. */
-export function draftMatches(baseline: DraftBaseline | null, text: string, revision: number | undefined, attachmentIds: readonly string[], actions: InputActionsFace | null): boolean {
-  return baseline !== null && baseline.text === text
-    && baseline.attachmentIds.length === attachmentIds.length
-    && baseline.attachmentIds.every((id, index) => id === attachmentIds[index])
+export function draftMatches(sessionId: string, baseline: DraftBaseline | null, text: string, revision: number | undefined, attachmentIds: readonly string[], actions: InputActionsFace | null): boolean {
+  return baseline !== null && baseline.selectionVersion === draftSelectionVersion(sessionId)
+    && sameDraftContent(baseline, { text, revision, attachmentIds })
     && (baseline.owner?.deref() !== actions || baseline.revision === revision)
 }
 
@@ -139,66 +196,64 @@ export function draftMatches(baseline: DraftBaseline | null, text: string, revis
 export function applyRefine(sessionId: string, text: string, revision: number | undefined, actions: InputActionsFace, explicit = false): boolean {
   const state = storeFor(sessionId)
   if (state.phase !== 'pending' || state.actions !== actions) return false
+  if (!canRefineInput(state.inputSource, state.mountedDraft?.frozen)) return false
   const liveRevision = actions.captureInsertion?.().draftRev
   if (revision !== undefined && liveRevision !== undefined && revision !== liveRevision) return false
-  const unchanged = draftMatches(state.baseline, text, revision, state.attachmentIds, actions)
-  if (!unchanged && !explicit) return false
-  state.phase = 'done'
-  state.baseline = null
-  state.sendIntent = null
-  actions.setDraft(state.enhanced)
-  notify(sessionId)
+  if (!explicit) {
+    const live = state.inputSource === undefined ? state.mountedDraft : nativeDraft(state.inputSource)
+    if (live == null || live.text !== text || live.revision !== revision
+      || !draftMatches(sessionId, state.baseline, live.text, live.revision, live.attachmentIds, actions)) return false
+  }
+  writeResult(sessionId, state, actions)
   return true
 }
 
-/** How a refine relates to the ones before it. */
+/** Options for one request. */
 export interface RefineOptions {
-  /** A one-shot send authorization from the plane, never inherited by Retry or Iterate. */
+  /** A one-shot send authorization from the plane, never inherited by a retry. */
   sendIntent?: SendIntent
   /** The mode to ask for; omitted or null leaves it to the settings page. */
   mode?: Mode | null
-  /**
-   * Keep the Iterate trail: true when the refine redoes or builds on the current one (Retry,
-   * Iterate). A refine started from the star begins a new trail.
-   */
-  keepTrail?: boolean
+  /** Edits requested for an already-refined draft. Not part of the draft body. */
+  feedback?: string
+  /** A retry's input must still match after asynchronous attachment serialization. */
+  retryStillMatches?: () => boolean
 }
 
 /**
  * Send one draft to the host and hold the result for the mounted composer.
  *
- * Shared by the composer button, Iterate and both Retries, so all follow the same state
+ * Shared by the composer buttons, guided edits and failure Retry, so all follow the same state
  * transitions: busy -> pending (result ready to apply) or busy -> error (draft untouched).
  * A slash-command draft with no body is ignored.
  *
  * @param sessionId - the session whose composer is rewritten.
- * @param text - the draft to enhance; becomes the Revert target.
+ * @param text - the draft to enhance, kept if the request needs a retry.
  * @param baseline - composer draft that may be replaced automatically.
  * @param t - localized copy lookup for failure messages.
- * @param options - the mode to ask for, and whether the Iterate trail stays.
+ * @param options - the mode, optional feedback, or explicit send intent.
  */
-export function runImprove(sessionId: string, text: string, baseline: DraftBaseline | null, t: TFn, options: RefineOptions = {}): void {
+export function runImprove(sessionId: string, text: string, baseline: DraftBaseline, t: TFn, options: RefineOptions = {}): void {
   if (splitCommand(text).body === '') return
   const mode = options.mode ?? null
+  const feedback = options.feedback?.trim() ?? ''
   const current = storeFor(sessionId)
+  if (!canRefineInput(current.inputSource, current.mountedDraft?.frozen)) return
+  const origin = current.inputSource === undefined ? undefined : new WeakRef(current.inputSource)
+  const serialize = current.serialize
   const controller = new AbortController()
   current.controller = controller
   current.phase = 'busy'
   current.error = null
-  current.backup = text
+  current.attempt = { text, feedback, mode, doneBubbleOwner: null }
   current.baseline = baseline
-  current.sendIntent = options.sendIntent ?? null
-  current.mode = mode
-  if (options.keepTrail !== true) current.trail = []
+  current.sendIntent = feedback === '' ? options.sendIntent ?? null : null
   current.meta = null
   current.enhanced = ''
-  // A new refine gets its own success bubble.
-  current.doneBubbleOwner = null
   notify(sessionId)
 
-  // The attachments in the composer now: they stay there whatever the refine does.
-  const attachmentIds = current.attachmentIds
-  const serialize = current.serialize
+  // Use the same ordered attachment snapshot for the request and its write-back checks.
+  const attachmentIds = baseline.attachmentIds
 
   void (async () => {
     let attachments: readonly unknown[] = []
@@ -210,10 +265,20 @@ export function runImprove(sessionId: string, text: string, baseline: DraftBasel
       return
     }
     if (current.controller !== controller || controller.signal.aborted) return
+    const source = current.inputSource ?? origin?.deref()
+    if ((origin !== undefined && source === undefined) || !canRefineInput(source, current.mountedDraft?.frozen)) {
+      fail(sessionId, t('err_INPUT_LOCKED'))
+      return
+    }
+    if (options.retryStillMatches?.() === false) {
+      fail(sessionId, t('retryDraftChanged'))
+      return
+    }
     // Without a mode the host reads it from the plugin settings page.
     await send(sessionId, controller, {
       sessionId,
       text,
+      ...(feedback !== '' ? { feedback } : {}),
       ...(mode !== null ? { mode } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
       ...(nativeQuestionsAvailable() ? { nativeQuestions: true, ...(current.sendIntent?.eligible === true ? { sendAfterRefine: true } : {}) } : {}),
@@ -221,99 +286,37 @@ export function runImprove(sessionId: string, text: string, baseline: DraftBasel
   })()
 }
 
-/**
- * Redo the current refine (the capsule's Retry, the failure bubble's Retry): from the text it
- * started from, in the mode it asked for, keeping the Iterate trail. After an Iterate that text is
- * the previous refined version, so Retry regenerates the step Revert would undo (user decision).
- */
-export function retryRefine(sessionId: string, t: TFn, baseline?: DraftBaseline): void {
+function mountedRetryDraft(current: SessionState): RefineDraft | undefined {
+  if (current.actions === null) return undefined
+  if (current.inputSource !== undefined) return nativeDraft(current.inputSource)
+  const committed = current.mountedDraft
+  const revision = current.actions.captureInsertion?.().draftRev
+  if (committed === null || (revision !== undefined && revision !== committed.revision)) return undefined
+  return committed
+}
+
+/** Retry the original inputs only after checking the current draft; never inherit auto-send. */
+export function retryRefine(sessionId: string, t: TFn): void {
   const current = storeFor(sessionId)
-  // The failure bubble retries the old request, so an edit made after that request is still a conflict.
-  runImprove(sessionId, current.backup, baseline ?? current.baseline, t, { mode: current.mode, keepTrail: true })
-}
-
-/**
- * Marks a refine Revert stepped back to: its success bubble was shown when it was made, so the
- * status bar treats it as claimed and does not show it again.
- */
-const RESTORED_BUBBLE_OWNER = Object.freeze({})
-
-/**
- * Whether the session's last refine was an Iterate (or its Retry) that failed or was cancelled.
- * The composer still holds the refined version it started from, so that version keeps its
- * Revert | Retry | Iterate capsule rather than losing the trail.
- */
-export function failedIterate(sessionId: string): boolean {
-  const current = storeFor(sessionId)
-  const top = current.trail.at(-1)
-  return current.phase === 'error' && top !== undefined && current.backup === top.enhanced
-}
-
-/** Make the newest trail version the current refine again (its bubble already shown). */
-function restoreVersion(sessionId: string): string | null {
-  const current = storeFor(sessionId)
-  const previous = current.trail.at(-1)
-  if (previous === undefined) return null
-  current.trail = current.trail.slice(0, -1)
-  current.backup = previous.backup
-  current.enhanced = previous.enhanced
-  current.meta = previous.meta
-  current.mode = previous.mode
-  current.baseline = null
-  current.phase = 'done'
-  current.error = null
-  current.controller = null
-  current.doneBubbleOwner = RESTORED_BUBBLE_OWNER
-  notify(sessionId)
-  return previous.enhanced
-}
-
-/**
- * The failure bubble timed out: a failed Iterate falls back to the version it started from (still
- * in the composer, with its capsule); any other failure resets the session.
- */
-export function expireFailure(sessionId: string): void {
-  if (failedIterate(sessionId)) restoreVersion(sessionId)
-  else clear(sessionId)
-}
-
-/**
- * Refine the refined prompt again, in the mode that made it, so iterating stays consistent (user
- * decision). The current version joins the trail Revert steps back through. After a failed Iterate
- * it tries that Iterate again.
- */
-export function iterateRefine(sessionId: string, baseline: DraftBaseline, t: TFn): void {
-  if (failedIterate(sessionId)) {
-    retryRefine(sessionId, t, baseline)
+  const attempt = current.attempt
+  const original = current.baseline
+  if (current.phase !== 'error' || attempt === null || original === null || current.actions === null) return
+  if (!canRefineInput(current.inputSource, current.mountedDraft?.frozen)) return
+  const live = mountedRetryDraft(current)
+  if (live === undefined || live.text !== attempt.text || !sameDraftContent(original, live)) {
+    fail(sessionId, t('retryDraftChanged'))
     return
   }
-  const current = storeFor(sessionId)
-  if (current.phase !== 'done' || current.enhanced === '') return
-  const made = current.meta?.mode
-  // The mode the host reports it used; an older host's reply without one falls back to the mode asked for.
-  const mode = isOneOf(made, MODE_VALUES) ? made : current.mode
-  const version = { backup: current.backup, enhanced: current.enhanced, meta: current.meta, mode: current.mode }
-  current.trail = [...current.trail, version]
-  runImprove(sessionId, version.enhanced, baseline, t, { mode, keepTrail: true })
-}
-
-/**
- * The capsule's Revert: step back one version (user decision). After an Iterate that is the
- * refined prompt it built on, with its own Revert, Retry and Iterate; otherwise the original
- * draft, and the star returns. After a failed Iterate the composer already shows the version it
- * started from, so Revert steps back from that one.
- */
-export function revertRefine(sessionId: string, actions: InputActionsFace | null): void {
-  if (failedIterate(sessionId)) restoreVersion(sessionId)
-  const current = storeFor(sessionId)
-  if (current.trail.length > 0) {
-    const text = restoreVersion(sessionId)
-    if (actions !== null && text !== null) actions.setDraft(text)
-    return
-  }
-  const backup = current.backup
-  clear(sessionId)
-  if (actions !== null) actions.setDraft(backup)
+  // The user can return to the same inputs via a different editing revision or a remount.
+  const baseline = draftBaseline(sessionId, live.text, live.revision, live.attachmentIds, current.actions)
+  const originalSource = current.inputSource
+  runImprove(sessionId, attempt.text, baseline, t, {
+    mode: attempt.mode, feedback: attempt.feedback,
+    retryStillMatches: () => {
+      const latest = current.actions === null ? nativeDraft(originalSource) : mountedRetryDraft(current)
+      return latest !== undefined && sameDraftContent(baseline, latest)
+    },
+  })
 }
 
 /** Abort the session's running request and show the cancelled failure bubble. */

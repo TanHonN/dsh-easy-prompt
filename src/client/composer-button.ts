@@ -1,15 +1,16 @@
 /** The composer toolbar star and its draft/refinement actions. */
 import React from 'react'
 import { splitCommand } from '../command.js'
+import { useFeedbackPopover, type FeedbackTarget } from './feedback-popover.js'
 import type { TFn } from './locales.js'
 import { useModeSlide } from './mode.js'
 import { useModeState } from './mode-state.js'
 import { SlideBar } from './mode-views.js'
 import { claimOnboarding, dismissOnboarding } from './onboarding.js'
-import { applyRefine, cancelRefine, draftBaseline, failedIterate, isPlainMessage, iterateRefine, retryRefine, revertRefine, runImprove } from './refine.js'
+import { applyRefine, cancelRefine, canRefineInput, draftBaseline, hasNoNativeQuotes, isPlainMessage, isRefineInputLocked, matchesLiveSendDraft, runImprove } from './refine.js'
 import { useMountedRefineResult } from './mounted-refine-result.js'
 import { useComposerShortcut } from './shortcut.js'
-import { clear, storeFor, type AttachmentSerializer, type InputActionsFace } from './store.js'
+import { clear, storeFor, type AttachmentSerializer, type InputActionsFace, type RefineInputSource } from './store.js'
 import { autoInspiration, clickInspiration, closeOnEdit, dismissInspiration, doubtInspiration, retireInspiration } from './inspiration.js'
 import { capsuleButton, InspirationIcon, keepComposerFocus, ModeIcon, SendIcon } from './ui-controls.js'
 import { useSessionState } from './use-session-state.js'
@@ -21,6 +22,8 @@ export interface SeatProps {
   useInput?: (selector: (state: unknown) => unknown) => unknown
   /** Stable public input actions for this session. */
   inputActions?: InputActionsFace
+  /** Native input for the originating session, available even while the seat is unmounted. */
+  inputSource?: RefineInputSource
   /** Older-host fallback: a point-in-time input snapshot. */
   input?: { draft?: unknown; phase?: unknown }
   /** Serializes draft attachments; absent on hosts without the conversation service. */
@@ -98,8 +101,8 @@ function readActivity(props: SeatProps): AgentActivity {
 
 /**
  * Composer actions: the star rewrites, the plane rewrites and submits an ordinary message,
- * and either cancels while busy. While the composer
- * still holds the refined text it renders as the Revert | Retry capsule instead.
+ * and either cancels while busy. Clicking the star on the unchanged last result first asks
+ * for feedback, without changing the toolbar.
  *
  * On an empty composer a click opens the inspiration prompts instead (inspiration.ts), and a click
  * while they are open closes them. The empty composer uses a bulb instead of the mode glyph,
@@ -120,7 +123,7 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     const occurrences = (input as { occurrences?: unknown } | null)?.occurrences
     return Array.isArray(occurrences) && occurrences.length === 0
   }) === true
-  const frozen = inputPhase === 'adjudicating' || inputPhase === 'submitting' || inputPhase === 'sending'
+  const frozen = isRefineInputLocked(inputPhase)
   // A leading slash token belongs to the harness; only the text after it is ours.
   // A command with no body therefore has nothing to enhance — but a command WITH a
   // body is exactly the case worth enhancing.
@@ -134,16 +137,21 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
   // works the inspiration prompts rather than a refine.
   const inspirationMode = !busy && draft.trim() === ''
   const actions = props.inputActions ?? null
+  const inputSource = props.inputSource
   const canSend = modeState.refineAndSend && inputPhase === 'plain' && hasNoReferences && isPlainMessage(draft)
     && revision !== undefined && typeof actions?.captureInsertion === 'function' && typeof actions.submit === 'function'
+    && hasNoNativeQuotes(inputSource, actions, draft)
   const { pending, conflict } = useMountedRefineResult({
-    state, sessionId, actions, serializeAttachments: props.serializeAttachments, draft, revision, attachmentIds, frozen, canSend,
+    state, sessionId, actions, inputSource, serializeAttachments: props.serializeAttachments, draft, revision, attachmentIds, frozen, canSend,
   })
+  const rootRef = React.useRef<HTMLDivElement>(null)
+  const feedback = useFeedbackPopover(rootRef, { sessionId, actions, result: state?.lastApplied, draft, blocked: busy || pending || frozen })
+  const { open: feedbackOpen, show: showFeedback, close: closeFeedback } = feedback
 
   // The star's click and configured shortcut share this action and its disabled check.
   // On an empty composer the star asks for inspiration prompts, which need a finished reply.
   const noReplyYet = activity.blank || activity.running
-  const isDisabled = pending || (!busy && (actions === null || (!inspirationMode && blocked)))
+  const isDisabled = pending || (!busy && (actions === null || (!inspirationMode && (blocked || frozen))))
 
   const sendDisabled = !modeState.refineAndSend || (!busy && (pending || !canSend))
   const onSend = (): void => {
@@ -153,11 +161,13 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
       return
     }
     if (busy || actions?.captureInsertion?.().draftRev !== revision) return
+    const baseline = draftBaseline(sessionId, draft, revision, attachmentIds, actions)
+    if (inputSource !== undefined && !matchesLiveSendDraft(sessionId, baseline, inputSource, actions)) return
+    closeFeedback()
     dismissOnboarding()
-    const baseline = draftBaseline(draft, revision, attachmentIds, actions)
     runImprove(sessionId, draft, baseline, t, {
       mode: modeState.mode,
-      sendIntent: { eligible: true },
+      sendIntent: { eligible: true, ...(inputSource === undefined ? {} : { source: new WeakRef(inputSource) }) },
     })
   }
 
@@ -165,19 +175,34 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     // The click that ends a slide on the star only picked the mode.
     if (event !== undefined && slide.endsSlide(event)) return
     if (isDisabled) return
+    if (feedbackOpen) { closeFeedback(); return }
     dismissOnboarding()
     if (sessionId === undefined || actions === null) return
-    if (storeFor(sessionId).phase === 'busy') {
+    const latest = storeFor(sessionId)
+    if (latest.phase === 'busy') {
       cancelRefine(sessionId, t)
       return
     }
-    if (busy) return
+    if (busy || latest.phase === 'pending') return
     if (draft.trim() === '') {
       clickInspiration(sessionId, t, noReplyYet)
       return
     }
-    runImprove(sessionId, draft, draftBaseline(draft, revision, attachmentIds, actions), t, { mode: modeState.mode })
-  }, [sessionId, actions, draft, revision, attachmentIds, t, modeState.mode, slide.endsSlide, isDisabled, busy, noReplyYet])
+    const applied = latest.lastApplied
+    if (applied?.text === draft) {
+      if (canRefineInput(inputSource, frozen) && showFeedback({ sessionId, actions, result: applied })) slide.dismiss()
+      return
+    }
+    runImprove(sessionId, draft, draftBaseline(sessionId, draft, revision, attachmentIds, actions), t, { mode: modeState.mode })
+  }, [sessionId, actions, draft, revision, attachmentIds, t, modeState.mode, slide.endsSlide, slide.dismiss, isDisabled, feedbackOpen, closeFeedback, showFeedback, inputSource, frozen, busy, noReplyYet])
+
+  const confirmFeedback = ({ sessionId, actions, result }: FeedbackTarget, feedbackText: string): void => {
+    const latest = storeFor(sessionId)
+    if (latest.phase === 'busy' || latest.phase === 'pending' || latest.lastApplied !== result) return
+    const liveRevision = actions.captureInsertion?.().draftRev
+    if (revision !== undefined && liveRevision !== undefined && revision !== liveRevision) return
+    runImprove(sessionId, draft, draftBaseline(sessionId, draft, revision, attachmentIds, actions), t, { mode: result.mode, feedback: feedbackText })
+  }
 
   // The prompts belong to an empty composer: typing (or sending) closes them. Rechecked when the
   // popover opens too: a reply that lands after the user started typing must not leave it open.
@@ -213,48 +238,14 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
       : commandOnly ? t('commandOnlyTitle') : split.command !== '' ? t('buttonTitleCommand') : t('buttonTitle')
   const title = modeState.switchable ? action + '\n' + t('starDragHintGeneric') : action
 
-  // Refined = the composer still holds exactly the text we wrote. Editing or sending
-  // the draft changes it, which returns the chip to the star with no extra bookkeeping.
-  // A failed Iterate leaves the version it started from in the composer: it keeps its capsule.
-  const refined = state !== null && !busy && (
-    (state.phase === 'done' && state.enhanced !== '' && draft === state.enhanced)
-    || (sessionId !== undefined && failedIterate(sessionId) && draft === state.backup))
-
   // The first-use window explains the slide, so it opens only once the star is on screen and the
   // slide works.
-  const starSwitchable = modeState.switchable && !refined && !pending
+  const starSwitchable = modeState.switchable && !pending && !feedbackOpen
   React.useEffect(() => { if (starSwitchable) claimOnboarding() }, [starSwitchable])
 
-  // Revert steps back one version: the refined prompt an Iterate built on, else the draft.
-  const onRevert = React.useCallback(() => {
-    if (sessionId === undefined) return
-    revertRefine(sessionId, actions)
-  }, [sessionId, actions])
-
-  // Retry regenerates from the text the refine started from (the Revert target), not from
-  // the current refined text, so repeated retries never compound rewrites.
-  const onRetry = React.useCallback(() => {
-    if (sessionId === undefined || actions === null) return
-    retryRefine(sessionId, t, draftBaseline(draft, revision, attachmentIds, actions))
-  }, [sessionId, actions, draft, revision, attachmentIds, t])
-
-  // Iterate refines the refined text again, in the mode that made it; that is what compounds.
-  const onIterate = React.useCallback(() => {
-    if (sessionId === undefined || actions === null) return
-    iterateRefine(sessionId, draftBaseline(draft, revision, attachmentIds, actions), t)
-  }, [sessionId, actions, draft, revision, attachmentIds, t])
-
-  // Shortcuts only follow the visible controls. For duplicate bindings entered outside the
-  // settings panel, use the first matching action in the displayed order.
-  const rootRef = React.useRef<HTMLDivElement | null>(null)
-  const { refineShortcut, refineAndSendShortcut, revertShortcut, retryShortcut, iterateShortcut } = modeState
-  useComposerShortcut(onClick, refineShortcut, !refined && !isDisabled, rootRef)
-  useComposerShortcut(onSend, refineAndSendShortcut, !refined && !sendDisabled && refineAndSendShortcut !== refineShortcut, rootRef)
-  const resultActionsVisible = refined && !conflict
-  useComposerShortcut(onRevert, revertShortcut, resultActionsVisible, rootRef)
-  useComposerShortcut(onRetry, retryShortcut, resultActionsVisible && retryShortcut !== revertShortcut, rootRef)
-  useComposerShortcut(onIterate, iterateShortcut,
-    resultActionsVisible && iterateShortcut !== revertShortcut && iterateShortcut !== retryShortcut, rootRef)
+  const { refineShortcut, refineAndSendShortcut } = modeState
+  useComposerShortcut(onClick, refineShortcut, !isDisabled, rootRef)
+  useComposerShortcut(onSend, refineAndSendShortcut, !sendDisabled && refineAndSendShortcut !== refineShortcut, rootRef)
 
   if (conflict && sessionId !== undefined) {
     return React.createElement('div', { className: 'dsep-root', role: 'group', 'aria-label': t('pendingResult') },
@@ -268,22 +259,10 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
     )
   }
 
-  if (refined) {
-    // After a refine the button itself becomes the Revert | Retry | Iterate capsule: the same
-    // plate, three segments split by hairline dividers (user decision: a third segment, not a menu).
-    return React.createElement('div', { ref: rootRef, className: 'dsep-root', 'data-refined': 'true', role: 'group' },
-      capsuleButton('dsep-revert', 'revert', t('revertTitle'), t('revert'), onRevert),
-      React.createElement('span', { className: 'dsep-divider', 'aria-hidden': 'true' }),
-      capsuleButton('dsep-retry', 'retry', t('retryTitle'), t('retry'), onRetry),
-      React.createElement('span', { className: 'dsep-divider', 'aria-hidden': 'true' }),
-      capsuleButton('dsep-iterate', 'iterate', t('iterateTitle'), t('iterate'), onIterate),
-    )
-  }
-
   // Hover opens a clickable mode bar on mouse/pen; holding or sliding keeps the touch interaction
   // (see mode.ts). The capsule around the button keeps the pointer for the rest of a slide.
   const { onPointerEnter: openModeBarOnStar, ...pointerHandlers } = slide.handlers
-  return React.createElement('div', {
+  const toolbar = React.createElement('div', {
     ref: rootRef,
     className: 'dsep-root',
     'data-busy': busy ? 'true' : 'false',
@@ -300,19 +279,20 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
       const target = event.target as Element | undefined
       const inSend = target?.closest?.('.dsep-send')
       const inModeBar = target?.closest?.('.dsep-slide')
-      if (!busy && !inSend && !inModeBar) slide.handlers.onPointerDown(event)
+      if (!busy && !feedbackOpen && !inSend && !inModeBar) slide.handlers.onPointerDown(event)
     },
   },
   React.createElement('button', {
+    ...feedback.trigger,
     type: 'button',
     className: 'dsep-btn',
     onMouseDown: keepComposerFocus,
     disabled: isDisabled,
     'aria-label': busy ? t('buttonTitleBusy') : inspirationMode ? t('inspirationAria') : t('buttonAria'),
-    'aria-expanded': inspirationMode ? inspirationOpen : undefined,
+    'aria-expanded': inspirationMode ? inspirationOpen : state?.lastApplied?.text === draft ? feedbackOpen : undefined,
     'data-mode': modeState.mode,
     title,
-    onPointerEnter: openModeBarOnStar,
+    onPointerEnter: feedbackOpen ? undefined : openModeBarOnStar,
     onPointerLeave: slide.hover.onPointerLeave,
     onClick,
   },
@@ -329,4 +309,5 @@ export function ImproveButton(props: SeatProps): React.ReactElement | null {
   }, SendIcon()) : null,
   slide.bar !== null ? SlideBar({ view: slide.bar, t, hover: slide.hover }) : null,
   )
+  return React.createElement(React.Fragment, null, toolbar, feedback.render(t, confirmFeedback))
 }

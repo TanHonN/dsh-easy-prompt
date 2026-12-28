@@ -71,7 +71,7 @@
 //  SL-72 a failed write reverts the star; the next bar starts from the snapshot mode
 //  SL-80 the star's title second line mentions holding (zh 按住, en hold)
 //  SL-81 the first-use window still opens and mentions holding (zh, en)
-//  SL-82 the Revert | Retry capsule has no data-mode and never shows the bar
+//  SL-82 completion keeps the star and its mode hover
 //
 // The both-Shift refine shortcut reuses this star harness. It is a window keydown listener
 // (src/client/shortcut.ts), so these cases dispatch keydown/keyup to the fake window:
@@ -83,7 +83,7 @@
 //  SH-06 Ctrl / Alt / Meta held with both Shifts never refines
 //  SH-07 an IME composition suppresses the chord; blur clears a held Shift
 //  SH-08 busy: the chord cancels the run and starts nothing new
-//  SH-09 the Revert | Retry | Iterate capsule has no shortcut; unmount removes the listener
+//  SH-09 the star chord opens adjustment feedback after completion; unmount removes the listener
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -107,7 +107,7 @@ const MODES = ['standard', 'plan', 'argument']
 const MID_MODE = 'plan'
 /** Gesture and layout rules of the mode bar (S1, S3, S4). */
 const SLIDE = Object.freeze({ holdMs: 300, hoverCloseMs: 180, openTravelPx: 16, segmentPx: 88, padPx: 4, widthPx: 272, edgePx: 8, gapPx: 8 })
-const CLS = { root: 'dsep-root', star: 'dsep-btn', icon: 'dsep-icon', bar: 'dsep-slide', seg: 'dsep-slide-seg', thumb: 'dsep-slide-thumb', revert: 'dsep-revert', onboard: 'dsep-onboard' }
+const CLS = { root: 'dsep-root', star: 'dsep-btn', icon: 'dsep-icon', bar: 'dsep-slide', seg: 'dsep-slide-seg', thumb: 'dsep-slide-thumb', onboard: 'dsep-onboard' }
 const ROLE = { bar: 'group' }
 /** New copy mentions holding the star (S10). */
 const MENTIONS_HOLD = { zh: (s) => s.includes('按住'), en: (s) => /hold/i.test(s) }
@@ -1511,27 +1511,19 @@ slideTest('SL-81b [State onboarding] only current mode glyphs are rendered', asy
   }
 })
 
-slideTest('SL-82 [State capsule] after a refine the Revert | Retry capsule has no data-mode and never shows the bar', async () => {
+slideTest('SL-82 after a refine the star stays and still opens the mode bar on hover', async () => {
   await withFetch(async (net) => {
     const { live, form } = await starOn('plan')
     await plainClick(live)
     assert.equal(net.improves().length, 1, 'the click improves')
     await live.rerender()
     assert.equal(live.draft, REFINED, 'the draft was refined')
-    assert.equal(byClass(live.renderer.root, CLS.revert).length, 1, 'the capsule shows Revert')
-    assert.equal(byClass(live.renderer.root, CLS.star).length, 0, 'the star is replaced')
-    const withMode = live.renderer.root.findAll((n) => typeof n.type === 'string' && n.props['data-mode'] !== undefined)
-    assert.equal(withMode.length, 0, 'no element of the capsule carries data-mode')
-    const root = live.root()
-    if (root !== undefined && typeof root.props.onPointerDown === 'function') {
-      await down(live)
-      await advance(SLIDE.holdMs)
-      await move(live, -100, 0)
-      assertClosed(live, 'hold + slide on the capsule')
-      await up(live, -100, 0)
-    }
-    assertClosed(live, 'capsule')
-    assertWrites(form, [], 'capsule')
+    assertShows(live, 'plan', 'after the result')
+    await enter(live)
+    assertOpen(live, 'plan', 'hover after the result')
+    assert.equal(byClass(live.renderer.root, 'dsep-feedback').length, 0)
+    assertWrites(form, [], 'hover only previews')
+    await act(() => live.renderer.unmount())
   })
 })
 
@@ -1748,6 +1740,24 @@ slideTest('SH-07 [State] an IME composition suppresses the chord; focus loss and
   })
 })
 
+slideTest('an IME keystroke breaks a two-Shift chord already in progress', async () => {
+  for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+    await withFetch(async (net) => {
+      const live = await mountStar(await boot({ form: shiftShortcut() }))
+      const editor = composerEditor()
+      await pressKey(live.env, 'keydown', 'ShiftLeft', editor)
+      await pressKey(live.env, 'keydown', 'KeyA', editor, ime)
+      await pressKey(live.env, 'keydown', 'ShiftRight', editor)
+      await settle()
+      assert.equal(net.improves().length, 0, 'the first Shift cannot carry through composition')
+      await pressKey(live.env, 'keyup', 'ShiftRight', editor)
+      await pressKey(live.env, 'keyup', 'ShiftLeft', editor)
+      await chord(live.env, editor)
+      assert.equal(net.improves().length, 1, 'a fresh pair still triggers after composition')
+    })
+  }
+})
+
 slideTest('SH-08 [State busy] a chord while a refine runs cancels it and starts nothing new', async () => {
   await withFetch(async (net) => {
     const live = await mountStar(await boot({ form: shiftShortcut() }))
@@ -1762,17 +1772,24 @@ slideTest('SH-08 [State busy] a chord while a refine runs cancels it and starts 
   }, { hold: true })
 })
 
-slideTest('SH-09 [State capsule] the star chord is inactive on the result capsule; unmount removes the listener', async () => {
+slideTest('SH-09 the star chord opens feedback on the result; unmount removes the listener', async () => {
   await withFetch(async (net) => {
-    const live = await mountStar(await boot({ form: shiftShortcut() }))
+    const anchor = { isConnected: true }
+    const editor = composerEditor()
+    const card = { contains: (node) => node === editor, querySelector: (s) => s === ':scope > [data-composer-overlay]' ? anchor : null }
+    const live = await mountStar(await boot({ form: shiftShortcut() }), { card })
     assert.equal(live.env.count('keydown'), 1, 'one shortcut keydown listener while the star shows')
-    await chord(live.env, composerEditor())
+    await chord(live.env, editor)
     assert.equal(net.improves().length, 1, 'the chord refines once')
     await settle()
-    assert.equal(byClass(live.renderer.root, CLS.revert).length, 1, 'the capsule replaced the star')
-    assert.equal(live.env.count('keydown'), 0, 'the shortcut listener went with the star')
-    await chord(live.env, composerEditor())
-    assert.equal(net.improves().length, 1, 'the chord cannot refine from the capsule')
+    assert.equal(live.env.count('keydown'), 1, 'the star keeps the same shortcut')
+    await chord(live.env, editor)
+    assert.equal(byClass(live.renderer.root, 'dsep-feedback').length, 1)
+    assert.equal(live.env.portals.at(-1), anchor)
+    assert.equal(net.improves().length, 1, 'opening feedback sends nothing')
+    await chord(live.env, editor)
+    assert.equal(byClass(live.renderer.root, 'dsep-feedback').length, 0, 'the same shortcut closes feedback')
+    assert.equal(live.env.count('keydown'), 1, 'the dismissal listener is removed')
     await act(() => live.renderer.unmount())
     assert.equal(live.env.count('keydown'), 0, 'nothing left after unmount')
   })
@@ -1827,7 +1844,7 @@ slideTest('SH-11 the saved plugin binding works only in its focused composer and
     assert.equal(net.improves().length, 1)
     assert.equal(JSON.parse(net.improves()[0].body).text, DRAFT)
     assert.equal(live.draft, REFINED)
-    assert.equal(env.count('keydown'), 0, 'the result capsule has no star action')
+    assert.equal(env.count('keydown'), 1, 'the star remains bound after success')
     live.draft = DRAFT
     await live.rerender()
     assert.equal(env.count('keydown'), 1)

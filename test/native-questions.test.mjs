@@ -183,6 +183,31 @@ test('starting a replacement rewrite cancels the previous native card in that se
   assert.equal(signal.aborted, true)
 })
 
+test('a cancelled rewrite settles before an unresponsive card and ignores its late answer', { timeout: 2000 }, async () => {
+  const opened = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const { improve, llm } = host([step(call('first', modelQuestion)), REWRITE, REWRITE], {
+    answer: (card) => { opened.resolve(card); return release.promise },
+  })
+  const clientId = 'a'.repeat(32)
+  const pending = improve({ clientId })
+  const card = await opened.promise
+  try {
+    const replacement = await improve({ clientId, text: 'Draft the release announcement.' })
+    assert.equal(replacement.json.text, REWRITE)
+    assert.equal(card.signal.aborted, true)
+    const cancelled = await Promise.race([pending, new Promise((resolve) => setImmediate(resolve, null))])
+    assert.equal(cancelled?.json.code, 'ABORTED')
+    assert.equal(cancelled.json.text, undefined)
+  } finally {
+    release.resolve(await selected('Public')(card))
+    await pending
+  }
+  assert.equal((await improve({ clientId })).json.text, REWRITE)
+  assert.equal(llm.calls.length, 3, 'no follow-up model call for the cancelled rewrite')
+  assert.doesNotMatch(llm.calls[2].messages[0].content[0].text, /<user_answers>/)
+})
+
 test('same-client replacement aborts even before the model requests a card', { timeout: 2000 }, async () => {
   const started = Promise.withResolvers()
   const scripted = stubLlm([REWRITE])
@@ -203,6 +228,63 @@ test('same-client replacement aborts even before the model requests a card', { t
   assert.equal((await request('Draft the release announcement.')).json.text, REWRITE)
   assert.equal(signal.aborted, true)
   assert.equal((await first).json.code, 'ABORTED')
+})
+
+test('disconnect finishes while draft attachment admission is blocked and never starts a late file read', { timeout: 2000 }, async () => {
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const controller = new AbortController()
+  const file = { type: 'file', attachment: { name: 'release.txt', bytes: 1 } }
+  let fileReads = 0
+  const { route, llm } = mountRoute({ services: {
+    agents: { get: () => ({}) },
+    fileUploads: { resolve: () => file },
+    attachments: {
+      admitPromptContent() { entered.resolve(); return release.promise },
+      async *readFileStream() { fileReads++; yield new Uint8Array([65]) },
+    },
+  } })
+  const pending = post(route, 'improve', { text: TEXT, sessionId: SID, attachments: [{ type: 'file', receiptId: 'receipt' }] }, { signal: controller.signal })
+  await entered.promise
+  try {
+    controller.abort()
+    const settled = await Promise.race([pending, new Promise((resolve) => setImmediate(resolve, 'still waiting'))])
+    assert.deepEqual(settled, { status: 0, json: null })
+  } finally {
+    release.resolve([file])
+    await pending
+  }
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(fileReads, 0)
+  assert.equal(llm.calls.length, 0)
+})
+
+test('a same-client replacement finishes the previous request while its session log read is blocked', { timeout: 2000 }, async () => {
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  let liveReads = 0
+  const { route, llm } = mountRoute({ raw: { contextTurns: 0 },
+    script: [step({ id: 'lookup', name: 'search_session', args: { query: 'release' } }), REWRITE],
+    services: {
+      sessionQuery: { readSession() { entered.resolve(); return release.promise } },
+      sessions: { get: () => ({ deriveMessages() { liveReads++; return [] } }) },
+    },
+  })
+  const request = (text) => post(route, 'improve', { text, sessionId: SID, clientId: 'a'.repeat(32) }, { peer: OWNER })
+  const first = request(TEXT)
+  await entered.promise
+  try {
+    assert.equal((await request('Write a release announcement.')).json.text, REWRITE)
+    const settled = await Promise.race([first, new Promise((resolve) => setImmediate(resolve, null))])
+    assert.equal(settled?.json.code, 'ABORTED')
+    assert.equal(settled.json.text, undefined)
+  } finally {
+    release.reject(new Error('log read failed after cancellation'))
+    await first
+  }
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(liveReads, 0, 'a canceled log read must not start a late live fallback')
+  assert.equal(llm.calls.length, 2, 'only the initial lookup request and its replacement reach the model')
 })
 
 test('a different client can finish while a native card is open, without replacing or cancelling it', { timeout: 2000 }, async () => {

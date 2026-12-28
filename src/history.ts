@@ -9,8 +9,10 @@
  * @module dsh-easy-prompt/history
  */
 
+import { createHash } from 'node:crypto'
 import { charLength } from './length-gate.js'
-import { referenceBlock } from './prompts.js'
+import { escapeClosingTag, referenceBlock } from './prompts.js'
+import { asRecord } from './values.js'
 
 /** One question/answer pair from the session. */
 export interface HistoryTurn {
@@ -129,29 +131,27 @@ function tail(text: string, limit: number): string {
 export function collectTurns(messages: unknown, turns: number, totalChars: number): HistoryTurn[] {
   if (!Array.isArray(messages) || turns <= 0 || totalChars <= 0) return []
   const pairs: HistoryTurn[] = []
-  let pendingUser: LooseMessage | null = null
+  let pendingUser: Pick<HistoryTurn, 'user' | 'images'> | null = null
   // The turn's LAST assistant text: an agent turn writes prose between tool calls, and the
   // final reply is the one the user actually read and reacts to in the next draft.
   let reply = ''
   const flush = (): void => {
     if (pendingUser === null || reply === '') return
-    // Images ride along with the user message they belong to; they never change
-    // which turns are kept, and they do not count against the character ceiling.
-    const images = imagesOf(pendingUser)
-    pairs.push({ user: textOf(pendingUser), assistant: tail(reply, ASSISTANT_TAIL), ...(images.length > 0 ? { images } : {}) })
+    pairs.push({ ...pendingUser, assistant: tail(reply, ASSISTANT_TAIL) })
   }
 
   for (const raw of messages as LooseMessage[]) {
     const speaker = speakerOf(raw)
     if (speaker === null) continue
     const text = textOf(raw)
-    if (text === '') continue
 
     if (speaker === 'user') {
+      const images = imagesOf(raw)
+      if (text === '' && images.length === 0) continue
       flush()
-      pendingUser = raw
+      pendingUser = { user: text, ...(images.length > 0 ? { images } : {}) }
       reply = ''
-    } else if (pendingUser !== null) {
+    } else if (pendingUser !== null && text !== '') {
       reply = text
     }
   }
@@ -161,6 +161,7 @@ export function collectTurns(messages: unknown, turns: number, totalChars: numbe
   let used = 0
   for (let i = pairs.length - 1; i >= 0 && kept.length < turns; i -= 1) {
     const pair = pairs[i]!
+    // Images can start a turn, but do not count against its text budget.
     const cost = pair.user.length + pair.assistant.length
     if (kept.length > 0 && used + cost > totalChars) break
     used += cost
@@ -178,7 +179,23 @@ export function collectTurns(messages: unknown, turns: number, totalChars: numbe
 export function formatHistoryBlock(turns: readonly HistoryTurn[]): string {
   if (turns.length === 0) return ''
   return referenceBlock('conversation_context',
-    'Recent turns of the conversation this draft belongs to (' + String(turns.length) + ' most recent).', 'it', formatTurns(turns))
+    'Recent turns of the conversation this draft belongs to (' + String(turns.length) + ' most recent).', 'it', escapeClosingTag(formatTurns(turns)))
+}
+
+/** Match the rendered context and its ordered image references without retaining history in the answer cache. */
+export function historyContextKey(context: string, turns: readonly HistoryTurn[]): string | undefined {
+  if (turns.length === 0) return ''
+  const imagesByTurn: string[][][] = []
+  for (const { images = [] } of turns) {
+    const refs: string[][] = []
+    for (const { attachment } of images) {
+      const { attachmentId, mediaType, name } = asRecord(attachment)
+      if (typeof attachmentId !== 'string' || attachmentId === '') return undefined
+      refs.push([attachmentId, typeof mediaType === 'string' ? mediaType : '', typeof name === 'string' ? name : ''])
+    }
+    imagesByTurn.push(refs)
+  }
+  return createHash('sha256').update(JSON.stringify([context, imagesByTurn])).digest('hex')
 }
 
 /**

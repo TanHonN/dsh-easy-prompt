@@ -1,4 +1,3 @@
-/** The refinement-local question tool and its independent budget. No Agent tools are registered. */
 import type { ToolCall } from './llm-call.js';
 import { type AnsweredQuestion, type SeamAnswer } from './questions.js';
 export declare const QUESTION_TOOL: {

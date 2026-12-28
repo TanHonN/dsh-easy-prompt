@@ -7,6 +7,7 @@
  * @module dsh-easy-prompt/lookups
  */
 
+import { createHash } from 'node:crypto'
 import type { ToolCall, ToolSchema } from './llm-call.js'
 
 /** Limits shared by every lookup source. */
@@ -41,7 +42,24 @@ export interface LookupSource {
 }
 
 /** One tool call's output, keyed by the call it answers. */
-export interface LookupResult { readonly callId: string; readonly output: string }
+export interface LookupResult { readonly callId: string; readonly output: string; readonly evidence?: LookupEvidence }
+
+/** Replay only the part of a real lookup that was visible to the model. */
+export interface LookupEvidence {
+  readonly name: string
+  readonly arguments: string
+  readonly room: number
+  readonly digest: string
+}
+
+const outputDigest = (text: string): string => createHash('sha256').update(text, 'utf16le').digest('hex')
+const visibleOutput = (text: string, room: number): string => text.length <= room ? text : text.slice(0, room) + REFUSAL.truncated
+
+/** Recover the exact previously visible output only when it still matches. */
+export function verifiedLookupOutput(evidence: LookupEvidence, text: string): string | undefined {
+  const output = visibleOutput(text, evidence.room)
+  return evidence.digest === outputDigest(output) ? output : undefined
+}
 
 /** Lookup rounds one budget may still use. */
 export class RoundBudget {
@@ -67,9 +85,11 @@ export class RoundBudget {
 /** Every lookup source of one refinement, behind one tool list. */
 export class Lookups {
   /** Lookup output kept so far, in characters. */
-  private size = 0
+  private size: number
 
-  constructor(private readonly sources: readonly LookupSource[]) {}
+  constructor(private readonly sources: readonly LookupSource[], replayed: readonly string[] = []) {
+    this.size = replayed.reduce((size, output) => size + output.length, 0)
+  }
 
   /** The tools of every source, in source order. */
   tools(): readonly ToolSchema[] {
@@ -91,19 +111,18 @@ export class Lookups {
    * @returns one result per call, in call order.
    */
   async runRound(calls: readonly ToolCall[], allowed: ReadonlySet<string>, signal: AbortSignal): Promise<LookupResult[]> {
-    const outputs = await Promise.all(calls.map((call, position) =>
-      position < LIMIT.callsPerRound ? this.runOne(call, allowed, signal) : Promise.resolve(REFUSAL.tooMany)))
+    const outputs = await Promise.all(calls.map((call, position) => position < LIMIT.callsPerRound
+      ? this.runOne(call, allowed, signal) : { output: REFUSAL.tooMany, ran: false }))
     // Kept in call order, so the limit cuts the same calls however the lookups finished.
-    return calls.map((call, position) => ({ callId: call.id, output: this.keep(outputs[position] ?? '') }))
-  }
-
-  /** Charge one output to the refinement's limit, cut to what room is left. */
-  private keep(output: string): string {
-    const room = LIMIT.totalChars - this.size
-    if (room <= 0) return REFUSAL.exhausted
-    const kept = output.length <= room ? output : output.slice(0, room) + REFUSAL.truncated
-    this.size += kept.length
-    return kept
+    return calls.map((call, position) => {
+      const room = LIMIT.totalChars - this.size
+      if (room <= 0) return { callId: call.id, output: REFUSAL.exhausted }
+      const result = outputs[position]
+      const output = visibleOutput(result?.output ?? '', room)
+      this.size += output.length
+      const evidence = result?.ran ? { name: call.name, arguments: call.arguments, room, digest: outputDigest(output) } : undefined
+      return { callId: call.id, output, ...(evidence !== undefined ? { evidence } : {}) }
+    })
   }
 
   /**
@@ -116,11 +135,11 @@ export class Lookups {
     return calls.map((call) => ({ callId: call.id, output: REFUSAL.noRounds }))
   }
 
-  private runOne(call: ToolCall, allowed: ReadonlySet<string>, signal: AbortSignal): Promise<string> {
+  private async runOne(call: ToolCall, allowed: ReadonlySet<string>, signal: AbortSignal): Promise<{ output: string; ran: boolean }> {
     const source = this.sources.find((candidate) => candidate.tools.some((tool) => tool.name === call.name))
-    if (source === undefined) return Promise.resolve(REFUSAL.unknown([...allowed]))
-    if (!allowed.has(call.name)) return Promise.resolve(REFUSAL.notHere(call.name))
-    return source.run(call, signal)
+    if (source === undefined) return { output: REFUSAL.unknown([...allowed]), ran: false }
+    if (!allowed.has(call.name)) return { output: REFUSAL.notHere(call.name), ran: false }
+    return { output: await source.run(call, signal), ran: true }
   }
 }
 

@@ -143,6 +143,8 @@ export interface ModeSlide {
    * slide, and only for a pointer click: a keyboard click (`detail` 0) always improves.
    */
   readonly endsSlide: (event: React.MouseEvent) => boolean
+  /** Close the mode bar before showing another panel from the star. */
+  readonly dismiss: () => void
   /** Pointer handlers/actions for the interactive hover-only mode bar. */
   readonly hover: {
     readonly onPointerEnter: () => void
@@ -387,5 +389,5 @@ export function useModeSlide(sessionId?: string): ModeSlide {
   }, [isOpen, fixed])
   React.useEffect(() => fixed.stopTimers, [fixed])
 
-  return { handlers: fixed.handlers, endsSlide: fixed.endsSlide, hover: fixed.hover, bar }
+  return { handlers: fixed.handlers, endsSlide: fixed.endsSlide, dismiss: fixed.cancel, hover: fixed.hover, bar }
 }

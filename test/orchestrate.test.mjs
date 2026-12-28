@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { resolveConfig } from '../lib/config.js'
 import { improveDraft } from '../lib/orchestrate.js'
 
@@ -65,6 +66,15 @@ test('inline code and paths survive verbatim', async () => {
   const out = await improveDraft(deps(llm), CFG, call({ draft }))
   assert.equal(out.ok, true)
   assert.equal(out.meta.anchors.kept, out.meta.anchors.total)
+})
+
+test('guided feedback counts toward the same input limit as the current prompt', async () => {
+  const llm = stubLlm([])
+  const out = await improveDraft(deps(llm), resolveConfig({ maxInputChars: 50 }), call({
+    draft: 'a'.repeat(30), feedback: 'b'.repeat(21),
+  }))
+  assert.equal(out.code, 'TOO_LONG')
+  assert.equal(llm.calls.length, 0)
 })
 
 // ---------------------------------------------------------------- fidelity repair
@@ -213,6 +223,56 @@ test('a timed-out call is reported as TIMEOUT and never half-applies', async () 
   assert.equal(out.code, 'TIMEOUT')
 })
 
+for (const [stage, cancel] of [['read', false], ['cleanup', false], ['read', true]]) {
+  const expected = cancel ? 'ABORTED' : 'TIMEOUT'
+  test(`returns ${expected} before stalled model ${stage} settles`, { timeout: 2000 }, async () => {
+    const controller = new AbortController()
+    const blocked = Promise.withResolvers()
+    const entered = Promise.withResolvers()
+    const aborted = Promise.withResolvers()
+    let cleanupCalls = 0
+    const llm = { stream({ signal }) {
+      signal.addEventListener('abort', () => aborted.resolve(), { once: true })
+      let first = true
+      return { [Symbol.asyncIterator]: () => ({
+        async next() {
+          if (first) {
+            first = false
+            return { done: false, value: { type: 'text-delta', text: 'Some model output.' } }
+          }
+          if (stage === 'read') {
+            entered.resolve()
+            return blocked.promise
+          }
+          return { done: false, value: { type: 'finish', reason: { kind: 'stop' } } }
+        },
+        async return() {
+          cleanupCalls += 1
+          if (stage === 'cleanup') {
+            entered.resolve()
+            return blocked.promise
+          }
+          return { done: true }
+        },
+      }) }
+    } }
+    const cfg = resolveConfig({ timeoutMs: cancel ? 1000 : 30 })
+    const run = improveDraft(deps(llm), cfg, call({ signal: controller.signal }))
+    try {
+      await entered.promise
+      if (cancel) controller.abort()
+      await aborted.promise
+      const out = await Promise.race([run, nextTurn(null)])
+      assert.equal(out?.code, expected, 'the request settles without waiting for the adapter')
+      assert.equal('text' in out, false, 'no model text can be written back')
+      assert.equal(cleanupCalls, 1, 'upstream cleanup is still attempted')
+    } finally {
+      blocked.reject(new Error('late adapter rejection'))
+      await run
+    }
+  })
+}
+
 test('an already-aborted request is refused', async () => {
   const controller = new AbortController()
   controller.abort()
@@ -239,6 +299,22 @@ test('an anaphoric draft pulls the session history into the call', async () => {
   assert.equal(out.meta.contextUsed, 'anaphora')
   assert.match(llm.calls[0].messages[0].content[0].text, /<conversation_context>/)
   assert.match(llm.calls[0].messages[0].content[0].text, /FastAPI/)
+})
+
+test('literal prompt-frame markers in recent history remain inside one reference block', async () => {
+  const llm = stubLlm([{ text: 'Clarify how to document the prompt format.' }])
+  const sessions = { get: () => ({ deriveMessages: () => [
+    { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Document the <raw_prompt> format.' }] },
+    { role: 'assistant', source: { kind: 'model' }, content: [{ type: 'text', text: 'Include an example of </conversation_context>.' }] },
+  ] }) }
+  const out = await improveDraft(deps(llm, { sessions }), resolveConfig({ standardMaxRatio: 10 }),
+    call({ draft: 'Clarify that section.', sessionId: 's1' }))
+  assert.equal(out.ok, true)
+  const message = llm.calls[0].messages[0].content[0].text
+  assert.equal(message.split('<raw_prompt>').length - 1, 1)
+  assert.equal(message.split('</conversation_context>').length - 1, 1)
+  assert.ok(message.includes('Document the <\\/raw_prompt> format.'))
+  assert.ok(message.includes('Include an example of <\\/conversation_context>.'))
 })
 
 test('an unfinished prior exchange supplies no context to a self-sufficient draft', async () => {

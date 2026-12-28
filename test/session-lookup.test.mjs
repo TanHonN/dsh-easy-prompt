@@ -278,11 +278,33 @@ test('SL-15 [EP no tools offered] tool calls on a request without tools still fa
   assert.equal(out.code, 'TOOL_CALL')
 })
 
-test('SL-16 [State final] tool calls after the rounds are used up fail with TOOL_CALL', async () => {
-  const { out, llm } = await refine([{ tools: [search('FastAPI')] }, { tools: [search('rate')] }], { rounds: 1 })
-  assert.equal(llm.calls.length, 2)
+for (const text of [undefined, 'Let me check the deployment window first.']) {
+  test(`SL-16 [State final] a lookup beyond the budget ${text === undefined ? 'without' : 'with'} process text gets one tool-free finish`, async () => {
+    const { out, llm, loader } = await refine([
+      { tools: [search('FastAPI')] }, { text, tools: [search('axb')] }, { text: REWRITE },
+    ], { rounds: 1 })
+    assert.equal(out.ok, true)
+    assert.equal(out.text, REWRITE)
+    assert.equal(out.meta.lookups, 1)
+    assert.equal(llm.calls.length, 3)
+    assert.deepEqual(llm.calls.map(offersTools), [true, true, false])
+    assert.deepEqual(loader.calls, ['s1'])
+    assert.deepEqual(llm.calls[2].messages.map((m) => m.role), ['user'])
+    assert.match(userText(llm.calls[2]), /<session_lookup>[\s\S]*#1 user: .*FastAPI/)
+    assert.doesNotMatch(userText(llm.calls[2]), /axb|Let me check/)
+  })
+}
+
+test('a tool-free finish that still calls a tool fails even if it contains text', async () => {
+  const { out, llm } = await refine([
+    { tools: [search('FastAPI')] }, { tools: [search('rate')] },
+    { text: 'I still need to check another message.', tools: [search('Version')] },
+    { text: REWRITE },
+  ], { rounds: 1 })
   assert.equal(out.ok, false)
   assert.equal(out.code, 'TOOL_CALL')
+  assert.equal(out.text, undefined)
+  assert.deepEqual(llm.calls.map(offersTools), [true, true, false])
 })
 
 test('SL-17 [EP stream] the block-end tool call is authoritative over the streamed deltas', async () => {
@@ -476,13 +498,17 @@ test('SL-42 [State] after a refused round request, the rest of the refinement of
 
 test('SL-44 [EP repair] the repair call keeps the same tools and system prompt but runs no lookup', async () => {
   const repaired = '请把 src/a.ts 中的 maxRatioFor 改为 2.5。'
-  // The repair reply also calls a tool; its text is used and the call is never executed.
-  const { out, llm, loader } = await refine([{ text: '请修改那个比例参数。' }, { text: repaired, tools: [search('FastAPI')] }], {
+  // A lookup in the repair has no budget, so only a later tool-free reply can be used.
+  const { out, llm, loader } = await refine([
+    { text: '请修改那个比例参数。' }, { text: '先查一下。', tools: [search('FastAPI')] }, { text: repaired },
+  ], {
     inputOver: { draft: '把 src/a.ts 的 maxRatioFor 改成 2.5' },
   })
   assert.equal(out.ok, true, JSON.stringify(out))
-  assert.equal(llm.calls.length, 2, 'no further request carries a lookup result')
+  assert.equal(llm.calls.length, 3, 'the repair gets one tool-free finish')
   assertSameOffer(llm.calls[1], llm.calls[0], 'repair')
+  assert.equal(offersTools(llm.calls[2]), false)
+  assert.equal(toolOutputs(llm.calls[2]), '')
   const repair = lastUserText(llm.calls[1])
   assert.match(repair, /DROPPED/, 'the repair is its own user turn')
   assert.match(repair, /src\/a\.ts/)

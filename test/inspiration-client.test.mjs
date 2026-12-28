@@ -87,7 +87,7 @@ function stubFetch(replies) {
   const calls = []
   const original = globalThis.fetch
   globalThis.fetch = async (url, init) => {
-    calls.push({ url, body: JSON.parse(init.body) })
+    calls.push({ url, body: JSON.parse(init.body), signal: init.signal })
     // A reply may be a promise, so a test can hold the request open.
     const next = await (replies.shift() ?? { ok: false, code: 'UPSTREAM' })
     return { json: async () => next }
@@ -328,6 +328,55 @@ test('NC-6 [bug] auto-inspiration: a reply landing after the user started typing
     assert.deepEqual(ui.items().map((i) => i.children[0]), A)
     await ui.clickMore()
     assert.equal(host.calls[2].body.request, 'more')
+  } finally { host.restore() }
+})
+
+test('a dismissed inspiration reply cannot replace the prompts from a subsequent request', async () => {
+  const env = await boot()
+  const old = Promise.withResolvers()
+  const reopened = Promise.withResolvers()
+  const next = { ok: true, key: 'new', prompts: B }
+  const host = stubFetch([old.promise, next, reopened.promise])
+  try {
+    const ui = await mountBoth(env, composer('stale-inspiration'))
+    await ui.click()
+    await ui.click()
+    await ui.click()
+    await flush()
+    assert.deepEqual(ui.items().map((item) => item.children[0]), B)
+
+    old.resolve({ ok: true, key: 'old', prompts: A })
+    await flush()
+    await ui.click()
+    await ui.click()
+    assert.deepEqual(ui.items().map((item) => item.children[0]), B, 'reopening still shows the newer prompts')
+  } finally {
+    reopened.resolve(next)
+    await flush()
+    host.restore()
+  }
+})
+
+test('a new agent turn retires in-flight automatic inspiration before it opens a panel', async () => {
+  const env = await boot(fakeForm({ autoInspiration: true }))
+  const old = Promise.withResolvers()
+  const host = stubFetch([old.promise, { ok: true, key: 'new', prompts: B }])
+  try {
+    const c = composer('automatic-turn-changed')
+    const ui = await mountBoth(env, c)
+    assert.equal(host.calls.length, 1)
+    c.state.session = { running: true, blank: false }
+    await ui.rerender()
+    old.resolve({ ok: true, key: 'old', prompts: A })
+    await flush()
+    assert.equal(ui.open(), false, 'the previous reply cannot open a panel during the new turn')
+    assert.equal(host.calls[0].signal.aborted, true)
+
+    c.state.session = { running: false, blank: false }
+    await ui.rerender()
+    await flush()
+    assert.deepEqual(ui.items().map((item) => item.children[0]), B)
+    assert.equal(host.calls.length, 2)
   } finally { host.restore() }
 })
 

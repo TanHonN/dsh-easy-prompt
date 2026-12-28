@@ -7,12 +7,12 @@
  * glyph shows the mode, so the button carries no visible switch, hover expansion, glow or animated
  * light. It reuses the host's `--dsw-alias-*`
  * tokens (border, label, hover background — the same ones the composer toolbar uses)
- * so it follows the page in both themes. The Revert | Retry capsule shares the plate.
+ * so it follows the page in both themes. The pending-result actions share the plate.
  *
  * `.dsep-root` — the capsule (border + radius)
  *   `.dsep-btn`     — the improve action; the active mode's glyph in `currentColor`
  *   `.dsep-send`    — improve then submit; separated from the star by an inset rule
- *   `.dsep-revert` / `.dsep-divider` / `.dsep-retry` / `.dsep-iterate` — the refined state's three segments
+ *   `.dsep-apply` / `.dsep-divider` / `.dsep-revert` — apply or discard a pending result
  *
  * `.dsep-slide` — the mode bar a press on the star opens, floating in the page body above the star
  *   `.dsep-slide-thumb` — the plate under the selected segment; `.dsep-slide-seg` — one mode
@@ -146,7 +146,7 @@ export const css = [
   '.dsep-root[data-armed="true"]{border-color:' + ARMED_RIM + '}',
 
   /* ---------- the improve action ---------- */
-  '.dsep-btn,.dsep-send,.dsep-revert,.dsep-retry,.dsep-iterate,.dsep-apply{display:inline-flex;align-items:center;justify-content:center;gap:5px;',
+  '.dsep-btn,.dsep-send,.dsep-revert,.dsep-apply{display:inline-flex;align-items:center;justify-content:center;gap:5px;',
   'height:100%;box-sizing:border-box;border:0;outline:none;background:transparent;color:inherit;cursor:pointer;',
   'font:inherit;font-size:12px;line-height:1;white-space:nowrap;transition:background-color .15s,color .15s}',
   '.dsep-btn,.dsep-send{flex:none;padding:0}',
@@ -156,15 +156,15 @@ export const css = [
   '.dsep-send::before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:1px;',
   'background:var(--dsw-alias-border-l2);pointer-events:none}',
   '.dsep-send-icon{display:block;flex:none}',
-  '.dsep-revert,.dsep-retry,.dsep-iterate,.dsep-apply{padding:0 10px}',
-  '.dsep-btn:hover:not(:disabled),.dsep-send:hover:not(:disabled),.dsep-revert:hover,.dsep-retry:hover,.dsep-iterate:hover,.dsep-apply:hover:not(:disabled){background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
-  '.dsep-btn:focus-visible,.dsep-send:focus-visible,.dsep-revert:focus-visible,.dsep-retry:focus-visible,.dsep-iterate:focus-visible,.dsep-apply:focus-visible{box-shadow:' + FOCUS_RING + '}',
+  '.dsep-revert,.dsep-apply{padding:0 10px}',
+  '.dsep-btn:hover:not(:disabled),.dsep-send:hover:not(:disabled),.dsep-revert:hover,.dsep-apply:hover:not(:disabled){background:' + HOVER_BG + ';color:var(--dsw-alias-label-primary)}',
+  '.dsep-btn:focus-visible,.dsep-send:focus-visible,.dsep-revert:focus-visible,.dsep-apply:focus-visible{box-shadow:' + FOCUS_RING + '}',
   '.dsep-btn:disabled,.dsep-send:disabled,.dsep-apply:disabled{cursor:default;color:var(--dsw-alias-label-tertiary)}',
   '.dsep-icon{width:14px;height:14px;flex:none;display:block}',
   '.dsep-capsule-icon{display:block;flex:none}',
 
   // The star takes horizontal touch slides (the mode bar) and leaves vertical ones to the page.
-  // Only the star carries data-mode; the Revert | Retry capsule does not switch modes.
+  // Only the star carries data-mode; the pending-result controls do not switch modes.
   // A long press must not start a text selection or the touch callout either.
   '.dsep-root[data-mode]{touch-action:pan-y;-webkit-touch-callout:none}',
 
@@ -203,8 +203,26 @@ export const css = [
   '.dsep-sidebar-activity[data-activity="error"]{color:var(--dsw-alias-state-error-primary)}',
   ...sidebarGlyphRules,
 
-  /* ---------- refined: the Revert | Retry | Iterate segments ---------- */
+  /* ---------- conflicting pending result ---------- */
   '.dsep-divider{width:1px;align-self:stretch;margin:7px 0;background:var(--dsw-alias-border-l2);pointer-events:none}',
+
+  /* ---------- non-modal feedback at the composer card's top edge ---------- */
+  '.dsep-feedback{position:absolute;right:0;bottom:var(--dsh-composer-stack-gap,6px);z-index:2;',
+  'box-sizing:border-box;width:min(374px,100%);padding:8px 10px 10px;user-select:text;',
+  'border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-elevated,var(--dsw-alias-bg-base));',
+  'color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:1.4;box-shadow:' + BUBBLE_SHADOW + ';',
+  'animation:dsep-bar-in 160ms cubic-bezier(.2,.8,.2,1) both}',
+  '.dsep-feedback-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px}',
+  '.dsep-feedback h3{margin:0;font:inherit;font-weight:600}',
+  '.dsep-feedback textarea{display:block;box-sizing:border-box;width:100%;resize:none;padding:6px 8px;border:1px solid var(--dsw-alias-border-l2);',
+  'border-radius:8px;background:var(--dsw-alias-bg-base);color:inherit;font:inherit;line-height:1.4}',
+  '.dsep-feedback-actions{display:flex;justify-content:flex-end;margin-top:7px}',
+  '.dsep-feedback button{border:0;border-radius:7px;background:transparent;color:inherit;font:inherit;cursor:pointer}',
+  '.dsep-feedback-close{display:grid;place-items:center;width:24px;height:24px;padding:0}',
+  '.dsep-feedback-close:hover{background:' + HOVER_BG + '}',
+  '.dsep-feedback textarea:focus-visible,.dsep-feedback button:focus-visible{outline:2px solid ' + ARMED_RIM + ';outline-offset:2px}',
+  '.dsep-feedback-actions button{padding:4px 10px;background:' + PRIMARY_FILL + ';color:' + PRIMARY_LABEL + '}',
+  '.dsep-feedback-actions button:disabled{opacity:.45;cursor:default}',
 
   /* ---------- status bar ---------- */
   // Rendered in the host's `conversation.input.overlay` anchor: a zero-height box pinned to
@@ -341,8 +359,6 @@ export const css = [
   /* ---------- session draft previews (composer dock) ---------- */
   '.dsep-drafts{position:relative;flex:none;box-sizing:border-box;align-self:center;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px));',
   'max-width:var(--dsh-composer-card-max-width,100%);margin:0 auto 4px;padding:0 8px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
-  '.dsep-drafts-head{display:flex;align-items:center;min-height:20px;padding:0 4px 2px}',
-  '.dsep-drafts-title{color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:500}',
   '.dsep-drafts-list{display:flex;flex-direction:column;gap:2px;max-height:142px;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:0;list-style:none}',
   '.dsep-draft-row{display:block;min-width:0;border-radius:var(--dsw-radius-sm,4px)}',
   '.dsep-draft-preview{display:flex;align-items:center;width:100%;min-height:28px;box-sizing:border-box;border:0;border-radius:var(--dsw-radius-sm,4px);outline:none;background:transparent;',
@@ -419,8 +435,8 @@ export const css = [
   /* ---------- motion preferences ---------- */
   '@media (prefers-reduced-motion: reduce){',
   '.dsep-icon,' + reducedMotionGlyphs + ',',
-  '.dsep-slide,.dsep-slide-thumb,.dsep-slide-seg,.dsep-btn,.dsep-send,.dsep-revert,.dsep-retry,.dsep-iterate,.dsep-apply,.dsep-bar,.dsep-bar-retry,.dsep-inspiration-more,.dsep-onboard,',
-  '.dsep-root,.dsep-inspiration,.dsep-inspiration-item,.dsep-inspiration-item[data-loading="true"],',
+  '.dsep-slide,.dsep-slide-thumb,.dsep-slide-seg,.dsep-btn,.dsep-send,.dsep-revert,.dsep-apply,.dsep-bar,.dsep-bar-retry,.dsep-inspiration-more,.dsep-onboard,',
+  '.dsep-root,.dsep-feedback,.dsep-inspiration,.dsep-inspiration-item,.dsep-inspiration-item[data-loading="true"],',
   reducedMotionSidebarGlyphs + ',.dsep-sparkle-glyph,.dsep-sparkle-star,.dsep-sparkle-rays{animation:none!important;transition-duration:.01ms!important}',
   '.dsep-sidebar-running .dsep-sidebar-run-line-1,.dsep-sidebar-running .dsep-sidebar-run-line-2,.dsep-sidebar-running .dsep-sidebar-run-line-3,',
   '.dsep-sidebar-running .dsep-sidebar-run-arrow-shaft,.dsep-sidebar-running .dsep-sidebar-run-arrow-head{stroke-dashoffset:0!important;opacity:1!important}',

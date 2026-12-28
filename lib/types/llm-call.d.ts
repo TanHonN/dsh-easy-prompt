@@ -136,8 +136,11 @@ export type CallFailure = {
 } | {
     readonly code: 'TOOL_CALL';
 } | {
+    readonly code: 'INCOMPLETE_OUTPUT';
+} | {
     readonly code: 'UPSTREAM';
     readonly message: string;
+    readonly allowToolFallback: boolean;
 };
 /**
  * Outcome of one call. `toolCalls` is non-empty only when the request offered tools and
@@ -208,9 +211,8 @@ export declare function resolveRoute(sources: RouteSources): Route;
 /**
  * Run one model call and assemble its reply.
  *
- * Cancellation and timeout both abort the underlying stream, and an aborted call
- * yields no text at all — so a cancelled enhancement can never half-replace the
- * user's draft.
+ * Cancellation and timeout both signal the underlying stream and stop waiting
+ * for the adapter. An interrupted call yields no text at all.
  *
  * @param llm - the llm service.
  * @param request - route, conversation, config, and caller signal.

@@ -142,8 +142,11 @@ function listenForBothShifts(
   }
 
   const onKeyDown = (event: KeyboardEvent): void => {
-    // An IME owns the keystroke; refining mid-composition would read half a draft.
-    if (event.isComposing) return
+    // An IME owns the keystroke, including any half-chord that preceded it.
+    if (isShortcutComposition(event)) {
+      reset()
+      return
+    }
     if (!accepts(event.target, star.current)) {
       // Keys elsewhere must not leave half a chord behind for the next composer visit.
       reset()

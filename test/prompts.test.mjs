@@ -3,7 +3,10 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { resolveConfig } from '../lib/config.js'
+import { improveDraft } from '../lib/orchestrate.js'
 import { answersPrompt, buildSystemPrompt, disciplinePrompt, modePrompt, questionsPrompt } from '../lib/prompts.js'
+import { stubLlm } from './support/rounds-harness.mjs'
 
 /** Isolate user overrides from the developer's actual DSH profile. */
 function promptHome(t) {
@@ -44,6 +47,35 @@ test('each mode combines its own packaged rules with shared discipline, and foll
   assert.equal(questionsPrompt(5), questionSource.replaceAll('{{maxQuestions}}', '5'))
   assert.match(answerSource, /without delegation/)
   assert.equal(answersPrompt(), answerSource)
+})
+
+test('prompt overrides take effect on the next refinement, not during a card or provider fallback', async (t) => {
+  const override = promptHome(t)
+  override('new/standard', 'original mode template')
+  override('new/questions', 'original question template {{maxQuestions}}')
+  const llm = stubLlm([{ tools: [{ id: 'card', name: 'ask_user_question', args: { questions: [{ question: 'Which team?' }] } }] },
+    { throw: 'provider refused tools' }, 'Clarify the release plan for the ops team.', 'Clarify the release plan.'])
+  const run = (maxQuestions) => improveDraft({
+    llm, selection: { provider: 'p', model: 'm' },
+    askNative: async ([{ id }]) => {
+      override('new/standard', 'updated mode template')
+      override('new/questions', 'updated question template {{maxQuestions}}')
+      return { answers: [{ id, selected: [], custom: 'ops' }] }
+    },
+  }, resolveConfig({}), {
+    draft: 'Clarify the release plan.', sessionId: 'prompt-snapshot', mode: 'standard', maxQuestions,
+    signal: new AbortController().signal,
+  })
+
+  assert.equal((await run(1)).ok, true)
+  assert.match(llm.calls[0].system, /original question template 1/u)
+  assert.equal(llm.calls[1].system, llm.calls[0].system)
+  assert.match(llm.calls[2].system, /original mode template/u)
+  assert.doesNotMatch(llm.calls[2].system, /question template|updated mode template/u)
+  assert.match(llm.calls[2].system, /Follow-up questions are unavailable/u)
+  assert.equal((await run(1)).ok, true)
+  assert.match(llm.calls[3].system, /updated mode template/u)
+  assert.match(llm.calls[3].system, /updated question template 1/u)
 })
 
 test('current overrides keep the same path; retired overrides are ignored and a blank override is intentional', (t) => {

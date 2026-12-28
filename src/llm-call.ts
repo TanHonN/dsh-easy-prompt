@@ -14,6 +14,7 @@
  * @module dsh-easy-prompt/llm-call
  */
 
+import { waitForService } from './abortable.js'
 import type { ResolvedConfig } from './config.js'
 import { ReplyAssembler, type StreamBlock } from './model-messages.js'
 import type { ConversationEffort } from './settings-fields.js'
@@ -115,7 +116,8 @@ export type CallFailure =
   | { readonly code: 'TIMEOUT' }
   | { readonly code: 'EMPTY' }
   | { readonly code: 'TOOL_CALL' }
-  | { readonly code: 'UPSTREAM'; readonly message: string }
+  | { readonly code: 'INCOMPLETE_OUTPUT' }
+  | { readonly code: 'UPSTREAM'; readonly message: string; readonly allowToolFallback: boolean }
 
 /**
  * Outcome of one call. `toolCalls` is non-empty only when the request offered tools and
@@ -241,9 +243,8 @@ async function conversationStream(
 /**
  * Run one model call and assemble its reply.
  *
- * Cancellation and timeout both abort the underlying stream, and an aborted call
- * yields no text at all — so a cancelled enhancement can never half-replace the
- * user's draft.
+ * Cancellation and timeout both signal the underlying stream and stop waiting
+ * for the adapter. An interrupted call yields no text at all.
  *
  * @param llm - the llm service.
  * @param request - route, conversation, config, and caller signal.
@@ -255,24 +256,33 @@ export async function callModel(llm: LlmFace, request: CallRequest): Promise<Cal
   const onAbort = (): void => { controller.abort() }
   request.signal.addEventListener('abort', onAbort, { once: true })
   const timer = request.config.timeoutMs > 0
-    ? setTimeout(() => { timedOut = true; controller.abort() }, request.config.timeoutMs)
+    ? setTimeout(() => {
+      if (controller.signal.aborted) return
+      timedOut = true
+      controller.abort()
+    }, request.config.timeoutMs)
     : null
 
   // Adapters emit usage before the terminal finish, so a call that fails after it still reports it.
   let usage: TokenUsage | undefined
   const fail = (failure: CallFailure): CallResult => ({ ok: false, failure, usage })
-  // Timeout outranks the caller's cancel: the timer is what aborted the stream then.
+  // If the deadline fired first, a later caller cancel does not change its outcome.
   const interrupted = (): CallResult | null => {
     if (timedOut) return fail({ code: 'TIMEOUT' })
     if (request.signal.aborted) return fail({ code: 'ABORTED' })
     return null
   }
 
-  // The host turns an adapter failure into a terminal `error` finish rather than a throw.
-  let upstreamError: string | null = null
+  let finishReason: Extract<StreamChunk, { type: 'finish' }>['reason']
   let replayState: unknown
   let reasoning: ReasoningReport | undefined
   const reply = new ReplyAssembler()
+  const upstream = (message: string): CallResult => fail({
+    code: 'UPSTREAM', message,
+    // A provider may reject the tools before generating anything. Do not retry as if it
+    // refused them when it had already started writing the answer or a tool call.
+    allowToolFallback: reply.text().trim() === '' && reply.toolCalls().length === 0,
+  })
   const offersTools = request.tools !== undefined && request.tools.length > 0
   try {
     const options: GenerateOptions = {
@@ -290,12 +300,15 @@ export async function callModel(llm: LlmFace, request: CallRequest): Promise<Cal
 
     let stream: AsyncIterable<StreamChunk>
     if (request.conversationEffort !== undefined) {
-      ({ stream, reasoning } = await conversationStream(llm, options, request.conversationEffort, request.route.sessionEffort))
+      const effort = request.conversationEffort
+      const prepared = await waitForService(controller.signal, () => conversationStream(llm, options, effort, request.route.sessionEffort))
+      stream = prepared.stream
+      reasoning = prepared.reasoning
     } else {
       const effort = request.route.reasoningEffort ?? request.config.reasoningEffort
       if (effort !== '') {
         const info = request.checkRouteEffort === true
-          ? await llm.resolveModelInfo?.(options.provider, options.model, controller.signal)
+          ? await waitForService(controller.signal, async () => llm.resolveModelInfo?.(options.provider, options.model, controller.signal))
           : undefined
         controller.signal.throwIfAborted()
         if (info === undefined || info.reasoning?.efforts.some((choice) => choice.id === effort) === true) {
@@ -305,29 +318,32 @@ export async function callModel(llm: LlmFace, request: CallRequest): Promise<Cal
       stream = llm.stream(options)
     }
     const iterator = stream[Symbol.asyncIterator]()
-    let finished = false
     try {
-      while (finished === false) {
-        const step = await iterator.next()
+      for (;;) {
+        const step = await waitForService(controller.signal, () => iterator.next())
+        controller.signal.throwIfAborted()
         if (step.done === true) break
         const chunk = step.value
         if (chunk.type === 'usage') usage = (chunk as Extract<StreamChunk, { type: 'usage' }>).usage
         else if (chunk.type === 'finish') {
-          finished = true
           const finish = chunk as Extract<StreamChunk, { type: 'finish' }>
-          const reason = finish.reason
-          if (reason?.kind === 'error') upstreamError = typeof reason.failure?.message === 'string' ? reason.failure.message : 'model call failed'
+          finishReason = finish.reason
           replayState = finish.replayState
+          break
         } else reply.push(chunk)
       }
     } finally {
-      // Release the upstream stream on every exit path, including cancellation.
+      // Start cleanup even on cancellation and observe a late rejection, but
+      // never keep the caller waiting past cancellation or the deadline.
       if (typeof iterator.return === 'function') {
-        try { await iterator.return(undefined) } catch { /* the stream is already settling */ }
+        try {
+          const closing = Promise.resolve(iterator.return(undefined)).catch(() => undefined)
+          await waitForService(controller.signal, () => closing)
+        } catch { /* Interrupted or already settling. */ }
       }
     }
   } catch (error) {
-    return interrupted() ?? fail({ code: 'UPSTREAM', message: errorMessage(error) })
+    return interrupted() ?? upstream(errorMessage(error))
   } finally {
     if (timer !== null) clearTimeout(timer)
     request.signal.removeEventListener('abort', onAbort)
@@ -335,17 +351,23 @@ export async function callModel(llm: LlmFace, request: CallRequest): Promise<Cal
 
   const stopped = interrupted()
   if (stopped !== null) return stopped
-  const text = reply.text()
+  if (finishReason?.kind === 'aborted') return fail({ code: 'ABORTED' })
+  if (finishReason?.kind === 'error') {
+    const message = finishReason.failure?.message
+    return upstream(typeof message === 'string' ? message : 'model call failed')
+  }
+  // Stream exhaustion (including EOF without a reason), a token cap, and unknown finish
+  // reasons do not confirm that the visible text or tool arguments are complete.
+  if (finishReason?.kind !== 'stop' && finishReason?.kind !== 'tool-calls') return fail({ code: 'INCOMPLETE_OUTPUT' })
   const calls = reply.toolCalls()
+  if (finishReason.kind === 'tool-calls' && calls.length === 0) return fail({ code: 'INCOMPLETE_OUTPUT' })
+  const text = reply.text()
   const blank = text.trim() === ''
-  // Only a failure that left nothing behind: a partial answer keeps its old handling.
-  if (upstreamError !== null && blank && calls.length === 0) return fail({ code: 'UPSTREAM', message: upstreamError })
   const success = (toolCalls: readonly ToolCall[]): CallResult => ({
     ok: true, text, toolCalls, reply: reply.message(request.route, replayState), usage,
     ...(reasoning !== undefined ? { reasoning } : {}),
   })
-  if (offersTools && calls.length > 0) return success(calls)
-  if (calls.length > 0 && blank) return fail({ code: 'TOOL_CALL' })
+  if (calls.length > 0) return offersTools ? success(calls) : fail({ code: 'TOOL_CALL' })
   if (blank) return fail({ code: 'EMPTY' })
   return success([])
 }

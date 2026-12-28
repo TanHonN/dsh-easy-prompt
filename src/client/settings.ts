@@ -68,9 +68,6 @@ export const SHORTCUT_ROWS = [
   { field: 'refineShortcut', label: 'settingsShortcutRefine' },
   { field: 'refineAndSendShortcut', label: 'buttonSend', requiresSend: true },
   { field: NEXT_DRAFT_FIELD, label: 'settingsShortcutNextDraft' },
-  { field: 'revertShortcut', label: 'revert' },
-  { field: 'retryShortcut', label: 'retry' },
-  { field: 'iterateShortcut', label: 'iterate' },
 ] as const satisfies readonly { field: ShortcutField; label: string; requiresSend?: boolean }[]
 
 // The next-draft command is not live while multiple drafts are disabled.
@@ -123,7 +120,7 @@ function flagOf(text: string, fallback: boolean): boolean {
   return text === FLAG_TEXT.on ? true : text === FLAG_TEXT.off ? false : fallback
 }
 
-/** One provider group of the host model catalog (`remote.session.modelCatalog()`). */
+/** One provider group of the host model catalog (`remote:models`, method `catalog`). */
 export interface CatalogGroup {
   readonly id: string
   readonly name: string

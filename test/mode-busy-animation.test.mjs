@@ -706,8 +706,8 @@ slideTest('BA-11 [State idle->busy->done success] per mode: busy while pending, 
       await live.rerender()
       assert.equal(live.draft, REFINED, mode + ': refined')
       assert.equal(anyBusy(live), false, mode + ': nothing busy after completion')
-      // On success the star gives way to the Revert | Retry capsule (no star, no data-busy); when the star is shown it is idle.
-      if (live.star() !== undefined) assert.equal(busyOf(live), 'false', mode + ': the star dsep-root data-busy false')
+      assert.equal(busyOf(live), 'false', mode + ': the star stays and is idle')
+      assertShows(live, mode, mode + ' after success')
     }
   })
 })

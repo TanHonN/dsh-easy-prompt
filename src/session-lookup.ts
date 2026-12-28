@@ -12,9 +12,10 @@
  * @module dsh-easy-prompt/session-lookup
  */
 
+import { waitForService } from './abortable.js'
 import { speakerOf, textOf } from './history.js'
 import type { ToolCall, ToolSchema } from './llm-call.js'
-import { argsOf, type LookupSource } from './lookups.js'
+import { argsOf, verifiedLookupOutput, type LookupEvidence, type LookupSource } from './lookups.js'
 import { escapeClosingTag } from './prompts.js'
 
 /** Tool names, as the model sees them. */
@@ -63,7 +64,15 @@ export const LOOKUP_TOOLS: readonly ToolSchema[] = Object.freeze([
 interface Entry { readonly index: number; readonly speaker: 'user' | 'assistant'; readonly text: string }
 
 /** Loads the conversation's messages (any message shape `speakerOf` understands). */
-export type MessageLoader = () => Promise<unknown>
+export type MessageLoader = (signal?: AbortSignal) => Promise<unknown>
+
+/** A host read may supply degraded messages for lookups but not for verifying cached answers. */
+export interface TranscriptRead { readonly messages: unknown; readonly source: 'log' | 'live' | undefined }
+
+export interface LookupReferences {
+  readonly source: NonNullable<TranscriptRead['source']> | 'direct'
+  readonly results: readonly LookupEvidence[]
+}
 
 /**
  * The conversation's earlier messages as a lookup source. The transcript is loaded once
@@ -72,19 +81,59 @@ export type MessageLoader = () => Promise<unknown>
 export class SessionLookup implements LookupSource {
   readonly tools = LOOKUP_TOOLS
   private transcript: Promise<Entry[]> | null = null
+  private source: LookupReferences['source'] | undefined
 
   /** @param load - reads the conversation; called at most once, on the first lookup. */
   constructor(private readonly load: MessageLoader) {}
 
   /** Run one search or read call. */
-  async run(call: ToolCall): Promise<string> {
-    return runCall(await this.entries(), call)
+  async run(call: ToolCall, signal?: AbortSignal): Promise<string> {
+    const entries = await this.read(signal)
+    signal?.throwIfAborted()
+    return runCall(entries, call)
   }
 
-  private entries(): Promise<Entry[]> {
+  /** Unavailable or degraded transcripts cannot serve as cache evidence. */
+  references(results: readonly LookupEvidence[]): LookupReferences | undefined {
+    return this.source === undefined ? undefined : { source: this.source, results }
+  }
+
+  /** Reproduce the earlier visible results as a group, or return none if any dependency changed. */
+  async replayVerified(references: LookupReferences, signal: AbortSignal): Promise<string[] | undefined> {
+    const entries = await this.read(signal).catch((error: unknown) => {
+      if (signal.aborted) return []
+      throw error
+    })
+    if (signal.aborted || this.source !== references.source) return undefined
+    const outputs: string[] = []
+    for (const item of references.results) {
+      if (!this.tools.some((tool) => tool.name === item.name)) return undefined
+      const output = verifiedLookupOutput(item, runCall(entries, item))
+      if (output === undefined) return undefined
+      outputs.push(output)
+    }
+    return outputs
+  }
+
+  private read(signal: AbortSignal | undefined): Promise<Entry[]> {
+    const entries = () => this.entries(signal)
+    return signal === undefined ? entries() : waitForService(signal, entries)
+  }
+
+  private entries(signal: AbortSignal | undefined): Promise<Entry[]> {
     // A failure becomes an empty transcript: lookups are an optimization, never a reason
-    // for the refinement itself to fail.
-    this.transcript ??= this.load().then(toEntries, () => [])
+    // for the refinement itself to fail. An unavailable read is not a verified empty one.
+    this.transcript ??= Promise.resolve().then(() => {
+      signal?.throwIfAborted()
+      return this.load(signal)
+    }).then((read) => {
+      signal?.throwIfAborted()
+      const snapshot = read as Partial<TranscriptRead> | undefined
+      const messages: unknown = Array.isArray(read) ? read : snapshot?.messages
+      const entries = toEntries(messages)
+      if (Array.isArray(messages)) this.source = Array.isArray(read) ? 'direct' : snapshot?.source
+      return entries
+    }).catch(() => [])
     return this.transcript
   }
 }
@@ -123,7 +172,7 @@ function toEntries(messages: unknown): Entry[] {
   return entries
 }
 
-function runCall(entries: readonly Entry[], call: ToolCall): string {
+function runCall(entries: readonly Entry[], call: Pick<ToolCall, 'name' | 'arguments'>): string {
   const args = argsOf(call.arguments)
   if (call.name === SEARCH_TOOL) return search(entries, typeof args.query === 'string' ? args.query : '')
   if (call.name === READ_TOOL) return read(entries, args.from, args.count)

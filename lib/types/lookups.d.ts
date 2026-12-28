@@ -20,7 +20,17 @@ export interface LookupSource {
 export interface LookupResult {
     readonly callId: string;
     readonly output: string;
+    readonly evidence?: LookupEvidence;
 }
+/** Replay only the part of a real lookup that was visible to the model. */
+export interface LookupEvidence {
+    readonly name: string;
+    readonly arguments: string;
+    readonly room: number;
+    readonly digest: string;
+}
+/** Recover the exact previously visible output only when it still matches. */
+export declare function verifiedLookupOutput(evidence: LookupEvidence, text: string): string | undefined;
 /** Lookup rounds one budget may still use. */
 export declare class RoundBudget {
     private readonly max;
@@ -38,7 +48,7 @@ export declare class Lookups {
     private readonly sources;
     /** Lookup output kept so far, in characters. */
     private size;
-    constructor(sources: readonly LookupSource[]);
+    constructor(sources: readonly LookupSource[], replayed?: readonly string[]);
     /** The tools of every source, in source order. */
     tools(): readonly ToolSchema[];
     /** Names of the tools offered by the given sources. */
@@ -53,8 +63,6 @@ export declare class Lookups {
      * @returns one result per call, in call order.
      */
     runRound(calls: readonly ToolCall[], allowed: ReadonlySet<string>, signal: AbortSignal): Promise<LookupResult[]>;
-    /** Charge one output to the refinement's limit, cut to what room is left. */
-    private keep;
     /**
      * Answer every call of a response that came after the step's rounds ran out.
      *

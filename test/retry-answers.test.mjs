@@ -10,7 +10,7 @@ import { improveDraft } from '../lib/orchestrate.js'
 import { AnswerMemory } from '../lib/answer-memory.js'
 import { NativeQuestionCancelled } from '../lib/native-questions.js'
 import { formatAnswers } from '../lib/questions.js'
-import { stubLlm } from './support/rounds-harness.mjs'
+import { mountRoute, post, stubLlm } from './support/rounds-harness.mjs'
 
 /** Records every question card it is shown and answers with `reply` (or throws it). */
 function stubAsk(reply) {
@@ -136,6 +136,334 @@ test('RA-03b [Decision] retry in a different mode reuses answers for the same dr
   assertReused(llm, ask)
   assert.match(userText(llm.calls[0]), /\/api\/login/)
   assert.match(userText(llm.calls[0]), /每分钟 100 次/)
+})
+
+test('answers from a failed revision are recalled only for the same feedback', async () => {
+  const memory = new AnswerMemory()
+  const feedback = 'Make endpoint and rate explicit.'
+  await failAfterAnswering(memory, { feedback })
+  assert.equal(memory.recall('s1', DRAFT), undefined)
+  assert.equal(memory.recall('s1', DRAFT, 'Use a different endpoint.'), undefined)
+  const llm = stubLlm([FOLDED])
+  const ask = stubAsk(BOTH)
+  const out = await run({ llm, ask, answers: memory, feedback })
+  assert.equal(out.text, FOLDED)
+  assertReused(llm, ask)
+  assert.match(userText(llm.calls[0]), /<revision_feedback>\nMake endpoint and rate explicit\./u)
+})
+
+// Same composer and draft text through the Host route; only model references can differ.
+const FILE_A = { type: 'file', receiptId: 'receipt-a' }
+const FILE_B = { type: 'file', receiptId: 'receipt-b' }
+const IMAGE_A = { type: 'image', mediaType: 'image/png', name: 'diagram.png', data: 'YWJj' }
+const IMAGE_B = { ...IMAGE_A, data: 'ZGVm' }
+const NEW_REWRITE = '给 /api/payment 接口加上限流，阈值每分钟 200 次。'
+
+const historyTurn = (request, reply, ...imageIds) => [
+  { role: 'user', source: { kind: 'user' }, content: [
+    { type: 'text', text: request },
+    ...imageIds.map((attachmentId) => ({ type: 'image', attachment: { attachmentId, mediaType: 'image/png', bytes: 1, width: 1, height: 1 } })),
+  ] },
+  { role: 'assistant', source: { kind: 'model' }, content: [{ type: 'text', text: reply }] },
+]
+const loginTurn = (...ids) => historyTurn('接下来讨论登录接口。', '登录接口尚未确定具体路径。', ...ids)
+const LOGIN_TURN = loginTurn('image-a', 'image-b')
+const PAYMENT_TURN = historyTurn('改为讨论支付接口 /api/payment。', '接下来只讨论 /api/payment。', 'image-a', 'image-b')
+const OLD_TURN = historyTurn('这是更早的设计草图。', '草图不在当前补全上下文中。', 'outside-window')
+
+for (const { label, before = [], after = [], reuse = false, failReadOn,
+  beforeHistory = [], afterHistory = [], contextText, contextImages } of [
+  { label: 'the same ordered attachments', before: [FILE_A, IMAGE_A], after: [{ ...FILE_A }, { ...IMAGE_A }], reuse: true },
+  { label: 'a different file receipt with the same file name', before: [FILE_A], after: [FILE_B] },
+  { label: 'different image bytes with the same name and type', before: [IMAGE_A], after: [IMAGE_B] },
+  { label: 'attachments removed', before: [FILE_A], after: [] },
+  { label: 'attachments added', before: [], after: [FILE_A] },
+  { label: 'attachments reordered', before: [FILE_A, IMAGE_A], after: [IMAGE_A, FILE_A] },
+  { label: 'the original attachments no longer readable', before: [FILE_A], after: [FILE_A], failReadOn: 2 },
+  { label: 'attachments now readable after an earlier read failure', before: [FILE_A], after: [FILE_A], failReadOn: 1 },
+  { label: 'a new latest conversation turn', beforeHistory: LOGIN_TURN, afterHistory: [...LOGIN_TURN, ...PAYMENT_TURN],
+    contextText: /<conversation_context>[\s\S]*\/api\/payment/, contextImages: ['image-a', 'image-b'] },
+  { label: 'a replaced historical image', beforeHistory: LOGIN_TURN, afterHistory: loginTurn('image-a', 'image-c'),
+    contextText: /<conversation_context>[\s\S]*登录接口/, contextImages: ['image-a', 'image-c'] },
+  { label: 'reordered historical images', beforeHistory: LOGIN_TURN, afterHistory: loginTurn('image-b', 'image-a'),
+    contextText: /<conversation_context>[\s\S]*登录接口/, contextImages: ['image-b', 'image-a'] },
+  { label: 'the same supplied context despite a change outside its window', beforeHistory: LOGIN_TURN,
+    afterHistory: [...OLD_TURN, ...loginTurn('image-a', 'image-b')], reuse: true,
+    contextText: /<conversation_context>[\s\S]*登录接口/, contextImages: ['image-a', 'image-b'] },
+]) {
+  test('native answer reuse with ' + label, async () => {
+    let attempt = 0
+    let messages = beforeHistory
+    const cards = []
+    const { route, llm } = mountRoute({
+      raw: { contextTurns: 1, sessionLookupRounds: 0 },
+      script: [QUESTION_STEP, { throw: 'upstream failed' }, { throw: 'fallback failed' }, ...(reuse ? [FOLDED] : [QUESTION_STEP, NEW_REWRITE])],
+      services: {
+        agents: { get: () => ({ id: 's1' }) },
+        sessions: { get: () => ({ deriveMessages: () => messages }) },
+        fileUploads: { resolve: (_agent, receiptId) => ({ type: 'file', attachment: { name: 'brief.txt', bytes: 9, receiptId } }) },
+        attachments: {
+          async admitPromptContent(parts) {
+            if (attempt === failReadOn) throw new Error('attachment unavailable')
+            return parts.map((p) => p.type === 'file' ? p : { type: 'image', attachment: { attachmentId: p.data } })
+          },
+          async *readFileStream(ref) { yield Buffer.from(ref.receiptId) },
+        },
+        userQuestions: { async ask({ questions }) {
+          cards.push(questions)
+          const replies = attempt === 1 ? BOTH : ['/api/payment', '每分钟 200 次']
+          return { answers: questions.map(({ id }, i) => ({ id, selected: [], custom: replies[i] })) }
+        } },
+      },
+    })
+    const improve = (attachments) => {
+      attempt += 1
+      return post(route, 'improve', { text: DRAFT, sessionId: 's1', clientId: 'a'.repeat(32), nativeQuestions: true, attachments }, {
+        peer: { principal: { kind: 'owner' }, interactions: 'answer' },
+      })
+    }
+    const first = await improve(before)
+    assert.equal(first.json.code, 'UPSTREAM')
+    assert.equal(cards.length, 1)
+    const secondCall = llm.calls.length
+    assert.match(userText(llm.calls[secondCall - 1]), /<user_answers>[\s\S]*\/api\/login/)
+
+    messages = afterHistory
+    const second = await improve(after)
+    const secondInput = userText(llm.calls[secondCall])
+    if (contextText !== undefined) assert.match(secondInput, contextText)
+    if (contextImages !== undefined) {
+      const images = llm.calls[secondCall].messages[0].content.filter((part) => part.type === 'image')
+      assert.deepEqual(images.map((part) => part.attachment.attachmentId), contextImages)
+    }
+    if (reuse) {
+      assert.equal(second.json.text, FOLDED)
+      assert.match(secondInput, /<user_answers>[\s\S]*\/api\/login/)
+      assert.equal(cards.length, 1, 'do not ask again when the supplied references are unchanged')
+    } else {
+      assert.doesNotMatch(secondInput, /<user_answers>|\/api\/login/, 'the old answers must stay out of the new model input')
+      assert.equal(second.json.text, NEW_REWRITE, 'the old answer cannot be reinjected into the new result')
+      assert.equal(cards.length, 2, 'the model can ask and receive fresh answers')
+    }
+  })
+}
+
+const LOOKUP_TOPIC = '本轮限流对象'
+const lookupCall = (id) => ({ id, name: 'search_session', args: { query: LOOKUP_TOPIC } })
+const lookupStep = (id) => ({ tools: [lookupCall(id)] })
+const logEvents = (messages) => messages.map((message) => message.role === 'user'
+  ? { type: 'user/message', data: message }
+  : { type: 'assistant/message', data: { message } })
+
+for (const { label, firstLookup = 'before', update, readsOnRetry, reuse = false, replay = false } of [
+  { label: 'a changed lookup result', update: 'target', readsOnRetry: 1 },
+  { label: 'a changed message read', firstLookup: 'read', update: 'target', readsOnRetry: 1 },
+  { label: 'one changed result in a pair of lookups', firstLookup: 'pair', update: 'target', readsOnRetry: 1 },
+  { label: 'an unchanged lookup result after an unrelated edit', update: 'unrelated', readsOnRetry: 1, reuse: true, replay: true },
+  { label: 'an unchanged message read', firstLookup: 'read', update: 'unrelated', readsOnRetry: 1, reuse: true, replay: true },
+  { label: 'an unavailable log after a valid no-match result', update: 'unavailable', readsOnRetry: 1 },
+  { label: 'an earlier degraded no-match result after the log recovers', update: 'recovered', readsOnRetry: 1 },
+  { label: 'a lookup issued in the same reply as the question', firstLookup: 'together', update: 'target', readsOnRetry: 0, reuse: true },
+  { label: 'no earlier lookup', firstLookup: 'none', update: 'target', readsOnRetry: 0, reuse: true },
+]) {
+  test('lookup-dependent answer reuse with ' + label, async () => {
+    const recent = historyTurn('请确认项目的命名约定。', '沿用现有命名。')
+    const noMatch = update === 'unavailable' || update === 'recovered'
+    let messages = noMatch ? recent : [...historyTurn(`${LOOKUP_TOPIC}原是登录接口。`, '请确认具体路径。'), ...recent]
+    let available = update !== 'recovered'
+    let reads = 0
+    const cards = []
+    const lookup = (id) => firstLookup === 'read' ? { tools: [{ id, name: 'read_session_messages', args: { from: 1 } }] } : lookupStep(id)
+    const firstSteps = firstLookup === 'before' || firstLookup === 'read' ? [lookup('old-lookup'), QUESTION_STEP]
+      : firstLookup === 'pair' ? [{ tools: [{ id: 'old-read', name: 'read_session_messages', args: { from: 1 } }, lookupCall('old-lookup')] }, QUESTION_STEP]
+      : firstLookup === 'together' ? [{ tools: [lookupCall('same-reply-lookup'), ...QUESTION_STEP.tools] }] : [QUESTION_STEP]
+    const { route, llm } = mountRoute({
+      raw: { contextTurns: 1 },
+      script: [...firstSteps, { throw: 'upstream failed' }, { throw: 'fallback failed' },
+        ...(reuse ? [FOLDED] : [lookup('current-lookup'), QUESTION_STEP, NEW_REWRITE])],
+      services: {
+        agents: { get: () => ({ id: 's1' }) },
+        sessions: { get: () => ({ deriveMessages: () => recent }) },
+        sessionQuery: { async readSession() {
+          reads += 1
+          if (!available) throw new Error('session log unavailable')
+          return { events: logEvents(messages) }
+        } },
+        userQuestions: { async ask({ questions }) {
+          cards.push(questions)
+          const replies = cards.length === 1 ? BOTH : ['/api/payment', '每分钟 200 次']
+          return { answers: questions.map(({ id }, i) => ({ id, selected: [], custom: replies[i] })) }
+        } },
+      },
+    })
+    const improve = () => post(route, 'improve', { text: DRAFT, sessionId: 's1', clientId: 'a'.repeat(32), nativeQuestions: true }, {
+      peer: { principal: { kind: 'owner' }, interactions: 'answer' },
+    })
+    const first = await improve()
+    assert.equal(first.json.code, 'UPSTREAM')
+    assert.equal(cards.length, 1)
+    if (firstLookup === 'before' || firstLookup === 'read') {
+      assert.match(toolText(llm.calls[1]), noMatch ? /No earlier message matches/ : /本轮限流对象原是登录接口/)
+    }
+    assert.match(userText(llm.calls.at(-1)), /<user_answers>[\s\S]*\/api\/login/)
+
+    if (update === 'target') {
+      const correction = { ...messages[0], content: [{ type: 'text', text: `${LOOKUP_TOPIC}改为支付接口 /api/payment。` }] }
+      messages = firstLookup === 'read' ? [correction, ...messages.slice(1)] : [...messages, correction]
+    }
+    if (update === 'unrelated') messages = [...messages, ...historyTurn('补充文档命名约定。', '').slice(0, 1)]
+    if (update === 'unavailable') available = false
+    if (update === 'recovered') available = true
+    const nextCall = llm.calls.length
+    const readCount = reads
+    const second = await improve()
+    const retryInput = userText(llm.calls[nextCall])
+    if (reuse) {
+      assert.equal(second.json.text, FOLDED)
+      assert.match(retryInput, /<user_answers>[\s\S]*\/api\/login/)
+      assert.equal(cards.length, 1)
+      assert.equal(llm.calls.length, nextCall + 1, 'verification uses no model round')
+    } else {
+      assert.doesNotMatch(retryInput, /<user_answers>|\/api\/login/)
+      assert.equal(second.json.text, NEW_REWRITE)
+      assert.equal(cards.length, 2)
+      if (update === 'target') assert.match(toolText(llm.calls[nextCall + 1]), /本轮限流对象改为支付接口 \/api\/payment/)
+    }
+    if (replay) {
+      const firstOutput = toolText(llm.calls[1])
+      assert.ok(retryInput.includes('\n\n' + firstOutput + '\n</session_lookup>'), 'resend exactly the model-visible lookup output with the answers')
+      assert.doesNotMatch(retryInput, /补充文档命名约定/, 'do not replay unrelated log text')
+      assert.equal(second.json.meta.lookups, 0, 'replaying verified context does not count as a new tool round')
+    } else {
+      assert.doesNotMatch(retryInput, /<session_lookup>/, 'only verified lookups that informed a reused answer are replayed')
+    }
+    assert.equal(reads - readCount, readsOnRetry, 'verification and any later lookups share the same transcript read')
+  })
+}
+
+test('canceling a blocked retry verification neither starts the model nor forgets the verified answers', { timeout: 2000 }, async () => {
+  const log = historyTurn(`${LOOKUP_TOPIC}原是登录接口。`, '请确认具体路径。')
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const abort = new AbortController()
+  let reads = 0
+  let cards = 0
+  const { route, llm } = mountRoute({
+    raw: { contextTurns: 0 },
+    script: [lookupStep('old-lookup'), QUESTION_STEP, { throw: 'upstream failed' }, { throw: 'fallback failed' }, FOLDED],
+    services: {
+      agents: { get: () => ({ id: 's1' }) },
+      sessionQuery: { async readSession() {
+        if (++reads === 2) { entered.resolve(); return release.promise }
+        return { events: logEvents(log) }
+      } },
+      userQuestions: { async ask({ questions }) {
+        cards += 1
+        return { answers: questions.map(({ id }, i) => ({ id, selected: [], custom: BOTH[i] })) }
+      } },
+    },
+  })
+  const request = (signal) => post(route, 'improve', { text: DRAFT, sessionId: 's1', clientId: 'a'.repeat(32), nativeQuestions: true }, {
+    peer: { principal: { kind: 'owner' }, interactions: 'answer' }, signal,
+  })
+  assert.equal((await request()).json.code, 'UPSTREAM')
+  const previousCalls = llm.calls.length
+  const pending = request(abort.signal)
+  await entered.promise
+  try {
+    abort.abort()
+    const settled = await Promise.race([pending, new Promise((resolve) => setImmediate(resolve, 'still waiting'))])
+    assert.deepEqual(settled, { status: 0, json: null })
+    assert.equal(llm.calls.length, previousCalls)
+  } finally {
+    release.resolve({ events: [] })
+    await pending
+  }
+  const retry = (await request()).json
+  assert.equal(retry.text, FOLDED)
+  assert.equal(retry.meta.contextUsed, 'lookup', 'a replay can be the only context')
+  assert.equal(retry.meta.lookups, 0)
+  assert.match(userText(llm.calls[previousCalls]), /<user_answers>[\s\S]*\/api\/login/)
+  assert.match(userText(llm.calls[previousCalls]), /<session_lookup>[\s\S]*本轮限流对象原是登录接口/)
+  assert.equal(llm.calls[previousCalls].messages.length, 1, 'replay belongs to the initial user message')
+  assert.equal(cards, 1)
+})
+
+for (const reanswered of [true, false]) {
+  test(reanswered ? 'uncacheable new answers supersede old answers after log recovery'
+    : 'skipping a question while the log is unavailable preserves old answers for recovery', async () => {
+    const log = historyTurn(`${LOOKUP_TOPIC}原是登录接口。`, '请确认具体路径。')
+    const failed = [{ throw: 'upstream failed' }, { throw: 'fallback failed' }]
+    let logAvailable = true
+    let cards = 0
+    const { route, llm } = mountRoute({
+      raw: { contextTurns: 0 },
+      script: [lookupStep('old-lookup'), QUESTION_STEP, ...failed,
+        lookupStep('degraded-lookup'), QUESTION_STEP, ...failed, reanswered ? NEW_REWRITE : FOLDED],
+      services: {
+        agents: { get: () => ({ id: 's1' }) },
+        sessions: { get: () => ({ deriveMessages: () => [] }) },
+        sessionQuery: { async readSession() {
+          if (!logAvailable) throw new Error('session log unavailable')
+          return { events: logEvents(log) }
+        } },
+        userQuestions: { async ask({ questions }) {
+          const replies = ++cards === 1 ? BOTH : reanswered ? ['/api/payment', '每分钟 200 次'] : []
+          return { answers: questions.map(({ id }, i) => ({ id, selected: [], custom: replies[i] })) }
+        } },
+      },
+    })
+    const improve = () => post(route, 'improve', { text: DRAFT, sessionId: 's1', clientId: 'a'.repeat(32), nativeQuestions: true }, {
+      peer: { principal: { kind: 'owner' }, interactions: 'answer' },
+    })
+    assert.equal((await improve()).json.code, 'UPSTREAM')
+    assert.match(userText(llm.calls.at(-1)), /<user_answers>[\s\S]*\/api\/login/)
+
+    logAvailable = false
+    const secondStart = llm.calls.length
+    assert.equal((await improve()).json.code, 'UPSTREAM')
+    assert.doesNotMatch(userText(llm.calls[secondStart]), /<user_answers>/)
+    assert.match(toolText(llm.calls[secondStart + 1]), /No earlier message matches/)
+    assert.equal(cards, 2)
+    if (reanswered) assert.match(userText(llm.calls.at(-1)), /<user_answers>[\s\S]*\/api\/payment/)
+
+    logAvailable = true
+    const thirdStart = llm.calls.length
+    const third = await improve()
+    assert.equal(third.json.text, reanswered ? NEW_REWRITE : FOLDED)
+    const thirdInput = userText(llm.calls[thirdStart])
+    if (reanswered) assert.doesNotMatch(thirdInput, /<user_answers>|\/api\/login/)
+    else assert.match(thirdInput, /<user_answers>[\s\S]*\/api\/login/)
+  })
+}
+
+test('a retry that collects new answers retains the dependencies of the reused answers', async () => {
+  const extra = { tools: [{ id: 'another-question', name: 'ask_user_question', args: { questions: [{ question: '如何记录告警？' }] } }] }
+  const failed = [{ throw: 'upstream failed' }, { throw: 'fallback failed' }]
+  let log = historyTurn(`${LOOKUP_TOPIC}原是登录接口。`, '请确认具体路径。')
+  const { route, llm } = mountRoute({
+    raw: { contextTurns: 0 },
+    script: [lookupStep('old-lookup'), QUESTION_STEP, ...failed, extra, ...failed, NEW_REWRITE],
+    services: {
+      agents: { get: () => ({ id: 's1' }) },
+      sessionQuery: { readSession: async () => ({ events: logEvents(log) }) },
+      userQuestions: { ask: async ({ questions }) => ({ answers: questions.map(({ id }, i) => ({ id, selected: [],
+        custom: questions.length > 1 ? BOTH[i] : '写入 ops.log' })) }) },
+    },
+  })
+  const improve = () => post(route, 'improve', { text: DRAFT, sessionId: 's1', clientId: 'a'.repeat(32), nativeQuestions: true }, {
+    peer: { principal: { kind: 'owner' }, interactions: 'answer' },
+  })
+  assert.equal((await improve()).json.code, 'UPSTREAM')
+  const retry = llm.calls.length
+  assert.equal((await improve()).json.code, 'UPSTREAM')
+  assert.match(userText(llm.calls[retry]), /<user_answers>[\s\S]*\/api\/login/)
+  assert.match(toolText(llm.calls[retry + 1]), /ops\.log/)
+
+  log = [...log, ...historyTurn(`${LOOKUP_TOPIC}改为支付接口。`, '').slice(0, 1)]
+  const next = llm.calls.length
+  assert.equal((await improve()).json.text, NEW_REWRITE)
+  assert.doesNotMatch(userText(llm.calls[next]), /<user_answers>|\/api\/login|ops\.log/)
 })
 
 test('RA-04 [EP length] after LENGTH_EXCEEDED, the retry reuses the answers', async () => {
@@ -464,20 +792,27 @@ test('RB-02 [EP network] a rejected fetch also offers Retry', async () => {
   } finally { net.restore() }
 })
 
-test('RB-03 [State error->busy->pending->done] Retry re-sends the original draft and waits for Apply when the draft changed', async () => {
+test('RB-03 Retry waits for the original draft before requesting, and later edits still require Apply', async () => {
   const env = await bootClient()
   const net = stubFetch([failReply, 'hold'])
   try {
     const live = await mountComposer(env)
     await live.clickImprove()
     await live.flush()
-    // The user edits the composer after the failure; Retry still uses the original.
-    live.draft = ORIGINAL + ' 另外加日志'
+    const edited = ORIGINAL + ' 另外加日志'
+    live.draft = edited
     await live.rerender()
 
     await TestRenderer.act(async () => { live.retry()[0].props.onClick(clickEvent()) })
     await live.flush()
-    assert.equal(net.sent.length, 2, 'Retry issues a second request')
+    assert.equal(net.sent.length, 1, 'Retry cannot send the old draft when the current draft differs')
+    assert.deepEqual(live.bubble()[0].findByProps({ className: 'dsep-bar-text' }).children, ['retryDraftChanged'])
+
+    live.draft = ORIGINAL
+    await live.rerender()
+    await TestRenderer.act(async () => { live.retry()[0].props.onClick(clickEvent()) })
+    await live.flush()
+    assert.equal(net.sent.length, 2, 'Retry sends after the original draft is restored')
     assert.equal(net.sent[1].url, '/dsh-easy-prompt/api/improve')
     assert.equal(net.sent[1].method, 'POST')
     assert.equal(net.sent[1].body.text, ORIGINAL, 'the draft as it was when the failed request started')
@@ -488,9 +823,11 @@ test('RB-03 [State error->busy->pending->done] Retry re-sends the original draft
     // The old error bubble may still be sliding out; no ACTIVE bubble is shown while busy.
     assert.equal(live.bubble().filter((b) => b.props['data-state'] !== 'leaving').length, 0, 'no active bubble while busy')
 
+    live.draft = edited
+    await live.rerender()
     await TestRenderer.act(async () => { net.held[0](okReply()) })
     await live.flush()
-    assert.equal(live.draft, ORIGINAL + ' 另外加日志', 'Retry preserves the edited draft')
+    assert.equal(live.draft, edited, 'an edit after the request started is still preserved')
     assert.deepEqual(live.written, [], 'no automatic write on conflict')
     assert.equal(live.bubble()[0].props['data-kind'], 'pending')
     const apply = live.button.root.findByProps({ className: 'dsep-apply' })

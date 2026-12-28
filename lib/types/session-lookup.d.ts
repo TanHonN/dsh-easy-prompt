@@ -12,14 +12,23 @@
  * @module dsh-easy-prompt/session-lookup
  */
 import type { ToolCall, ToolSchema } from './llm-call.js';
-import { type LookupSource } from './lookups.js';
+import { type LookupEvidence, type LookupSource } from './lookups.js';
 /** Tool names, as the model sees them. */
 export declare const SEARCH_TOOL = "search_session";
 export declare const READ_TOOL = "read_session_messages";
 /** The tool schemas offered while lookup rounds remain. */
 export declare const LOOKUP_TOOLS: readonly ToolSchema[];
 /** Loads the conversation's messages (any message shape `speakerOf` understands). */
-export type MessageLoader = () => Promise<unknown>;
+export type MessageLoader = (signal?: AbortSignal) => Promise<unknown>;
+/** A host read may supply degraded messages for lookups but not for verifying cached answers. */
+export interface TranscriptRead {
+    readonly messages: unknown;
+    readonly source: 'log' | 'live' | undefined;
+}
+export interface LookupReferences {
+    readonly source: NonNullable<TranscriptRead['source']> | 'direct';
+    readonly results: readonly LookupEvidence[];
+}
 /**
  * The conversation's earlier messages as a lookup source. The transcript is loaded once
  * per refinement, on the first lookup.
@@ -28,10 +37,16 @@ export declare class SessionLookup implements LookupSource {
     private readonly load;
     readonly tools: readonly ToolSchema[];
     private transcript;
+    private source;
     /** @param load - reads the conversation; called at most once, on the first lookup. */
     constructor(load: MessageLoader);
     /** Run one search or read call. */
-    run(call: ToolCall): Promise<string>;
+    run(call: ToolCall, signal?: AbortSignal): Promise<string>;
+    /** Unavailable or degraded transcripts cannot serve as cache evidence. */
+    references(results: readonly LookupEvidence[]): LookupReferences | undefined;
+    /** Reproduce the earlier visible results as a group, or return none if any dependency changed. */
+    replayVerified(references: LookupReferences, signal: AbortSignal): Promise<string[] | undefined>;
+    private read;
     private entries;
 }
 /**

@@ -284,21 +284,22 @@ async function mountLive(button, initial) {
 
 const REFINED = '为登录接口增加按 IP 的限流，每分钟 60 次。'
 
-test('after a refine the composer button becomes the Revert | Retry | Iterate capsule', async () => {
+test('after a refine the composer keeps the same toolbar and shows the success certificate', async () => {
   const { button, bar } = await boot()
   const originalFetch = globalThis.fetch
   globalThis.fetch = async () => okResponse({ meta: { contextUsed: 'anaphora' } })
   try {
     const live = await mountLive(button, '把那个接口加上限流')
+    const { title, 'aria-label': label } = live.find('dsep-btn')[0].props
     await TestRenderer.act(async () => { await live.find('dsep-btn')[0].props.onClick() })
     assert.equal(live.draft, REFINED)
     await live.rerender()
 
-    assert.equal(live.find('dsep-btn').length, 0, 'the star is replaced while the refined text is untouched')
-    assert.equal(live.find('dsep-revert').length, 1)
-    assert.equal(live.find('dsep-retry').length, 1)
-    assert.equal(live.find('dsep-iterate').length, 1)
-    assert.equal(live.find('dsep-capsule-icon').length, 3, 'each segment carries its icon')
+    assert.equal(live.find('dsep-btn').length, 1)
+    assert.equal(live.find('dsep-btn')[0].props.title, title)
+    assert.equal(live.find('dsep-btn')[0].props['aria-label'], label)
+    assert.equal(live.find('dsep-capsule-icon').length, 0)
+    assert.equal(live.find('dsep-feedback').length, 0, 'no unsolicited prompt or hint')
 
     const barRenderer = await mount(bar, { sessionId: 's1', t: (key) => key })
     const shown = JSON.stringify(barRenderer.toJSON())
@@ -307,10 +308,6 @@ test('after a refine the composer button becomes the Revert | Retry | Iterate ca
     assert.match(shown, /contextTag/)
     assert.doesNotMatch(shown, /dsep-revert|dsep-retry/, 'the bar no longer carries the buttons')
 
-    await TestRenderer.act(async () => { live.find('dsep-revert')[0].props.onClick() })
-    assert.equal(live.draft, '把那个接口加上限流', 'Revert puts the original draft back')
-    await live.rerender()
-    assert.equal(live.find('dsep-btn').length, 1, 'after Revert the star returns')
   } finally {
     globalThis.fetch = originalFetch
   }
@@ -319,7 +316,11 @@ test('after a refine the composer button becomes the Revert | Retry | Iterate ca
 test('the status bubble slides in, then stays mounted to slide out before unmounting', async () => {
   const { button, bar } = await boot()
   const originalFetch = globalThis.fetch
-  globalThis.fetch = async () => okResponse()
+  let calls = 0
+  globalThis.fetch = async (_url, { signal }) => {
+    if (++calls === 1) return okResponse()
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+  }
   try {
     const live = await mountLive(button, '把那个接口加上限流')
     const barRenderer = await mount(bar, { sessionId: 's1', t: (key) => key })
@@ -328,39 +329,22 @@ test('the status bubble slides in, then stays mounted to slide out before unmoun
     assert.equal(entering.length, 1)
     assert.equal(entering[0].props['data-state'], 'entering')
 
+    live.draft = '编辑后的新稿'
     await live.rerender()
-    await TestRenderer.act(async () => { live.find('dsep-revert')[0].props.onClick() })
+    await TestRenderer.act(() => { live.find('dsep-btn')[0].props.onClick() })
     const leaving = barRenderer.root.findAllByProps({ className: 'dsep-bar' })
     assert.equal(leaving.length, 1, 'the hidden bubble stays mounted for its exit animation')
     assert.equal(leaving[0].props['data-state'], 'leaving')
 
     await TestRenderer.act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
     assert.equal(barRenderer.toJSON(), null, 'it unmounts once the exit has played')
+    await TestRenderer.act(() => { live.find('dsep-btn')[0].props.onClick() })
   } finally {
     globalThis.fetch = originalFetch
   }
 })
 
-test('editing the refined draft returns the composer button to the star', async () => {
-  const { button } = await boot()
-  const originalFetch = globalThis.fetch
-  globalThis.fetch = async () => okResponse()
-  try {
-    const live = await mountLive(button, '把那个接口加上限流')
-    await TestRenderer.act(async () => { await live.find('dsep-btn')[0].props.onClick() })
-    await live.rerender()
-    assert.equal(live.find('dsep-revert').length, 1)
-
-    live.draft = REFINED + ' 另外加日志'
-    await live.rerender()
-    assert.equal(live.find('dsep-revert').length, 0)
-    assert.equal(live.find('dsep-btn').length, 1)
-  } finally {
-    globalThis.fetch = originalFetch
-  }
-})
-
-test('pressing any chip button does not take focus from the composer', async () => {
+test('pressing the main button keeps composer focus before and after a rewrite', async () => {
   const { button } = await boot()
   const originalFetch = globalThis.fetch
   globalThis.fetch = async () => okResponse()
@@ -374,30 +358,7 @@ test('pressing any chip button does not take focus from the composer', async () 
     assert.equal(pressed('dsep-btn'), true, 'main button keeps the caret in the composer')
     await TestRenderer.act(async () => { await live.find('dsep-btn')[0].props.onClick() })
     await live.rerender()
-    assert.equal(pressed('dsep-revert'), true)
-    assert.equal(pressed('dsep-retry'), true)
-  } finally {
-    globalThis.fetch = originalFetch
-  }
-})
-
-test('Retry regenerates from the original draft, not the refined text', async () => {
-  const { button } = await boot()
-  const sent = []
-  const originalFetch = globalThis.fetch
-  globalThis.fetch = async (_url, init) => {
-    sent.push(JSON.parse(init.body).text)
-    return okResponse()
-  }
-  try {
-    const live = await mountLive(button, '把那个接口加上限流')
-    await TestRenderer.act(async () => { await live.find('dsep-btn')[0].props.onClick() })
-    await live.rerender()
-    await TestRenderer.act(async () => { live.find('dsep-retry')[0].props.onClick(); await new Promise((r) => setTimeout(r, 0)) })
-
-    assert.equal(sent.length, 2, 'Retry issues a second request')
-    assert.equal(sent[1], '把那个接口加上限流', 'Retry sends the pre-refine draft')
-    assert.equal(live.draft, REFINED)
+    assert.equal(pressed('dsep-btn'), true, 'the same control still preserves focus')
   } finally {
     globalThis.fetch = originalFetch
   }
@@ -549,7 +510,7 @@ function fakePrimitives() {
   return { SettingsFormModel, settingsTextField: (field) => ({ field }), settingsNumberField: (field) => ({ field }), SettingsForm, SegmentedControl, Switch }
 }
 
-async function bootWithSettings(value, catalogNamespace = 'remote.session') {
+async function bootWithSettings(value) {
   const { module } = await loadClientModuleWith(fakePrimitives())
   const { ctx, registered } = fakeCtx()
   const scope = { getSnapshot: () => ({ status: 'ready', value, writable: true }), subscribe: () => () => {} }
@@ -561,15 +522,12 @@ async function bootWithSettings(value, catalogNamespace = 'remote.session') {
         return register()
       },
     }
-    // As on the host: these namespaces are independent services, not members
-    // that an un-injected plugin can read through `remote`.
+    // DSH 0.4 exposes the namespace as a flat Cordis service key.
     if (name === 'remote') return {
-      get session() { throw new Error('cannot get property "remote.session" without inject') },
-      get models() { throw new Error('cannot get property "remote.models" without inject') },
+      get models() { throw new Error('cannot read remote models through an un-injected namespace') },
     }
-    if (name === catalogNamespace) {
-      const method = name === 'remote.models' ? 'catalog' : 'modelCatalog'
-      return { [method]: async () => ({ ok: true, value: { groups: [{ id: 'p', name: 'Provider', models: [{ id: 'm1', name: 'Model One', reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' } }] }] } }) }
+    if (name === 'remote:models') {
+      return { catalog: async () => ({ ok: true, value: { groups: [{ id: 'p', name: 'Provider', models: [{ id: 'm1', name: 'Model One', reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' } }] }] } }) }
     }
     return undefined
   }
@@ -658,8 +616,8 @@ test('choosing a dedicated model stages provider, model and its default effort',
   assert.deepEqual(fields.map((field) => field.findByType('select').props.value), ['p\u0000m1', 'low'])
 })
 
-test('the dedicated model picker loads the DSH 0.3 remote.models catalog', async () => {
-  const entry = await bootWithSettings({ modelSource: 'conversation' }, 'remote.models')
+test('the dedicated model picker loads the DSH 0.4 remote:models catalog', async () => {
+  const entry = await bootWithSettings({ modelSource: 'conversation' })
   const { face, store, renderer, rerender } = await mountSection(entry)
   await TestRenderer.act(async () => { face.setSource('dedicated') })
   await rerender()

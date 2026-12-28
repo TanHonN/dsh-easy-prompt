@@ -6,7 +6,7 @@
 //    '10', '-1', '11', '2.5'.
 //  - EP: readLiveSettings inputs (missing, valid plain, out-of-range plain, non-number);
 //    locale (en, zh); attachments (none, some, serializer rejects, service missing).
-//  - State transition: idle -> done -> Retry (capsule) and idle -> error -> Retry (bubble),
+//  - State transition: idle -> done -> guided adjustment and idle -> error -> Retry (bubble),
 //    each re-sending the attachments.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -384,7 +384,7 @@ function fakeConversation(result = { attachments: SERIALIZED }) {
 
 /** Boot the bundle with optional host services and a translator dictionary. */
 async function bootButton(services = {}, dict = {}) {
-  const module = await loadClient()
+  const module = await loadClient({}, { 'react-dom': { createPortal: (element) => element } })
   const { ctx, registered } = fakeCtx(services, dict)
   await TestRenderer.act(async () => { module.apply(ctx) })
   const entry = registered.find((r) => r.options.id === 'dsh-easy-prompt-button')
@@ -418,7 +418,12 @@ async function mountComposer(env, { attachmentIds = ['a1', 'a2'], idsAbsent = fa
   // idsAbsent models an older host whose input state has no attachmentIds key at all.
   const state = () => (idsAbsent ? { draft: live.draft, phase: 'plain' } : { draft: live.draft, attachmentIds: live.attachmentIds, phase: 'plain' })
   const props = () => ({ ...base, useInput: (sel) => sel(state()), inputActions: actions, t: (k) => k })
-  live.button = await mount(env.button, props())
+  const anchor = { isConnected: true }
+  const card = { querySelector: (s) => s === ':scope > [data-composer-overlay]' ? anchor : null }
+  live.button = await mount(env.button, props(), {
+    createNodeMock: (node) => node.props.className === 'dsep-root'
+      ? { closest: (s) => s === '[data-composer-card]' ? card : null } : null,
+  })
   live.bar = await mount(env.bar, { sessionId: 's1', t: (k) => k })
   live.rerender = async () => { await TestRenderer.act(async () => { live.button.update(React.createElement(env.button, props())) }) }
   live.find = (className) => live.button.root.findAllByProps({ className })
@@ -517,7 +522,7 @@ test('LS-26 [EP serializer rejects] a still-uploading attachment makes no reques
   } finally { net.restore() }
 })
 
-test('LS-27 [State done->retry] Retry on the Revert|Retry capsule re-sends the attachments', async () => {
+test('LS-27 [State done->adjust] guided adjustment includes the current attachments', async () => {
   const conversation = fakeConversation()
   const env = await bootButton({ conversation })
   const net = stubFetch([okReply, okReply])
@@ -525,11 +530,14 @@ test('LS-27 [State done->retry] Retry on the Revert|Retry capsule re-sends the a
     const live = await mountComposer(env)
     await live.click()
     await live.rerender()
-    assert.equal(live.find('dsep-retry').length, 1, 'the capsule shows Retry')
-    await TestRenderer.act(async () => { live.find('dsep-retry')[0].props.onClick({ preventDefault() {}, stopPropagation() {} }) })
+    await live.click()
+    const dialog = live.find('dsep-feedback')[0]
+    await TestRenderer.act(() => dialog.findByType('textarea').props.onChange({ target: { value: 'Use one sentence' } }))
+    await TestRenderer.act(() => dialog.findByProps({ 'data-primary': 'true' }).props.onClick())
     await flush()
     assert.equal(net.sent.length, 2)
-    assert.equal(net.sent[1].body.text, ORIGINAL)
+    assert.equal(net.sent[1].body.text, REWRITTEN)
+    assert.equal(net.sent[1].body.feedback, 'Use one sentence')
     assert.deepEqual(net.sent[1].body.attachments, SERIALIZED)
   } finally { net.restore() }
 })
@@ -649,7 +657,7 @@ test('the shortcut panel stages distinct actions and blocks duplicate bindings',
     await act(() => record().props.onKeyDown({ ...nativeEvent, nativeEvent, preventDefault() {}, stopPropagation() {} }))
     await h.rerender()
   }
-  assert.deepEqual(rows().map((row) => row.findByProps({ className: 'dsep-set-shortcut-label' }).children[0]), ['settingsShortcutRefine', 'buttonSend', 'settingsShortcutNextDraft', 'revert', 'retry', 'iterate'])
+  assert.deepEqual(rows().map((row) => row.findByProps({ className: 'dsep-set-shortcut-label' }).children[0]), ['settingsShortcutRefine', 'buttonSend', 'settingsShortcutNextDraft'])
   assert.equal(h.store.getSnapshot().refineAndSendShortcut, 'Ctrl+Shift+P')
   assert.ok(send().findAllByType('span').some((node) => node.children.includes('Ctrl+Shift+P')))
   assert.equal(h.store.getSnapshot().nextDraftShortcut, 'Ctrl+[')
@@ -745,54 +753,31 @@ test('turning off improve and send stages only the switch and keeps its binding'
   const rows = () => h.renderer.root.findAllByProps({ className: 'dsep-set-shortcut' })
   const rowDisabled = () => rows().map((row) => row.findAllByType('button').every((button) => button.props.disabled))
   assert.equal(toggle().props['aria-checked'], true)
-  assert.deepEqual(rowDisabled(), [false, false, false, false, false, false])
+  assert.deepEqual(rowDisabled(), [false, false, false])
   await act(() => toggle().props.onClick())
   await h.rerender()
-  assert.deepEqual(rowDisabled(), [false, true, false, false, false, false])
+  assert.deepEqual(rowDisabled(), [false, true, false])
   assert.ok(rows()[1].findAllByType('span').some((node) => node.children.includes('Ctrl+J')))
   assert.deepEqual(saved, [])
   await act(() => h.face.save())
   assert.deepEqual(saved, [{ refineAndSend: false }])
   await act(() => h.face.discard())
   await h.rerender()
-  assert.deepEqual(rowDisabled(), [false, false, false, false, false, false])
+  assert.deepEqual(rowDisabled(), [false, false, false])
   await act(() => h.renderer.unmount())
 })
 
-test('result shortcuts start empty, save recorded combinations, and clear like other bindings', async () => {
+test('retired result shortcuts are not shown, saved or counted as conflicts', async () => {
   const saved = []
-  const h = await mountSection(await bootWithSettings({}, (fields) => saved.push(fields)))
+  const h = await mountSection(await bootWithSettings({
+    revertShortcut: 'Ctrl+P', retryShortcut: 'Ctrl+P', iterateShortcut: 'Ctrl+P',
+  }, (fields) => saved.push(fields)))
   const act = TestRenderer.act
-  const controls = (label) => h.renderer.root.findAllByProps({ className: 'dsep-set-shortcut' })
-    .find((row) => row.findByProps({ className: 'dsep-set-shortcut-label' }).children.includes(label))
-  const record = async (label, code) => {
-    const button = controls(label).find((node) => node.type === 'button' && typeof node.props.onKeyDown === 'function')
-    await act(() => button.props.onClick())
-    const nativeEvent = { code, key: code, ctrlKey: true }
-    await act(() => button.props.onKeyDown({ ...nativeEvent, nativeEvent, preventDefault() {}, stopPropagation() {} }))
-    await h.rerender()
-  }
-  const shortcuts = [['revert', 'KeyU'], ['retry', 'KeyJ'], ['iterate', 'KeyI']]
-  for (const [label] of shortcuts) {
-    assert.deepEqual(controls(label).findByProps({ className: 'dsep-set-shortcut-unset' }).children, ['settingsShortcutUnset'])
-  }
-  await record('revert', 'KeyP')
-  assert.equal(h.renderer.root.findByType('form').props['data-invalid'], 'true', 'a result binding cannot shadow Improve')
-  await act(() => h.face.save())
-  assert.deepEqual(saved, [])
-  for (const [label, code] of shortcuts) await record(label, code)
-  assert.equal(h.renderer.root.findByType('form').props['data-invalid'], 'false')
-  await act(() => h.face.save())
-  assert.deepEqual(saved, [{ revertShortcut: 'Ctrl+U', retryShortcut: 'Ctrl+J', iterateShortcut: 'Ctrl+I' }])
-  await act(() => h.renderer.unmount())
-
-  const reloaded = await mountSection(await bootWithSettings(saved[0], (fields) => saved.push(fields)))
-  const iterate = reloaded.renderer.root.findAllByProps({ className: 'dsep-set-shortcut' })
-    .find((row) => row.findByProps({ className: 'dsep-set-shortcut-label' }).children.includes('iterate'))
-  assert.deepEqual(iterate.findByProps({ className: 'dsep-set-sr-only' }).children, ['Ctrl+I'])
-  const clear = iterate.findAllByType('button').find((button) => button.children.includes('settingsShortcutClear'))
-  await act(() => clear.props.onClick())
-  await act(() => reloaded.face.save())
-  assert.deepEqual(saved[1], { iterateShortcut: '' })
-  await act(() => reloaded.renderer.unmount())
+  try {
+    assert.equal(h.renderer.root.findAllByProps({ className: 'dsep-set-shortcut' }).length, 3)
+    assert.equal(h.renderer.root.findByType('form').props['data-invalid'], 'false')
+    await act(() => h.face.setShortcut('refineShortcut', 'Ctrl+K'))
+    await act(() => h.face.save())
+    assert.deepEqual(saved, [{ refineShortcut: 'Ctrl+K' }])
+  } finally { await act(() => h.renderer.unmount()) }
 })

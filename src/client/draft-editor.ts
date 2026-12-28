@@ -1,5 +1,5 @@
 /** Translate saved draft snapshots to and from the DSH-native editor. This module does not select drafts or submit messages. */
-import type { DraftReference, DraftSnapshot } from './drafts.js'
+import { readDraftQuotes, type DraftQuote, type DraftReference, type DraftSnapshot } from './drafts.js'
 
 interface TokenSpan { readonly start: number; readonly end: number; readonly draftRev: number }
 
@@ -19,6 +19,9 @@ interface ComposerState {
 
 export interface DraftSessionInput {
   readonly state: { getSnapshot(): ComposerState }
+  /** Present on shells that support passing a semantic document to setDraft. */
+  readonly draftSnapshot?: unknown
+  insertQuote?(text: string): boolean
   setDraft(text: string): void
   addAttachments(ids: readonly string[]): boolean
   removeAttachment(id: string): boolean
@@ -26,6 +29,22 @@ export interface DraftSessionInput {
   insertReference(reference: DraftReference, span: TokenSpan): boolean
   focus(): void
   notify(level: 'info' | 'error', text: string): void
+}
+
+interface SemanticDraftInput extends DraftSessionInput {
+  setDraft(draft: string | DraftSnapshot): void
+}
+
+interface NativeDraftSnapshot { readonly text: string; readonly references: readonly unknown[]; readonly quotes?: unknown }
+
+export function readNativeSnapshot(input: Pick<DraftSessionInput, 'draftSnapshot' | 'insertQuote'> | undefined): NativeDraftSnapshot | undefined {
+  // Older shells can expose semantic @ references without supporting transcript quotes.
+  if (typeof input?.insertQuote !== 'function') return undefined
+  try {
+    const snapshot = input.draftSnapshot as Partial<NativeDraftSnapshot> | null | undefined
+    if (typeof snapshot?.text === 'string' && Array.isArray(snapshot.references)) return snapshot as NativeDraftSnapshot
+  } catch { /* This shell does not expose a readable semantic document. */ }
+  return undefined
 }
 
 export interface DraftInputTriggers {
@@ -42,6 +61,20 @@ interface DraftEditor {
 interface ClaimRestore {
   begin(): AbortSignal
   isCurrent(): boolean
+}
+
+/** A parked command can be temporarily literal while its catalog resolves, or after a failed lookup. */
+const restoringCommands = new WeakMap<DraftSessionInput, {
+  readonly revision: number
+  readonly command: NonNullable<DraftSnapshot['command']>
+}>()
+
+export function readDraftCommand(claim: unknown, input: DraftSessionInput | undefined, revision: unknown): DraftSnapshot['command'] {
+  const token = (claim as { token?: unknown } | null)?.token
+  if (typeof token === 'string' && token !== '') return { token }
+  const restoring = input === undefined ? undefined : restoringCommands.get(input)
+  // Preserve only a restore this plugin initiated for this exact editor revision, not a text prefix.
+  return restoring !== undefined && restoring.revision === revision ? restoring.command : undefined
 }
 
 export function isStableDraftPhase(phase: string | undefined): boolean {
@@ -103,18 +136,19 @@ function readOccurrence(value: unknown): DraftReference | undefined {
   }
 }
 
-/** Keep stored metadata when the editor temporarily exposes the same draft as plain text. */
-export function snapshotForSave(draft: string, occurrences: unknown, claim: unknown, stored?: DraftSnapshot): DraftSnapshot {
-  const parsed = Array.isArray(occurrences)
-    ? occurrences.map(readOccurrence).filter((reference): reference is DraftReference => reference !== undefined)
+/** Keep stored metadata when the editor cannot expose it for the same text. */
+export function snapshotForSave(draft: string, occurrences: unknown, command: DraftSnapshot['command'], stored?: DraftSnapshot, native?: NativeDraftSnapshot): DraftSnapshot {
+  const currentOccurrences = native?.text === draft ? native.references : occurrences
+  const parsed = Array.isArray(currentOccurrences)
+    ? currentOccurrences.map(readOccurrence).filter((reference): reference is DraftReference => reference !== undefined)
       .sort((a, b) => a.offset - b.offset)
-    : []
-  const liveReferences = planReferenceInsertion(draft, parsed) === undefined ? [] : parsed
-  const references = liveReferences.length === 0 && draft === stored?.text ? stored.references : liveReferences
-  const token = (claim as { token?: unknown } | null)?.token
-  const command = typeof token === 'string' && token !== '' ? { token }
-    : stored?.command !== undefined && draft.startsWith(stored.command.token) ? stored.command : undefined
-  return { text: draft, references, ...(command === undefined ? {} : { command }) }
+    : undefined
+  // An explicit empty list means the user removed the chips, even when their text is unchanged.
+  const references = parsed !== undefined && planReferenceInsertion(draft, parsed) !== undefined
+    ? parsed : draft === stored?.text ? stored.references : []
+  const quoteData = native?.text === draft ? native.quotes : draft === stored?.text ? stored.quotes : undefined
+  const quotes = readDraftQuotes(quoteData, draft, references, command?.token.trimEnd().length)
+  return { text: draft, references, ...(command === undefined ? {} : { command }), ...(quotes === undefined ? {} : { quotes }) }
 }
 
 interface ReferenceInsertionPlan {
@@ -148,9 +182,12 @@ function planReferenceInsertion(text: string, source: readonly DraftReference[])
   return { seedText: seedText + text.slice(previousEnd), entries }
 }
 
-function loadPlan(snapshot: DraftSnapshot, editor: DraftEditor): ReferenceInsertionPlan | undefined {
+function loadPlan(snapshot: DraftSnapshot, editor: DraftEditor): ReferenceInsertionPlan | { native: SemanticDraftInput; quotes: readonly DraftQuote[] } | undefined {
   if (editor.input === undefined && (snapshot.references.length > 0 || typeof editor.actions?.setDraft !== 'function')) return undefined
   if (snapshot.command !== undefined && (editor.input === undefined || editor.triggers === undefined)) return undefined
+  if (snapshot.quotes !== undefined && typeof editor.input?.setDraft === 'function' && readNativeSnapshot(editor.input) !== undefined) {
+    return { native: editor.input as SemanticDraftInput, quotes: snapshot.quotes }
+  }
   const plan = planReferenceInsertion(snapshot.text, snapshot.references)
   if (plan?.entries.some((entry) => entry.removePadding) && typeof editor.actions?.insertText !== 'function') return undefined
   return plan
@@ -177,16 +214,36 @@ function restoreReferences(plan: ReferenceInsertionPlan, editor: DraftEditor): b
 
 /** Keep resolving the slash command only while this draft and its written revision still own the editor. */
 function restoreClaim(
-  token: string, input: DraftSessionInput, triggers: DraftInputTriggers, owner: ClaimRestore, notifyFailure: () => void,
+  command: NonNullable<DraftSnapshot['command']>, input: DraftSessionInput, triggers: DraftInputTriggers,
+  owner: ClaimRestore, notifyFailure: () => void,
 ): void {
+  const token = command.token.trimEnd()
   const expectedRevision = input.state.getSnapshot().draftRev
+  const restoring = { revision: expectedRevision, command }
+  restoringCommands.set(input, restoring)
   const signal = owner.begin()
   void triggers.resolveClaim(token, signal).then((claim) => {
-    if (signal.aborted || !owner.isCurrent()) return
+    if (signal.aborted || !owner.isCurrent() || restoringCommands.get(input) !== restoring) return
     const current = input.state.getSnapshot()
     if (claim === undefined || current.draftRev !== expectedRevision || current.phase !== 'plain'
-      || !input.beginCommand(claim, { start: 0, end: token.length, draftRev: expectedRevision })) notifyFailure()
+      || !input.beginCommand(claim, { start: 0, end: token.length, draftRev: expectedRevision })) {
+      notifyFailure()
+    } else if (restoringCommands.get(input) === restoring) restoringCommands.delete(input)
   }).catch(() => { if (!signal.aborted) notifyFailure() })
+}
+
+/** Check both native node types before the caller commits the draft switch. */
+function matchesRestoredDocument(restored: NativeDraftSnapshot | undefined, expected: DraftSnapshot, quotes: readonly DraftQuote[]): boolean {
+  if (restored?.text !== expected.text || restored.references.length !== expected.references.length) return false
+  const references = restored.references.map(readOccurrence)
+    .filter((reference): reference is DraftReference => reference !== undefined).sort((a, b) => a.offset - b.offset)
+  // The host may normalize presentation fields, but not the target or span of an @ reference.
+  if (references.length !== expected.references.length || !references.every((reference, index) => {
+    const target = expected.references[index]!
+    return reference.source === target.source && reference.ref === target.ref && reference.offset === target.offset
+      && reference.length === target.length && reference.clipboardText === target.clipboardText
+  })) return false
+  return JSON.stringify(readDraftQuotes(restored.quotes, restored.text, references)) === JSON.stringify(quotes)
 }
 
 /** Replace the editor contents; leave selection, focus, and rollback policy to the caller. */
@@ -196,15 +253,31 @@ export function loadDraftSnapshot(
   const plan = loadPlan(snapshot, editor)
   if (plan === undefined) return false
   const { input, actions, triggers, notifyFailure } = editor
-  if (input === undefined) actions?.setDraft?.(plan.seedText)
-  else input.setDraft(plan.seedText)
-  if (!restoreReferences(plan, editor)) {
-    input?.setDraft(snapshot.text)
-    if (reportReferenceFailure) notifyFailure()
-    return false
+  // A different draft can have identical plain text and leave the native revision unchanged.
+  if (input !== undefined) restoringCommands.delete(input)
+  if ('native' in plan) {
+    let restored: NativeDraftSnapshot | undefined
+    try {
+      // DSH restores quote and reference spans atomically. The existing claim owner still handles the slash chip.
+      plan.native.setDraft({ text: snapshot.text, references: snapshot.references, quotes: plan.quotes })
+      restored = readNativeSnapshot(plan.native)
+    } catch { /* Roll back in the caller if the host rejected the structured document. */ }
+    if (!matchesRestoredDocument(restored, snapshot, plan.quotes)) {
+      if (reportReferenceFailure) notifyFailure()
+      return false
+    }
+  } else {
+    if (input === undefined) actions?.setDraft?.(plan.seedText)
+    else input.setDraft(plan.seedText)
+    if (!restoreReferences(plan, editor)) {
+      input?.setDraft(snapshot.text)
+      if (reportReferenceFailure) notifyFailure()
+      return false
+    }
+    if (snapshot.quotes !== undefined && reportReferenceFailure) notifyFailure()
   }
   if (snapshot.command !== undefined && input !== undefined && triggers !== undefined) {
-    restoreClaim(snapshot.command.token.trimEnd(), input, triggers, owner, notifyFailure)
+    restoreClaim(snapshot.command, input, triggers, owner, notifyFailure)
   }
   return true
 }

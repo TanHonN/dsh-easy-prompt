@@ -155,6 +155,30 @@ function composer(sessionId = 'draft-session') {
   return { state, submissions, submittedAttachments, releasedAttachments, notices, beganCommands, submittedClaims, focusCalls, actions, sessionInput, props, resolveClaim, setText, settleFailure, settleSuccess, releaseDraftAttachment }
 }
 
+/** Model the current DSH shell: only its semantic draft API exposes native quote nodes. */
+function quoteComposer() {
+  const c = composer()
+  const { state, sessionInput } = c
+  const setPlain = sessionInput.setDraft
+  let quotes = []
+  sessionInput.insertQuote = () => { throw new Error('the plugin should restore quotes with the semantic draft API') }
+  sessionInput.setDraft = (value) => {
+    const draft = typeof value === 'string' ? { text: value, references: [] } : value
+    const priorRevision = state.draftRev
+    setPlain(draft.text)
+    if (priorRevision === state.draftRev) state.draftRev += 1
+    if (draft.references.length !== 0 || state.occurrences.length !== 0) {
+      state.occurrences = draft.references.map((reference, i) => ({ ...reference, occurrenceId: i + 1 }))
+    }
+    quotes = draft.quotes ?? []
+  }
+  Object.defineProperty(sessionInput, 'draftSnapshot', { get: () => ({
+    text: state.draft, references: state.occurrences.map(({ occurrenceId: _, ...reference }) => reference),
+    ...(quotes.length === 0 ? {} : { quotes }),
+  }) })
+  return { ...c, setQuoteDraft: sessionInput.setDraft }
+}
+
 async function boot(c, storage, multiDraftsEnabled = true, createNodeMock = () => null) {
   const module = await loadClient(storage)
   const registered = []
@@ -298,6 +322,18 @@ test('multi-draft list is hidden when disabled and can be toggled without losing
   assert.equal(ui.rows().length, 0)
   await act(async () => { await ui.setMultiDraftsEnabled(true) })
   assert.equal(ui.rowText(0), 'draftEmpty')
+  await ui.unmount()
+})
+
+test('draft list keeps its accessible name without a visible heading row', async () => {
+  const c = composer()
+  const ui = await boot(c)
+  c.setText('A parked draft')
+  await ui.render()
+  const root = ui.renderer.root
+  assert.equal(root.findByProps({ className: 'dsep-drafts' }).props['aria-label'], 'draftListTitle')
+  assert.equal(root.findAllByProps({ className: 'dsep-drafts-head' }).length, 0)
+  assert.equal(root.findAllByProps({ className: 'dsep-drafts-title' }).length, 0)
   await ui.unmount()
 })
 
@@ -471,6 +507,31 @@ test('a non-active slash draft restores the native command claim without submitt
   assert.deepEqual(c.submittedClaims, [{ token: '/goal ', name: 'goal' }])
 })
 
+test('replacing a native command chip with the same literal text does not restore the chip on draft switch', async () => {
+  const c = composer()
+  const ui = await boot(c)
+  const text = '/goal keep this task'
+  try {
+    c.setText(text)
+    c.state.phase = 'claimed'
+    c.state.claim = { token: '/goal ' }
+    await ui.render()
+    // A native edit leaves the visible text unchanged, but removes its command node.
+    c.state.phase = 'plain'
+    c.state.claim = undefined
+    c.state.draftRev += 1
+    await ui.render()
+
+    await ui.click(ui.previewForText('draftEmpty'))
+    await ui.click(ui.previewForText(text))
+    await flush()
+    assert.equal(c.state.draft, text)
+    assert.equal(c.state.phase, 'plain')
+    assert.deepEqual(c.beganCommands, [])
+    assert.deepEqual(c.submissions, [])
+  } finally { await ui.unmount() }
+})
+
 test('an unresolved slash draft is retained without sending and survives another switch', async () => {
   const c = composer()
   c.resolveClaim = async () => undefined
@@ -495,6 +556,63 @@ test('an unresolved slash draft is retained without sending and survives another
   await flush()
   assert.deepEqual(c.beganCommands, [{ token: '/missing ', name: 'missing' }])
   assert.deepEqual(c.submissions, [])
+})
+
+test('editing and returning to identical text invalidates a pending command-chip restore', async () => {
+  const c = composer()
+  const pending = Promise.withResolvers()
+  c.resolveClaim = () => pending.promise
+  const ui = await boot(c)
+  const text = '/goal keep this task'
+  try {
+    c.setText(text)
+    c.state.phase = 'claimed'
+    c.state.claim = { token: '/goal ' }
+    await ui.render()
+    await ui.click(ui.previewForText('draftEmpty'))
+    await ui.click(ui.previewForText(text))
+    assert.equal(c.state.phase, 'plain', 'the saved command has been loaded but not yet claimed')
+
+    c.setText(text + ' changed')
+    c.setText(text)
+    await ui.render()
+    await ui.click(ui.previewForText('draftEmpty'))
+    await ui.click(ui.previewForText(text))
+    pending.resolve({ token: '/goal ', name: 'goal' })
+    await flush()
+
+    assert.equal(c.state.draft, text)
+    assert.equal(c.state.phase, 'plain')
+    assert.deepEqual(c.beganCommands, [])
+    assert.deepEqual(c.submissions, [])
+  } finally { await ui.unmount() }
+})
+
+test('a pending command restore cannot mark a different draft with the same text as a command', async () => {
+  const c = composer()
+  const pending = Promise.withResolvers()
+  c.resolveClaim = () => pending.promise
+  const text = '/goal keep this task'
+  const storage = new Map([[storedDraftsKey, JSON.stringify({ activeId: 'blank', items: [
+    { id: 'blank', snapshot: { text: '', references: [] } },
+    { id: 'command', snapshot: { text, references: [], command: { token: '/goal ' } } },
+    { id: 'literal', snapshot: { text, references: [] } },
+  ] })]])
+  const ui = await boot(c, storage)
+  try {
+    await ui.click(ui.preview(0))
+    const revision = c.state.draftRev
+    await ui.click(ui.previewForText(text))
+    assert.equal(c.state.draftRev, revision, 'loading identical plain text need not change the editor revision')
+    pending.resolve({ token: '/goal ', name: 'goal' })
+    await flush()
+
+    const saved = JSON.parse(storage.get(storedDraftsKey))
+    assert.equal(saved.activeId, 'literal')
+    assert.equal(saved.items.find((item) => item.id === 'literal').snapshot.command, undefined)
+    assert.deepEqual(saved.items.find((item) => item.id === 'command').snapshot.command, { token: '/goal ' })
+    assert.deepEqual(c.beganCommands, [])
+  } finally { await ui.unmount() }
 })
 
 test('loading restores native command claims and references without changing punctuation', async () => {
@@ -593,6 +711,124 @@ test('multiple references survive loading when punctuation needs temporary spaci
   assert.equal(c.state.draft, 'source @one,@two,end', 'loading keeps punctuation adjacent to both chips')
   assert.deepEqual(c.state.occurrences.map((reference) => reference.offset), [7, 12])
   assert.deepEqual(c.notices, [])
+})
+
+const quoteText = 'notes\n> first line\n> second line\nsee @item'
+const nativeQuote = {
+  offset: 6, length: '> first line\n> second line'.length, text: 'first line\nsecond line',
+  summary: { label: 'Reference', title: 'A transcript excerpt', detail: 'Turn 4', body: 'Selected text' },
+}
+const nativeReference = {
+  source: 'file', ref: '/tmp/item', offset: quoteText.indexOf('@item'), length: 5, label: 'item', clipboardText: '@item',
+}
+const quoteDraft = { text: quoteText, references: [nativeReference], quotes: [nativeQuote] }
+const storedDraftsKey = 'dsh-easy-prompt.drafts.v1:draft-session'
+
+test('native transcript quotes and @ references survive draft switching and a new client load', async () => {
+  const storage = new Map()
+  const c = quoteComposer()
+  const ui = await boot(c, storage)
+  c.setQuoteDraft(quoteDraft)
+  await ui.render()
+  await ui.click(ui.previewForText('draftEmpty'))
+  await ui.render()
+  await ui.click(ui.previewForText(quoteText))
+  assert.deepEqual(c.sessionInput.draftSnapshot, quoteDraft, 'switching uses the native semantic quote and chip data')
+  await ui.render()
+  await ui.click(ui.previewForText('draftEmpty'))
+  await ui.unmount()
+
+  const fresh = quoteComposer()
+  const restored = await boot(fresh, storage)
+  await restored.click(restored.previewForText(quoteText))
+  assert.deepEqual(fresh.sessionInput.draftSnapshot, quoteDraft, 'browser storage retains quote offsets, text and summary')
+  assert.deepEqual(fresh.notices, [])
+  await restored.unmount()
+})
+
+test('changing only the native quote summary updates the saved snapshot', async () => {
+  const storage = new Map()
+  const c = quoteComposer()
+  const ui = await boot(c, storage)
+  c.setQuoteDraft({ ...quoteDraft, references: [] })
+  await ui.render()
+  const occurrences = c.state.occurrences
+  const updated = { ...nativeQuote, summary: { ...nativeQuote.summary, title: 'Updated title' } }
+  c.setQuoteDraft({ text: quoteText, references: [], quotes: [updated] })
+  assert.equal(c.state.occurrences, occurrences, 'the text and reference projections stay unchanged')
+  await ui.render()
+  const saved = JSON.parse(storage.get(storedDraftsKey))
+  assert.deepEqual(saved.items.find((item) => item.id === saved.activeId).snapshot.quotes, [updated])
+  await ui.unmount()
+})
+
+test('an explicit empty native reference list does not bring back a chip replaced by identical text', async () => {
+  const storage = new Map()
+  const c = quoteComposer()
+  c.setQuoteDraft(quoteDraft)
+  const ui = await boot(c, storage)
+  try {
+    c.setQuoteDraft({ ...quoteDraft, references: [] })
+    await ui.render()
+    const saved = JSON.parse(storage.get(storedDraftsKey))
+    assert.deepEqual(saved.items.find((item) => item.id === saved.activeId).snapshot.references, [])
+
+    await ui.click(ui.previewForText('draftEmpty'))
+    await ui.click(ui.previewForText(quoteText))
+    assert.deepEqual(c.sessionInput.draftSnapshot, { ...quoteDraft, references: [] })
+  } finally { await ui.unmount() }
+})
+
+test('an older slot that publishes no reference list preserves stored metadata for the same text', async () => {
+  const storage = new Map([[storedDraftsKey, JSON.stringify({ activeId: 'active', items: [
+    { id: 'active', snapshot: { text: quoteText, references: [nativeReference] } },
+  ] })]])
+  const c = composer()
+  c.setText(quoteText)
+  delete c.state.occurrences
+  const ui = await boot(c, storage)
+  try {
+    const saved = JSON.parse(storage.get(storedDraftsKey))
+    assert.deepEqual(saved.items.find((item) => item.id === saved.activeId).snapshot.references, [nativeReference])
+  } finally { await ui.unmount() }
+})
+
+test('an older editor loads a stored native quote as text without erasing its saved metadata', async () => {
+  const storage = new Map([[storedDraftsKey, JSON.stringify({ activeId: 'blank', items: [
+    { id: 'blank', snapshot: { text: '', references: [] } }, { id: 'kept', snapshot: quoteDraft },
+  ] })]])
+  const c = composer()
+  Object.defineProperty(c.sessionInput, 'draftSnapshot', { get: () => ({ text: c.state.draft, references: c.state.occurrences }) })
+  const ui = await boot(c, storage)
+  await ui.click(ui.previewForText(quoteText))
+  await ui.render()
+  assert.equal(c.state.draft, quoteText)
+  assert.deepEqual(c.notices, [{ level: 'error', text: 'draftRestoreFailed' }])
+  assert.deepEqual(JSON.parse(storage.get(storedDraftsKey)).items.find((item) => item.id === 'kept').snapshot.quotes, [nativeQuote])
+  await ui.unmount()
+})
+
+for (const dropped of ['quotes', 'references']) test(`a partial native restore cannot activate a draft missing its ${dropped}`, async () => {
+  const storage = new Map([[storedDraftsKey, JSON.stringify({ activeId: 'blank', items: [
+    { id: 'blank', snapshot: { text: '', references: [] } }, { id: 'kept', snapshot: quoteDraft },
+  ] })]])
+  const c = quoteComposer()
+  const ui = await boot(c, storage)
+  c.setText('Active editor text')
+  await ui.render()
+  const write = c.sessionInput.setDraft
+  c.sessionInput.setDraft = (value) => { write(typeof value === 'string' ? value : { ...value, [dropped]: [] }) }
+  try {
+    await ui.click(ui.previewForText(quoteText))
+    await ui.render()
+    assert.equal(c.state.draft, 'Active editor text')
+    assert.ok(ui.previewForText(quoteText), 'the target remains parked after being refused')
+    const saved = JSON.parse(storage.get(storedDraftsKey))
+    assert.deepEqual(saved.items.find((item) => item.id === 'kept').snapshot, quoteDraft)
+    c.sessionInput.setDraft = write
+    await ui.click(ui.previewForText(quoteText))
+    assert.deepEqual(c.sessionInput.draftSnapshot, quoteDraft)
+  } finally { await ui.unmount() }
 })
 
 test('a rejected reference restoration keeps both the active draft and saved reference snapshot', async () => {

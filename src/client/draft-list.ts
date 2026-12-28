@@ -5,7 +5,7 @@ import { useModeState } from './mode-state.js'
 import { isDraftListOrComposerEvent, isShortcutComposition, useComposerShortcut } from './shortcut.js'
 import { keepComposerFocus } from './ui-controls.js'
 import {
-  canLoadDraft, canSwitchDraftAttachments, isStableDraftPhase, loadDraftSnapshot,
+  canLoadDraft, canSwitchDraftAttachments, isStableDraftPhase, loadDraftSnapshot, readDraftCommand, readNativeSnapshot,
   restoreDraftAttachments, snapshotForSave, switchDraftAttachments,
   type DraftInputActions, type DraftInputTriggers, type DraftSessionInput,
 } from './draft-editor.js'
@@ -28,7 +28,7 @@ interface EnabledDraftListPanelProps extends DraftListPanelProps {
 }
 
 const EMPTY_ARRAY: readonly unknown[] = Object.freeze([])
-const EMPTY_LIST: ReturnType<typeof draftListFor> = Object.freeze({ items: [], activeId: '' })
+const EMPTY_LIST: ReturnType<typeof draftListFor> = Object.freeze({ items: [], activeId: '', selectionVersion: 0 })
 
 function useDraftListVersion(sessionId: string | undefined): void {
   const [, setVersion] = React.useState(0)
@@ -53,6 +53,7 @@ function EnabledDraftListPanel(props: EnabledDraftListPanelProps): React.ReactEl
   const liveDraft = typeof useInput === 'function'
     ? useInput((state) => typeof (state as { draft?: unknown } | null)?.draft === 'string' ? (state as { draft: string }).draft : '') as string
     : ''
+  const liveRevision = useInput?.((state) => (state as { draftRev?: unknown } | null)?.draftRev)
   const phase = typeof useInput === 'function'
     ? useInput((state) => (state as { phase?: unknown } | null)?.phase) as string | undefined
     : undefined
@@ -62,12 +63,7 @@ function EnabledDraftListPanel(props: EnabledDraftListPanelProps): React.ReactEl
       return Array.isArray(ids) ? ids : EMPTY_ARRAY
     }) as readonly string[]
     : EMPTY_ARRAY as readonly string[]
-  const occurrences = typeof useInput === 'function'
-    ? useInput((state) => {
-      const values = (state as { occurrences?: unknown } | null)?.occurrences
-      return Array.isArray(values) ? values : EMPTY_ARRAY
-    })
-    : EMPTY_ARRAY
+  const occurrences = useInput?.((state) => (state as { occurrences?: unknown } | null)?.occurrences)
   const claim = typeof useInput === 'function'
     ? useInput((state) => (state as { claim?: unknown } | null)?.claim)
     : undefined
@@ -100,8 +96,9 @@ function EnabledDraftListPanel(props: EnabledDraftListPanelProps): React.ReactEl
       || draftListFor(sessionId).activeId !== state.activeId) return
     // The native editor keeps the draft on send failure and clears committed content on success.
     // Ignore intermediate snapshots while it is getting the result, or while restoring a row.
-    saveActiveDraft(sessionId, snapshotForSave(liveDraft, occurrences, claim, storedActive), attachments)
-  }, [sessionId, useInput, phaseCanReplace, state.activeId, storedActive, liveDraft, occurrences, claim, attachments])
+    const command = readDraftCommand(claim, sessionInput, liveRevision)
+    saveActiveDraft(sessionId, snapshotForSave(liveDraft, occurrences, command, storedActive, readNativeSnapshot(sessionInput)), attachments)
+  }, [sessionId, useInput, sessionInput, phaseCanReplace, state.activeId, storedActive, liveDraft, liveRevision, occurrences, claim, attachments])
 
   const editor = {
     actions: inputActions, input: sessionInput, triggers: inputTriggers,
@@ -124,8 +121,9 @@ function EnabledDraftListPanel(props: EnabledDraftListPanelProps): React.ReactEl
     const currentAttachmentIds = native?.attachmentIds ?? attachments
     if (!canSwitchDraftAttachments(sessionInput, currentAttachmentIds, target.attachmentIds)) return
     const prior = latest.items.find((item) => item.id === latest.activeId)?.snapshot
-    const current = native === undefined ? snapshotForSave(liveDraft, occurrences, claim, prior)
-      : snapshotForSave(native.draft, native.occurrences, native.claim, prior)
+    const command = readDraftCommand(native === undefined ? claim : native.claim, sessionInput, native?.draftRev ?? liveRevision)
+    const current = native === undefined ? snapshotForSave(liveDraft, occurrences, command, prior)
+      : snapshotForSave(native.draft, native.occurrences, command, prior, readNativeSnapshot(sessionInput))
     switching.current = true
     try {
       const selection = prepareDraftSelection(sessionId, id, current, currentAttachmentIds)
@@ -161,8 +159,6 @@ function EnabledDraftListPanel(props: EnabledDraftListPanelProps): React.ReactEl
 
   if (sessionId === undefined || typeof useInput !== 'function' || parkedItems.length === 0) return null
   return React.createElement('section', { ref: rootRef, className: 'dsep-drafts', 'aria-label': t('draftListTitle') },
-    React.createElement('div', { className: 'dsep-drafts-head' },
-      React.createElement('span', { className: 'dsep-drafts-title' }, t('draftListTitle'))),
     React.createElement('ul', { className: 'dsep-drafts-list' },
        ...parkedItems.map((item) => {
          const attachmentCount = item.attachmentIds.length

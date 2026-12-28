@@ -70,9 +70,10 @@ export declare function escapeClosingTag(text: string): string;
  * @param contextBlock - rendered history block, or ''.
  * @param extraClause - a repair instruction, or ''.
  * @param answersBlock - the rendered `<user_answers>` block, or ''.
+ * @param feedback - the user's latest requested changes, or ''.
  * @returns the user message body.
  */
-export declare function buildUserMessage(draft: string, contextBlock: string, extraClause: string, answersBlock?: string): string;
+export declare function buildUserMessage(draft: string, contextBlock: string, extraClause: string, answersBlock?: string, feedback?: string): string;
 /** One model-request content block (text, image, or file reference). */
 type ContentBlock = unknown;
 /**

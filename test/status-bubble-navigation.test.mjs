@@ -68,7 +68,7 @@ function observable(initial) {
 }
 
 /** Boot a fresh copy of the built bundle (fresh module-level store) and return its slot components. */
-async function bootClient({ navigation = false, settings, native = false, uiSession } = {}) {
+async function bootClient({ navigation = false, settings, native = false, uiSession, storage } = {}) {
   let captured = null
   const clock = manualClock()
   const keyDown = new Set()
@@ -76,6 +76,7 @@ async function bootClient({ navigation = false, settings, native = false, uiSess
     __ModuleLoader__: { load: (m) => { captured = m } }, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     addEventListener(type, listener) { if (type === 'keydown') keyDown.add(listener) },
     removeEventListener(type, listener) { if (type === 'keydown') keyDown.delete(listener) },
+    ...(storage === undefined ? {} : { localStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) } }),
   }
   const press = (code, target, shiftKey, repeat) => {
     const event = { code, target, ctrlKey: true, shiftKey, repeat, preventDefault() { event.defaultPrevented = true } }
@@ -86,7 +87,7 @@ async function bootClient({ navigation = false, settings, native = false, uiSess
   assert.ok(captured !== null, 'bundle must call window.__ModuleLoader__.load')
   const module = captured.factory((id) => {
     if (id === 'react') return React
-    if (id === 'react-dom') return require('react-dom')
+    if (id === 'react-dom') return { ...require('react-dom'), createPortal: (element) => element }
     if (id === 'react/jsx-runtime') return require('react/jsx-runtime')
     if (id === 'react-dom/client') return require('react-dom/client')
     throw new Error('unexpected external: ' + id)
@@ -126,11 +127,13 @@ async function bootClient({ navigation = false, settings, native = false, uiSess
     inject(names, apply) { if (names.every((name) => name in services)) apply(ctx) },
   }
   await TestRenderer.act(async () => { module.apply(ctx) })
-  const button = registered.find((r) => r.options.id === 'dsh-easy-prompt-button').component
+  const buttonEntry = registered.find((r) => r.options.id === 'dsh-easy-prompt-button')
+  const draftList = registered.find((r) => r.options.id === 'dsh-easy-prompt-drafts').component
   const bar = registered.find((r) => r.options.id === 'dsh-easy-prompt-bar').component
   const sidebar = registered.find((r) => r.options.name === 'sidebar.session.row.trailing').component
   const questionPanel = registered.find((r) => r.options.id === 'dsh-easy-prompt-follow-up')?.component
-  return { button, bar, sidebar, clock, current, panelInfo, config, questionPanel, nativePending, press, locales,
+  return { button: buttonEntry.component, buttonInject: buttonEntry.options.inject, draftList, services,
+    bar, sidebar, clock, current, panelInfo, config, questionPanel, nativePending, press, locales,
     dispose: () => disposers.splice(0).reverse().forEach((dispose) => dispose()) }
 }
 
@@ -166,7 +169,7 @@ const advance = (env, ms) => act(() => { env.clock.advance(ms) })
  * composer button and one status bar overlay mounted for the active session.
  */
 function host(env, {
-  running = false, publishDraft = true, clearOnSubmit = false,
+  running = false, publishDraft = true, clearOnSubmit = false, inputService = true,
   serializeAttachments = async (ids) => ids.map((id) => ({ id })),
 } = {}) {
   const drafts = new Map()
@@ -180,6 +183,10 @@ function host(env, {
     if (!shells.has(sid)) {
       const updates = observable(0)
       const shell = { disposed: false, revision: 0, published: null, updates, occurrences: [] }
+      shell.input = { state: { getSnapshot: () => ({
+        draft: draftOf(sid), draftRev: shell.revision, phase: phases.get(sid) ?? 'plain',
+        attachmentIds: attachments.get(sid) ?? [], occurrences: shell.occurrences,
+      }) } }
       shell.actions = {
         captureInsertion: () => ({ draftRev: shell.revision }),
         setDraft: (text) => {
@@ -200,7 +207,12 @@ function host(env, {
     }
     return shells.get(sid)
   }
+  if (inputService) {
+    env.services.sessions = { scope: (sid) => shellFor(sid).input }
+    env.services.conversation = { input: { for: (scope) => scope } }
+  }
   const buttonProps = (sid) => ({
+    ...env.buttonInject(sid),
     sessionId: sid,
     useInput: (sel) => {
       const shell = shellFor(sid)
@@ -214,6 +226,17 @@ function host(env, {
     t,
   })
   const h = { drafts, draftOf, button: null, bar: null, sid: null, barKey: 0, writes, submissions, shellFor, phases, attachments }
+  h.mountDraftList = async (sid) => {
+    const shell = shellFor(sid)
+    // DSH may keep the same revision for a no-op document write.
+    shell.input.setDraft = (text) => { if (draftOf(sid) !== text) shell.actions.setDraft(text) }
+    shell.input.focus = () => {}
+    let list
+    await act(() => { list = TestRenderer.create(React.createElement(env.draftList, {
+      ...buttonProps(sid), sessionInput: shell.input,
+    })) })
+    return list
+  }
   h.dispose = (sid) => { shellFor(sid).disposed = true; shells.delete(sid) }
   h.edit = (sid, text) => {
     drafts.set(sid, text)
@@ -222,7 +245,11 @@ function host(env, {
     shell.published = null
   }
 
-  const card = { contains: (node) => node === editor }
+  const anchor = { isConnected: true }
+  const card = {
+    contains: (node) => node === editor,
+    querySelector: (s) => s === ':scope > [data-composer-overlay]' ? anchor : null,
+  }
   const editor = { closest: (selector) => selector === '[data-composer-input="true"]' ? editor : selector === '[data-composer-card]' ? card : null }
   const pluginButton = { closest: () => null }
   const root = { closest: (selector) => selector === '[data-composer-card]' ? card : null, contains: (node) => node === pluginButton }
@@ -282,6 +309,12 @@ function host(env, {
 
   h.click = async (side = 'dsep-btn') => { await act(() => h.button.root.findByProps({ className: side }).props.onClick()); await flush() }
   h.capsule = (cls) => h.button.root.findAll((n) => n.props.className === cls && typeof n.type === 'string')
+  h.giveFeedback = async (value) => {
+    const [dialog] = h.capsule('dsep-feedback')
+    await act(() => dialog.findByType('textarea').props.onChange({ target: { value } }))
+    await act(() => dialog.findByProps({ 'data-primary': 'true' }).props.onClick())
+    await flush()
+  }
   h.bubbles = () => (h.bar === null ? [] : h.bar.root.findAll((n) => n.props.className === 'dsep-bar'))
   h.active = (kind) => h.bubbles().filter((b) => b.props['data-kind'] === kind && b.props['data-state'] !== 'leaving')
   h.retryInBubble = () => (h.bar === null ? [] : h.bar.root.findAll((n) => n.props.className === 'dsep-bar-retry' && typeof n.type === 'string'))
@@ -307,6 +340,68 @@ async function refineInA(env, h) {
 }
 
 // ================================================================ unchanged behaviour
+
+for (const [finish, code] of [
+  ['error', 'UPSTREAM'], ['aborted', 'ABORTED'], ['max-tokens', 'INCOMPLETE_OUTPUT'], [undefined, 'INCOMPLETE_OUTPUT'],
+  ['lookup-overrun', 'TOOL_CALL'],
+]) for (const detached of [false, true]) {
+  test(`the ${detached ? 'detached' : 'mounted'} plane keeps the original after model ${finish ?? 'EOF'}`, async () => {
+    const env = await bootClient({ navigation: true })
+    const h = host(env)
+    const modelStarted = Promise.withResolvers()
+    const end = Promise.withResolvers()
+    const response = Promise.withResolvers()
+    let requests = 0
+    const overrunsLookup = finish === 'lookup-overrun'
+    const { route } = mountRoute({ raw: { sessionLookupRounds: overrunsLookup ? 1 : 0 }, services: { llm: { async *stream() {
+      requests += 1
+      if (overrunsLookup) {
+        if (requests > 1) yield { type: 'text-delta', text: 'I still need to check the release window.' }
+        if (requests === 2) { modelStarted.resolve(); await end.promise }
+        yield { type: 'block-end', index: 1, block: {
+          type: 'tool-call', name: 'search_session', id: `lookup-${requests}`, arguments: '{"query":"release"}',
+        } }
+        yield { type: 'finish', reason: { kind: 'tool-calls' } }
+        return
+      }
+      yield { type: 'text-delta', text: 'Update the release plan and then' }
+      modelStarted.resolve()
+      await end.promise
+      if (finish !== undefined) yield { type: 'finish', reason: { kind: finish, failure: { message: 'offline fixture' } } }
+    } } } })
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = async (url, init) => {
+      const reply = await post(route, url.split('/').at(-1), JSON.parse(init.body), { signal: init.signal })
+      response.resolve(reply.json)
+      return { json: async () => reply.json }
+    }
+    try {
+      await act(() => env.current.set({ key: A }))
+      await h.open(A)
+      await h.click('dsep-send')
+      await modelStarted.promise
+      if (detached) {
+        await act(() => env.current.set({ key: B }))
+        await h.navigate.rerender.leave()
+      }
+      await act(async () => { end.resolve(); await response.promise })
+      await flush()
+      assert.equal(h.draftOf(A), ORIGINAL)
+      assert.deepEqual(h.writes, [])
+      assert.deepEqual(h.submissions, [])
+      const result = await response.promise
+      assert.equal(result.ok, false)
+      assert.equal(result.code, code)
+      assert.equal(result.text, undefined)
+      assert.equal(requests, overrunsLookup ? 3 : 1)
+    } finally {
+      end.resolve()
+      await h.unmountAll()
+      globalThis.fetch = originalFetch
+      env.dispose()
+    }
+  })
+}
 
 for (const cancelFirst of [false, true]) test(cancelFirst
   ? 'cancelling the desktop improvement leaves the Web improvement in the same Host session running'
@@ -391,7 +486,32 @@ test('SN-01 [BVA 8 s / State done->leaving->gone] the success bubble is shown un
     await advance(env, EXIT_SETTLE_MS)
     assert.equal(h.bar.toJSON(), null, 'gone after the exit animation')
     await h.rerenderButton(A)
-    assert.equal(h.capsule('dsep-revert').length, 1, 'the auto-hide leaves the Revert | Retry capsule in place')
+    await h.click()
+    assert.equal(h.capsule('dsep-feedback').length, 1, 'the auto-hide does not forget the applied result')
+    assert.equal(net.sent.length, 1)
+  } finally { net.restore() }
+})
+
+test('the same overlay shows a new success even if it matches the auto-hidden result and elapsed time', async () => {
+  const env = await bootClient()
+  const net = stubFetch([okReply(), okReply()])
+  try {
+    const h = host(env)
+    await refineInA(env, h)
+    await advance(env, DONE_HIDE_MS)
+    await advance(env, EXIT_SETTLE_MS)
+    assert.equal(h.active('done').length, 0)
+
+    h.edit(A, ORIGINAL)
+    await h.rerenderButton(A)
+    await h.click()
+    assert.equal(net.sent.length, 2)
+    assert.equal(h.draftOf(A), REWRITTEN)
+    assert.equal(h.active('done').length, 1, 'this request gets its own visible success')
+    await advance(env, DONE_HIDE_MS - 1)
+    assert.equal(h.active('done').length, 1)
+    await advance(env, 1)
+    assert.equal(h.active('done').length, 0, 'this success also auto-hides')
   } finally { net.restore() }
 })
 
@@ -462,10 +582,10 @@ test('SN-03 [State] going away and back repeatedly never brings the success bubb
   } finally { net.restore() }
 })
 
-// ================================================================ composer capsule survives navigation
+// ================================================================ applied text survives navigation
 
 for (const kind of ['remount', 'rerender']) {
-  test(`SN-04 [${kind}] the Revert | Retry capsule is still shown after navigating back while the draft holds the refined text`, async () => {
+  test(`SN-04 [${kind}] the button still offers feedback on the unchanged result after navigation`, async () => {
     const env = await bootClient()
     const net = stubFetch([okReply()])
     try {
@@ -475,19 +595,20 @@ for (const kind of ['remount', 'rerender']) {
       await advance(env, 3000)
       await h.navigate[kind].back(A)
       if (kind === 'rerender') await h.rerenderButton(A)
-      assert.equal(h.capsule('dsep-revert').length, 1)
-      assert.equal(h.capsule('dsep-retry').length, 1)
+      assert.equal(h.capsule('dsep-btn').length, 1)
       assert.equal(h.active('done').length, 0, 'but no success bubble')
 
-      await act(() => { h.capsule('dsep-revert')[0].props.onClick() })
-      assert.equal(h.draftOf(A), ORIGINAL, 'Revert still restores the original draft after navigation')
+      await h.click()
+      assert.equal(h.capsule('dsep-feedback').length, 1)
+      assert.equal(h.draftOf(A), REWRITTEN)
+      assert.equal(net.sent.length, 1)
     } finally { net.restore() }
   })
 }
 
 // ================================================================ a NEW refine shows its bubble again, once
 
-test('SN-05 [State done->busy->done] Retry from the capsule after navigating back shows the success bubble once more, then not again', async () => {
+test('SN-05 a guided adjustment after navigating back shows its success bubble once', async () => {
   const env = await bootClient()
   const net = stubFetch([okReply(), okReply(RETRIED, 3300)])
   try {
@@ -498,20 +619,21 @@ test('SN-05 [State done->busy->done] Retry from the capsule after navigating bac
     await h.navigate.remount.back(A)
     assert.equal(h.active('done').length, 0)
 
-    await act(() => { h.capsule('dsep-retry')[0].props.onClick() })
-    await flush()
+    await h.click()
+    await h.giveFeedback('少一点说明')
     assert.equal(net.sent.length, 2)
-    assert.equal(net.sent[1].text, ORIGINAL, 'Retry regenerates from the original draft')
+    assert.equal(net.sent[1].text, REWRITTEN, 'the revision builds on the current result')
+    assert.equal(net.sent[1].feedback, '少一点说明')
     assert.equal(h.draftOf(A), RETRIED)
     assert.equal(h.active('done').length, 1, 'the new refine shows its own success bubble')
 
     await h.navigate.remount.leave()
     await h.navigate.remount.back(A)
-    await assertNoDoneBubbleStays(env, h, 'after the retried refine')
+    await assertNoDoneBubbleStays(env, h, 'after the guided revision')
   } finally { net.restore() }
 })
 
-test('SN-06 [State] a new click after Revert, with the overlay kept from navigation, shows the success bubble once more', async () => {
+test('SN-06 a new click after editing, with the overlay kept from navigation, shows the success bubble once more', async () => {
   const env = await bootClient()
   const net = stubFetch([okReply(), okReply(REWRITTEN, 2100)])
   try {
@@ -522,7 +644,7 @@ test('SN-06 [State] a new click after Revert, with the overlay kept from navigat
     await h.rerenderButton(A)
     assert.equal(h.active('done').length, 0)
 
-    await act(() => { h.capsule('dsep-revert')[0].props.onClick() })
+    h.edit(A, ORIGINAL)
     await h.rerenderButton(A)
     await h.click()
     assert.equal(net.sent.length, 2)
@@ -535,7 +657,7 @@ test('SN-06 [State] a new click after Revert, with the overlay kept from navigat
   } finally { net.restore() }
 })
 
-test('SN-07 [State] a Retry that finishes while A is away fills the new composer on return, once', async () => {
+test('SN-07 a guided adjustment that finishes while A is away fills the new composer on return, once', async () => {
   const env = await bootClient()
   const net = stubFetch([okReply(), 'hold'])
   try {
@@ -543,12 +665,13 @@ test('SN-07 [State] a Retry that finishes while A is away fills the new composer
     await refineInA(env, h)
     await advance(env, DONE_HIDE_MS + EXIT_SETTLE_MS)
     await h.rerenderButton(A)
-    await act(() => { h.capsule('dsep-retry')[0].props.onClick() })
+    await h.click()
+    await h.giveFeedback('换成三条步骤')
     const oldShell = h.shellFor(A)
     await h.navigate.remount.leave()
     h.dispose(A)
     await h.open(B)
-    assert.equal(net.held.length, 1, 'the retry is in flight')
+    assert.equal(net.held.length, 1, 'the guided revision is in flight')
     await act(() => { net.held[0](okReply(RETRIED, 3300)()) })
     await flush()
     assert.equal(h.draftOf(A), REWRITTEN, 'the detached composer is untouched')
@@ -643,6 +766,132 @@ test('SN-07d a completed request waits until a temporarily frozen draft can be c
     assert.equal(h.writes.length, 1)
     await h.unmountAll()
   } finally { net.restore() }
+})
+
+test('native input locks disable new refinement but leave an in-flight refinement cancellable', async () => {
+  const env = await bootClient()
+  const net = stubFetch(['hold'])
+  const h = host(env)
+  try {
+    await h.open(A)
+    for (const phase of ['adjudicating', 'submitting', 'sending']) {
+      h.phases.set(A, phase)
+      await h.rerenderButton(A)
+      assert.equal(h.capsule('dsep-btn')[0].props.disabled, true, phase)
+      assert.equal(await h.press('KeyP'), false, phase)
+      assert.equal(net.sent.length, 0)
+    }
+    h.phases.set(A, 'plain')
+    await h.rerenderButton(A)
+    await h.click()
+    h.phases.set(A, 'sending')
+    await h.rerenderButton(A)
+    assert.equal(h.capsule('dsep-btn')[0].props.disabled, false, 'the same button can still cancel')
+    assert.equal(await h.press('KeyP'), true)
+    assert.equal(net.signals[0].aborted, true)
+    assert.equal(net.sent.length, 1)
+    assert.equal(h.writes.length, 0)
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+test('a new refine reads the native lock even before the toolbar rerenders', async () => {
+  const env = await bootClient()
+  const net = stubFetch([okReply()])
+  const h = host(env)
+  try {
+    await h.open(A)
+    assert.equal(h.capsule('dsep-btn')[0].props.disabled, false)
+    h.phases.set(A, 'sending')
+    await h.click()
+    assert.equal(net.sent.length, 0)
+    assert.equal(h.writes.length, 0)
+
+    h.phases.set(A, 'plain')
+    await h.rerenderButton(A)
+    await h.click()
+    assert.equal(net.sent.length, 1)
+    assert.equal(h.draftOf(A), REWRITTEN)
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+test('a temporary native lock holds a result when the composer still renders an unlocked phase', async () => {
+  const env = await bootClient()
+  const net = stubFetch(['hold'])
+  const h = host(env)
+  try {
+    const { state } = h.shellFor(A).input
+    const getSnapshot = state.getSnapshot
+    let nativePhase = 'plain'
+    state.getSnapshot = () => ({ ...getSnapshot(), phase: nativePhase })
+    await h.open(A)
+    await h.click()
+    nativePhase = 'sending'
+    await act(() => net.held[0](okReply()()))
+    await flush()
+    assert.equal(h.draftOf(A), ORIGINAL)
+    assert.equal(h.writes.length, 0)
+
+    h.phases.set(A, 'sending')
+    await h.rerenderButton(A)
+    nativePhase = 'plain'
+    h.phases.set(A, 'plain')
+    await h.rerenderButton(A)
+    assert.equal(h.draftOf(A), REWRITTEN)
+    assert.equal(h.writes.length, 1)
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+test('explicit Apply of a pending result cannot write into an input whose live lock just changed', async () => {
+  const env = await bootClient()
+  const net = stubFetch(['hold'])
+  const h = host(env)
+  const edit = 'A newer draft'
+  try {
+    await h.open(A)
+    await h.click()
+    h.edit(A, edit)
+    await h.rerenderButton(A)
+    await act(() => net.held[0](okReply()()))
+    await flush()
+    const apply = () => h.capsule('dsep-apply')[0]
+    assert.equal(apply().props.disabled, false)
+    h.phases.set(A, 'sending')
+    await act(() => apply().props.onClick())
+    assert.equal(h.draftOf(A), edit)
+    assert.equal(h.writes.length, 0)
+
+    h.phases.set(A, 'plain')
+    await h.rerenderButton(A)
+    await act(() => apply().props.onClick())
+    assert.equal(h.draftOf(A), REWRITTEN)
+    assert.equal(h.writes.length, 1)
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+test('the refine request does not start if the native input locks during attachment preparation', async () => {
+  const env = await bootClient()
+  const net = stubFetch([okReply()])
+  const prepared = Promise.withResolvers()
+  const h = host(env, { serializeAttachments: () => prepared.promise })
+  try {
+    h.attachments.set(A, ['image-a'])
+    await h.open(A)
+    await h.click()
+    assert.equal(net.sent.length, 0)
+    h.phases.set(A, 'sending')
+    await act(() => prepared.resolve([{ id: 'image-a' }]))
+    await flush()
+    assert.equal(net.sent.length, 0)
+    assert.equal(h.draftOf(A), ORIGINAL)
+    assert.deepEqual(h.active('error')[0].findByProps({ className: 'dsep-bar-text' }).children, ['err_INPUT_LOCKED'])
+
+    h.phases.set(A, 'plain')
+    await h.rerenderButton(A)
+    await act(() => h.retryInBubble()[0].props.onClick({ stopPropagation() {} }))
+    await flush()
+    assert.equal(net.sent.length, 1)
+    assert.equal(h.draftOf(A), REWRITTEN)
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
 })
 
 test('SN-07e changing attachments without a text revision also requires explicit Apply', async () => {
@@ -1420,7 +1669,73 @@ test('a plane send submits A with its attachments immediately after navigation t
   } finally { await h.unmountAll(); net.restore(); env.dispose() }
 })
 
-test('a detached plane send uses A current attachments if they change outside the composer', async () => {
+for (const [label, attachmentIds] of [
+  ['replaced', ['image-b', 'file-a']], ['reordered', ['file-a', 'image-a']], ['removed', []],
+]) test(`a detached plane leaves the result pending when A attachments were ${label}`, async () => {
+  const env = await bootClient({ navigation: true })
+  const net = stubFetch(['hold'])
+  const h = host(env)
+  try {
+    await act(() => env.current.set({ key: A }))
+    h.attachments.set(A, ['image-a', 'file-a'])
+    await h.open(A)
+    await h.click('dsep-send')
+    await act(() => env.current.set({ key: B }))
+    await h.navigate.rerender.leave()
+    h.attachments.set(A, attachmentIds)
+    await act(() => net.held[0](okReply()()))
+    await flush()
+
+    assert.deepEqual(net.sent[0].attachments, [{ id: 'image-a' }, { id: 'file-a' }])
+    assert.equal(h.draftOf(A), ORIGINAL)
+    assert.deepEqual(h.submissions, [])
+    await act(() => env.current.set({ key: A }))
+    await h.navigate.rerender.back(A)
+    assert.equal(h.capsule('dsep-apply').length, 1)
+    await act(() => h.capsule('dsep-apply')[0].props.onClick())
+    assert.equal(h.draftOf(A), REWRITTEN)
+    assert.deepEqual(h.submissions, [], 'explicit Apply cannot restore the revoked send')
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+for (const entry of ['star', 'plane', 'detached plane']) test(`${entry} cannot deliver into a different draft with identical native contents`, async () => {
+  const storedKey = 'dsh-easy-prompt.drafts.v1:' + A
+  const storage = new Map([[storedKey, JSON.stringify({ activeId: 'first', items: ['first', 'second'].map((id) => ({
+    id, snapshot: { text: ORIGINAL, references: [] },
+  })) })]])
+  const env = await bootClient({ navigation: true, settings: { multiDraftsEnabled: true }, storage })
+  const net = stubFetch(['hold'])
+  const h = host(env)
+  const list = await h.mountDraftList(A)
+  try {
+    await act(() => env.current.set({ key: A }))
+    await h.open(A)
+    await h.click(entry === 'star' ? 'dsep-btn' : 'dsep-send')
+    assert.equal(net.sent.length, 1)
+    const revision = h.shellFor(A).revision
+    await act(() => list.root.find((node) => node.type === 'button' && node.props.title === ORIGINAL).props.onClick())
+    assert.equal(JSON.parse(storage.get(storedKey)).activeId, 'second')
+    assert.equal(h.shellFor(A).revision, revision)
+    if (entry === 'detached plane') {
+      await act(() => env.current.set({ key: B }))
+      await h.navigate.rerender.leave()
+    }
+    await act(() => net.held[0](okReply()()))
+    await flush()
+    assert.equal(h.draftOf(A), ORIGINAL)
+    assert.deepEqual(h.submissions, [])
+    if (entry === 'detached plane') {
+      await act(() => env.current.set({ key: A }))
+      await h.navigate.rerender.back(A)
+    }
+    assert.equal(h.capsule('dsep-apply').length, 1)
+    await act(() => h.capsule('dsep-apply')[0].props.onClick())
+    assert.equal(h.draftOf(A), REWRITTEN)
+    assert.deepEqual(h.submissions, [])
+  } finally { await act(() => list.unmount()); await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+test('the detached plane checks attachments again after writing and before submitting', async () => {
   const env = await bootClient({ navigation: true })
   const net = stubFetch(['hold'])
   const h = host(env)
@@ -1431,13 +1746,143 @@ test('a detached plane send uses A current attachments if they change outside th
     await h.click('dsep-send')
     await act(() => env.current.set({ key: B }))
     await h.navigate.rerender.leave()
-    h.attachments.set(A, ['image-b'])
+    const actions = h.shellFor(A).actions
+    const write = actions.setDraft
+    actions.setDraft = (text) => { write(text); h.attachments.set(A, ['image-b']) }
     await act(() => net.held[0](okReply()()))
     await flush()
-
-    assert.deepEqual(net.sent[0].attachments, [{ id: 'image-a' }], 'Completion used the original attachment list')
     assert.equal(h.draftOf(A), REWRITTEN)
-    assert.deepEqual(h.submissions, [{ sid: A, text: REWRITTEN, attachmentIds: ['image-b'], running: false }], 'submit uses A current attachment list')
+    assert.deepEqual(h.submissions, [])
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+test('the detached plane cannot submit a native @ reference added during write-back', async () => {
+  const env = await bootClient({ navigation: true })
+  const net = stubFetch(['hold'])
+  const h = host(env)
+  const result = 'Document @module in the release plan.'
+  try {
+    await act(() => env.current.set({ key: A }))
+    await h.open(A)
+    await h.click('dsep-send')
+    await act(() => env.current.set({ key: B }))
+    await h.navigate.rerender.leave()
+    const { actions } = h.shellFor(A)
+    const write = actions.setDraft
+    actions.setDraft = (text) => {
+      write(text)
+      h.shellFor(A).occurrences = [{ source: 'file', ref: '/tmp/module', offset: 9, length: 7, label: 'module', clipboardText: '@module' }]
+    }
+    await act(() => net.held[0](okReply(result)()))
+    await flush()
+    assert.equal(h.draftOf(A), result)
+    assert.deepEqual(h.submissions, [])
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+test('without a readable detached snapshot the plane leaves the result for the original session', async () => {
+  const env = await bootClient({ navigation: true })
+  const net = stubFetch(['hold'])
+  const h = host(env, { inputService: false })
+  try {
+    await act(() => env.current.set({ key: A }))
+    await h.open(A)
+    await h.click('dsep-send')
+    await act(() => env.current.set({ key: B }))
+    await h.navigate.rerender.leave()
+    await act(() => net.held[0](okReply()()))
+    await flush()
+    assert.equal(h.draftOf(A), ORIGINAL)
+    assert.deepEqual(h.submissions, [])
+    await act(() => env.current.set({ key: A }))
+    await h.navigate.rerender.back(A)
+    assert.equal(h.draftOf(A), REWRITTEN)
+    assert.deepEqual(h.submissions, [])
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+for (const changed of ['text', 'attachments']) test(`Retry checks live ${changed} before resending and works after restoring the original inputs`, async () => {
+  const env = await bootClient()
+  const net = stubFetch([failReply, okReply()])
+  const h = host(env)
+  try {
+    h.attachments.set(A, ['image-a', 'file-a'])
+    await h.open(A)
+    await h.click()
+    // Change the shell without rerendering, as when a sibling slot updates the same draft.
+    if (changed === 'text') h.edit(A, 'another draft')
+    else h.attachments.set(A, ['file-a', 'image-a'])
+    const retry = () => act(() => h.retryInBubble()[0].props.onClick({ stopPropagation() {} }))
+    await retry()
+    await flush()
+    assert.equal(net.sent.length, 1, 'the changed inputs must not start another request')
+    assert.deepEqual(h.active('error')[0].findByProps({ className: 'dsep-bar-text' }).children, ['retryDraftChanged'])
+    if (changed === 'text') h.edit(A, ORIGINAL)
+    else h.attachments.set(A, ['image-a', 'file-a'])
+    await h.rerenderButton(A)
+    await retry()
+    await flush()
+    assert.deepEqual(net.sent[1], net.sent[0])
+    assert.equal(h.draftOf(A), REWRITTEN)
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+test('Retry rechecks live inputs if attachment serialization has not completed', async () => {
+  const env = await bootClient()
+  const net = stubFetch([failReply])
+  const delayed = Promise.withResolvers()
+  let serializations = 0
+  const h = host(env, { serializeAttachments: async (ids) => {
+    if (++serializations === 2) await delayed.promise
+    return ids.map((id) => ({ id }))
+  } })
+  try {
+    h.attachments.set(A, ['image-a'])
+    await h.open(A)
+    await h.click()
+    await act(() => h.retryInBubble()[0].props.onClick({ stopPropagation() {} }))
+    assert.equal(serializations, 2)
+    h.attachments.set(A, ['image-b'])
+    await act(() => delayed.resolve())
+    await flush()
+    assert.equal(net.sent.length, 1)
+    assert.deepEqual(h.active('error')[0].findByProps({ className: 'dsep-bar-text' }).children, ['retryDraftChanged'])
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+test('Retry leaves the failure available without resending while native input is locked', async () => {
+  const env = await bootClient()
+  const net = stubFetch([failReply, okReply()])
+  const h = host(env)
+  try {
+    await h.open(A)
+    await h.click()
+    const retry = () => act(() => h.retryInBubble()[0].props.onClick({ stopPropagation() {} }))
+    h.phases.set(A, 'submitting')
+    await retry()
+    await flush()
+    assert.equal(net.sent.length, 1)
+    assert.equal(h.retryInBubble().length, 1)
+
+    h.phases.set(A, 'plain')
+    await retry()
+    await flush()
+    assert.equal(net.sent.length, 2)
+    assert.equal(h.draftOf(A), REWRITTEN)
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+test('confirming a previously opened feedback dialog rechecks the native lock', async () => {
+  const env = await bootClient()
+  const net = stubFetch([okReply(), okReply(RETRIED)])
+  const h = host(env)
+  try {
+    await refineInA(env, h)
+    await h.click()
+    h.phases.set(A, 'sending')
+    await h.giveFeedback('Shorten it')
+    assert.equal(net.sent.length, 1)
+    assert.equal(h.draftOf(A), REWRITTEN)
   } finally { await h.unmountAll(); net.restore(); env.dispose() }
 })
 
@@ -1457,6 +1902,51 @@ test('a disposed target session is not submitted when its detached result settle
     assert.deepEqual(h.submissions, [], 'DSH ignores submit on the disposed Session shell')
   } finally { await h.unmountAll(); net.restore(); env.dispose() }
 })
+
+test('unloading the client revokes a detached plane even while the original Session is alive', async () => {
+  const env = await bootClient({ navigation: true })
+  const net = stubFetch(['hold'])
+  const h = host(env)
+  try {
+    await act(() => env.current.set({ key: A }))
+    await h.open(A)
+    await h.click('dsep-send')
+    await act(() => env.current.set({ key: B }))
+    await h.navigate.rerender.leave()
+    await act(() => env.dispose())
+    await h.unmountAll()
+    assert.equal(h.shellFor(A).disposed, false, 'only the plugin was unloaded')
+
+    await act(() => net.held[0](okReply()()))
+    await flush()
+    assert.deepEqual(h.submissions, [])
+    assert.equal(h.draftOf(A), ORIGINAL)
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+for (const detached of [false, true]) {
+  test(`unloading the client during ${detached ? 'detached' : 'mounted'} write-back revokes the plane before submit`, async () => {
+    const env = await bootClient({ navigation: true })
+    const net = stubFetch(['hold'])
+    const h = host(env)
+    try {
+      await act(() => env.current.set({ key: A }))
+      await h.open(A)
+      await h.click('dsep-send')
+      if (detached) {
+        await act(() => env.current.set({ key: B }))
+        await h.navigate.rerender.leave()
+      }
+      const { actions } = h.shellFor(A)
+      const write = actions.setDraft
+      actions.setDraft = (text) => { write(text); env.dispose() }
+      await act(() => net.held[0](okReply()()))
+      await flush()
+      assert.equal(h.draftOf(A), REWRITTEN, 'the native write had already happened')
+      assert.deepEqual(h.submissions, [], 'a completed write is not permission to send after unload')
+    } finally { await h.unmountAll(); net.restore(); env.dispose() }
+  })
+}
 
 test('the plane checks the written draft again before invoking native submit', async () => {
   const env = await bootClient()
@@ -1563,6 +2053,92 @@ test('the plane requires an ordinary message and never submits a generated slash
   } finally { await h.unmountAll(); net.restore(); env.dispose() }
 })
 
+const INLINE_QUOTE_TEXT = 'Compare > excerpt with the plan'
+const INLINE_QUOTE = { offset: 'Compare '.length, length: '> excerpt'.length, text: 'excerpt' }
+
+function exposeNativeQuotes(h, sid, readQuotes) {
+  const { input, actions, occurrences } = h.shellFor(sid)
+  input.insertQuote = actions.insertQuote = () => false
+  Object.defineProperty(input, 'draftSnapshot', { get: () => {
+    const quotes = readQuotes()
+    return { text: h.draftOf(sid), references: occurrences, ...(quotes.length === 0 ? {} : { quotes }) }
+  } })
+}
+
+test('the plane and shortcut reject an inline native quote but accept the same literal text', async () => {
+  const env = await bootClient({ settings: { refineAndSendShortcut: 'Ctrl+J' } })
+  const net = stubFetch([okReply()])
+  const h = host(env)
+  let quotes = [INLINE_QUOTE]
+  exposeNativeQuotes(h, A, () => quotes)
+  try {
+    h.edit(A, INLINE_QUOTE_TEXT)
+    await h.open(A)
+    assert.equal(h.capsule('dsep-send')[0].props.disabled, true)
+    assert.equal(h.capsule('dsep-btn')[0].props.disabled, false, 'ordinary refinement is unchanged')
+    assert.equal(await h.press('KeyJ'), false)
+    assert.deepEqual(net.sent, [])
+    assert.deepEqual(h.submissions, [])
+
+    quotes = []
+    h.edit(A, INLINE_QUOTE_TEXT)
+    await h.rerenderButton(A)
+    assert.equal(h.capsule('dsep-send')[0].props.disabled, false)
+    await h.click('dsep-send')
+    assert.equal(net.sent[0].text, INLINE_QUOTE_TEXT)
+    assert.equal(h.submissions.length, 1)
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+test('the plane rechecks native quote metadata on click and does not treat an unreadable quote-capable shell as plain', async () => {
+  const env = await bootClient()
+  const net = stubFetch([okReply()])
+  const h = host(env)
+  let quotes = []
+  let readable = true
+  exposeNativeQuotes(h, A, () => {
+    if (!readable) throw new Error('semantic input not available')
+    return quotes
+  })
+  try {
+    h.edit(A, INLINE_QUOTE_TEXT)
+    await h.open(A)
+    assert.equal(h.capsule('dsep-send')[0].props.disabled, false)
+    quotes = [INLINE_QUOTE] // A sibling updated the native document; the cached button is still enabled.
+    await h.click('dsep-send')
+    assert.equal(net.sent.length, 0)
+    assert.deepEqual(h.submissions, [])
+
+    readable = false
+    await h.rerenderButton(A)
+    assert.equal(h.capsule('dsep-send')[0].props.disabled, true)
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+for (const detached of [false, true]) test(`the ${detached ? 'detached' : 'mounted'} plane rechecks for native quotes after write-back`, async () => {
+  const env = await bootClient({ navigation: true })
+  const net = stubFetch(['hold'])
+  const h = host(env)
+  let quotes = []
+  exposeNativeQuotes(h, A, () => quotes)
+  try {
+    await act(() => env.current.set({ key: A }))
+    await h.open(A)
+    await h.click('dsep-send')
+    if (detached) {
+      await act(() => env.current.set({ key: B }))
+      await h.navigate.rerender.leave()
+    }
+    const actions = h.shellFor(A).actions
+    const write = actions.setDraft
+    actions.setDraft = (text) => { quotes = [INLINE_QUOTE]; write(text) }
+    await act(() => net.held[0](okReply(INLINE_QUOTE_TEXT)()))
+    await flush()
+    assert.equal(h.draftOf(A), INLINE_QUOTE_TEXT)
+    assert.deepEqual(h.submissions, [])
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
 
 test('a saved switch hides the plane and disables its shortcut, then restores the existing binding', async () => {
   const env = await bootClient({ settings: { refineAndSend: false, refineShortcut: 'Ctrl+K', refineAndSendShortcut: 'Ctrl+J' } })
@@ -1650,65 +2226,74 @@ test('default Ctrl+P fills the draft and Ctrl+Shift+P hands it to DSH once', asy
   } finally { await h.unmountAll(); net.restore(); env.dispose() }
 })
 
-test('configured result shortcuts use the same draft history as Revert, Retry, and Iterate buttons', async () => {
+test('the Improve shortcut opens the same feedback panel and retired shortcuts stay inactive', async () => {
   const env = await bootClient({ settings: { revertShortcut: 'Ctrl+U', retryShortcut: 'Ctrl+J', iterateShortcut: 'Ctrl+I' } })
   const h = host(env)
-  const net = stubFetch([okReply(), 'hold', okReply(RETRIED)])
+  const net = stubFetch([okReply(), okReply(RETRIED)])
   try {
     await h.open(A)
     for (const code of ['KeyU', 'KeyJ', 'KeyI']) assert.equal(await h.press(code), false, 'inactive before any result')
     await h.click()
     assert.equal(h.draftOf(A), REWRITTEN)
-    assert.equal(await h.press('KeyP'), false, 'the Improve shortcut is inactive on the result')
-    assert.equal(await h.press('KeyP', undefined, true), false, 'the Improve and send shortcut is inactive on the result')
+    for (const code of ['KeyU', 'KeyJ', 'KeyI']) assert.equal(await h.press(code), false, 'old result binding is ignored')
     const foreignCard = {}
     const foreignEditor = { closest: (s) => s === '[data-composer-input="true"]' ? foreignEditor : s === '[data-composer-card]' ? foreignCard : null }
-    assert.equal(await h.press('KeyI', foreignEditor), false, 'another composer may not iterate this one')
+    assert.equal(await h.press('KeyP', foreignEditor), false, 'another composer may not adjust this one')
+    assert.equal(await h.press('KeyP', h.pluginButton), true, 'it opens from a focused plugin button')
+    assert.equal(h.capsule('dsep-feedback').length, 1)
     assert.equal(net.sent.length, 1)
-
-    assert.equal(await h.press('KeyI', h.pluginButton), true, 'Iterate can be triggered from a focused result button')
-    assert.equal(net.sent[1].text, REWRITTEN, 'Iterate builds on the latest result')
-    assert.equal(await h.press('KeyJ'), false, 'Retry is inactive while the iterate is running')
-    await act(() => net.held[0](okReply(RETRIED)()))
+    const feedbackInput = { closest: () => null }
+    assert.equal(await h.press('KeyP', feedbackInput, true), false, 'the send binding is inactive inside the feedback field')
+    await h.giveFeedback('只保留核心要求')
     assert.equal(h.draftOf(A), RETRIED)
-
-    assert.equal(await h.press('KeyJ'), true)
-    assert.equal(net.sent[2].text, REWRITTEN, 'Retry regenerates the last step from its original input')
-    assert.equal(await h.press('KeyU'), true)
-    assert.equal(h.draftOf(A), REWRITTEN, 'Revert steps back one version')
-    assert.equal(await h.press('KeyU', undefined, false, true), true, 'a held key is consumed without repeating the action')
-    assert.equal(h.draftOf(A), REWRITTEN)
-    assert.equal(await h.press('KeyU'), true)
-    assert.equal(h.draftOf(A), ORIGINAL)
-    assert.equal(await h.press('KeyU'), false, 'Revert is inactive after returning to the original draft')
-    assert.equal(net.sent.length, 3)
+    assert.equal(net.sent[1].text, REWRITTEN)
+    assert.equal(net.sent[1].feedback, '只保留核心要求')
+    assert.equal(net.sent.length, 2)
     assert.deepEqual(h.submissions, [])
   } finally { await h.unmountAll(); net.restore(); env.dispose() }
 })
 
-test('a result shortcut takes effect when saved and stops when cleared or when the draft changes', async () => {
+test('the composer can still refine and send while feedback is open, without sending the feedback', async () => {
+  const env = await bootClient({ settings: {} })
+  const h = host(env)
+  const net = stubFetch([okReply(), okReply(RETRIED)])
+  try {
+    await h.open(A)
+    await h.click()
+    await h.click()
+    const [panel] = h.capsule('dsep-feedback')
+    await act(() => panel.findByType('textarea').props.onChange({ target: { value: 'Do not send this feedback' } }))
+    assert.equal(await h.press('KeyP', undefined, true), true)
+    assert.equal(h.capsule('dsep-feedback').length, 0)
+    assert.equal(net.sent.length, 2)
+    assert.equal(net.sent[1].text, REWRITTEN)
+    assert.equal(Object.hasOwn(net.sent[1], 'feedback'), false)
+    assert.deepEqual(h.submissions, [{ sid: A, text: RETRIED, attachmentIds: [], running: false }])
+  } finally { await h.unmountAll(); net.restore(); env.dispose() }
+})
+
+test('the feedback panel closes on navigation and its text cannot be submitted in another session', async () => {
   const env = await bootClient({ settings: {} })
   const h = host(env)
   const net = stubFetch([okReply(), okReply()])
   try {
     await h.open(A)
     await h.click()
-    for (const code of ['KeyU', 'KeyJ', 'KeyI']) assert.equal(await h.press(code), false)
+    await h.click()
+    const [dialog] = h.capsule('dsep-feedback')
+    await act(() => dialog.findByType('textarea').props.onChange({ target: { value: '只保留核心要求' } }))
+    await h.navigate.rerender.leave()
+    assert.equal(h.capsule('dsep-feedback').length, 0)
+    await h.navigate.rerender.back(A)
+    assert.equal(h.capsule('dsep-feedback').length, 0)
+    await h.click()
+    assert.equal(h.capsule('dsep-feedback')[0].findByType('textarea').props.value, '')
+    assert.equal(net.sent.length, 1)
     assert.equal(h.draftOf(A), REWRITTEN)
-    const snapshot = env.config.getSnapshot()
-    await act(() => env.config.set({ ...snapshot, value: { retryShortcut: 'Ctrl+J' } }))
-    assert.equal(await h.press('KeyJ'), true, 'a saved binding takes effect on the mounted capsule')
-    await act(() => env.config.set({ ...snapshot, value: { retryShortcut: '', revertShortcut: 'Ctrl+U' } }))
-    assert.equal(await h.press('KeyJ'), false, 'clearing removes the live binding')
-    h.edit(A, '手动编辑的新草稿')
-    await h.rerenderButton(A)
-    assert.equal(await h.press('KeyU'), false, 'the prior result cannot overwrite a manually edited draft')
-    assert.equal(h.draftOf(A), '手动编辑的新草稿')
-    assert.equal(net.sent.length, 2)
   } finally { await h.unmountAll(); net.restore(); env.dispose() }
 })
 
-test('result shortcuts leave Apply and Discard alone when a refined result is pending', async () => {
+test('the Improve shortcut leaves Apply and Discard alone when a result is pending', async () => {
   const env = await bootClient({ settings: { revertShortcut: 'Ctrl+U', retryShortcut: 'Ctrl+J', iterateShortcut: 'Ctrl+I' } })
   const h = host(env)
   const net = stubFetch(['hold'])
@@ -1719,7 +2304,7 @@ test('result shortcuts leave Apply and Discard alone when a refined result is pe
     await h.rerenderButton(A)
     await act(() => net.held[0](okReply()()))
     assert.equal(h.capsule('dsep-apply').length, 1)
-    for (const code of ['KeyU', 'KeyJ', 'KeyI']) assert.equal(await h.press(code), false)
+    for (const code of ['KeyP', 'KeyU', 'KeyJ', 'KeyI']) assert.equal(await h.press(code), false)
     assert.equal(h.capsule('dsep-apply').length, 1)
     assert.equal(h.draftOf(A), '等待时的新草稿')
     assert.equal(net.sent.length, 1)

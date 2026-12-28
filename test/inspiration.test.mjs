@@ -67,6 +67,18 @@ test('NS-3 the first request makes 2; asking again for the same point costs no m
   assert.equal(llm.calls[0].tools, undefined)
 })
 
+test('inspiration keeps a screenshot reply separate from the previous text turn', async () => {
+  const screenshot = { role: 'user', source: { kind: 'user' }, content: [
+    { type: 'image', attachment: { attachmentId: 'sha256:screenshot', mediaType: 'image/png' } },
+  ] }
+  const llm = stubLlm([reply('Check the screenshot', 'Write a regression test')])
+  const result = await new InspirationBook().request('s1', context(llm, [...CONVO, screenshot, agent('The screenshot shows a separate login error.')]), false, live())
+  assert.equal(result.ok, true)
+  const blocks = llm.calls[0].messages[0].content
+  assert.match(blocks[0].text, /USER: Add rate limiting to the login API\nAGENT: Done: 60 requests a minute per IP, in middleware\/rate\.ts\.\n\nUSER: \nAGENT: The screenshot shows a separate login error\./u)
+  assert.ok(blocks.every((block) => block.type === 'text'), 'inspiration continues to use text context only')
+})
+
 test('inspiration uses the model default when the legacy effort is unsupported', async () => {
   for (const [info, expected] of [[{}, undefined], [{ reasoning: { efforts: [{ id: 'low' }] } }, 'low']]) {
     const llm = stubLlm([reply('A1', 'A2')])
@@ -103,6 +115,24 @@ test('NS-5 a new agent reply drops the old prompts; a session with no exchange i
   assert.deepEqual([empty.ok, empty.code], [false, 'NO_CONTEXT'])
   assert.equal(llm.calls.length, 2)
 })
+
+for (const [scenario, messages] of [
+  ['an unanswered user message', [user('Still waiting for a reply')]],
+  ['an assistant message without a user turn', [agent('Welcome')]],
+]) {
+  test(`inspiration refuses ${scenario} without calling the model`, async () => {
+    const llm = stubLlm([reply('An ungrounded suggestion')])
+    const book = new InspirationBook()
+    for (const more of [false, true]) {
+      const result = await book.request('s1', context(llm, messages), more, live())
+      assert.deepEqual([result.ok, result.code], [false, 'NO_CONTEXT'])
+    }
+    assert.equal(llm.calls.length, 0)
+    const completed = await book.request('s1', context(llm, CONVO), false, live())
+    assert.equal(completed.ok, true, 'a later complete turn can generate inspiration')
+    assert.equal(llm.calls.length, 1)
+  })
+}
 
 test('NS-6 concurrent requests share one generation; a failure keeps earlier prompts', async () => {
   const llm = stubLlm([reply('A1', 'A2'), { throw: 'boom' }])

@@ -28,6 +28,7 @@ export declare const ERR: {
     readonly TIMEOUT: "TIMEOUT";
     readonly ABORTED: "ABORTED";
     readonly EMPTY_OUTPUT: "EMPTY_OUTPUT";
+    readonly INCOMPLETE_OUTPUT: "INCOMPLETE_OUTPUT";
     readonly TOOL_CALL: "TOOL_CALL";
     readonly LENGTH_EXCEEDED: "LENGTH_EXCEEDED";
     readonly UPSTREAM: "UPSTREAM";
@@ -108,11 +109,13 @@ export interface ImproveDeps {
      */
     readonly readAttachments?: ((sessionId: string, wire: readonly unknown[], signal: AbortSignal) => Promise<readonly unknown[]>) | undefined;
     /** Loads a session's messages for lookups; undefined when the host cannot. */
-    readonly sessionMessages?: ((sessionId: string) => Promise<unknown>) | undefined;
+    readonly sessionMessages?: ((sessionId: string, signal?: AbortSignal) => Promise<unknown>) | undefined;
 }
 /** One request. */
 export interface ImproveInput {
     readonly draft: string;
+    /** Explicit changes to make to the current version, separate from the draft itself. */
+    readonly feedback?: string;
     readonly sessionId: string;
     /** Retry answers belong to this client and session; direct callers default to the session id. */
     readonly answerScope?: string | undefined;

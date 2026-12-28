@@ -83,7 +83,7 @@ function capturingLlm() {
     calls,
     stream(options) {
       calls.push(options)
-      return (async function* () { yield { type: 'text-delta', text: '为登录接口增加限流。' }; yield { type: 'finish' } })()
+      return (async function* () { yield { type: 'text-delta', text: '为登录接口增加限流。' }; yield { type: 'finish', reason: { kind: 'stop' } } })()
     },
   }
 }
@@ -135,11 +135,6 @@ test('shortcut config defaults include Ctrl+[ for the next draft and accepts sav
   assert.equal(Config({ refineShortcut: 'Ctrl+Alt+J' }).refineShortcut.get(), 'Ctrl+Alt+J')
   assert.equal(Config({ refineShortcut: 'Meta+Shift+7' }).refineShortcut.get(), 'Meta+Shift+7')
   assert.equal(Config({ nextDraftShortcut: 'Ctrl+[' }).nextDraftShortcut.get(), 'Ctrl+[')
-  for (const field of ['revertShortcut', 'retryShortcut', 'iterateShortcut']) {
-    assert.equal(Config({})[field].get(), '', field + ' is unbound unless configured')
-    assert.equal(Config({ [field]: 'Ctrl+J' })[field].get(), 'Ctrl+J')
-    assert.throws(() => Config({ [field]: 'Shift+J' }), 'invalid combination for ' + field)
-  }
   for (const value of ['J', 'Shift+J', 'Ctrl+Tab', 'Ctrl+Ctrl+J']) {
     assert.throws(() => Config({ refineShortcut: value }), value)
     assert.throws(() => Config({ refineAndSendShortcut: value }), value)

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { resolveConfig } from '../lib/config.js'
-import { Lookups, RoundBudget } from '../lib/lookups.js'
+import { Lookups, RoundBudget, verifiedLookupOutput } from '../lib/lookups.js'
 import { RefineChat } from '../lib/refine-chat.js'
 
 const CFG = resolveConfig({})
@@ -52,4 +52,14 @@ test('a thrown lookup rejects its step without leaking that unfinished turn into
   assert.equal(llm.calls.length, 2)
   assert.equal(llm.calls[1].messages.length, 1, 'the request has no user or tool-call message from the rejected step')
   assert.equal(llm.calls[1].messages[0].content[0].text, 'Second step is independent.')
+})
+
+test('replayed lookup text counts toward the output cap and verification replays only the visible part', async () => {
+  const transcript = '0123456789 hidden tail'
+  const lookups = new Lookups([{ tools: [TOOL], run: async () => transcript }], ['x'.repeat(29_990)])
+  const call = { id: 'lookup-1', name: TOOL.name, arguments: '{}' }
+  const [result] = await lookups.runRound([call], new Set([TOOL.name]), new AbortController().signal)
+  assert.equal(result.output, '0123456789\n… (lookup results truncated)')
+  assert.equal(verifiedLookupOutput(result.evidence, '0123456789 different tail'), result.output)
+  assert.equal(verifiedLookupOutput(result.evidence, 'abcdefghij hidden tail'), undefined)
 })

@@ -57,9 +57,6 @@ export declare const SHORTCUT_DEFAULTS: {
     readonly refineShortcut: "Ctrl+P";
     readonly refineAndSendShortcut: "Ctrl+Shift+P";
     readonly nextDraftShortcut: "Ctrl+[";
-    readonly revertShortcut: "";
-    readonly retryShortcut: "";
-    readonly iterateShortcut: "";
 };
 export type ShortcutField = keyof typeof SHORTCUT_DEFAULTS;
 /** Empty disables the binding; ordinary keys require Ctrl, Alt or Meta. */
